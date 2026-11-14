@@ -505,6 +505,17 @@ REASONS.private = 'private data is Claude-only here: hand that part to a Claude 
 const list = (v) => [].concat(v || []).map(String).map((s) => s.trim()).filter(Boolean);
 export const privateRules = (cfg = {}) => ({ dirs: list(cfg.privateDirs), tools: list(cfg.privateTools), remote: !!cfg.privateRemote });
 const REMOTE_SHELLS = ['ssh', 'scp', 'sftp', 'mosh', 'autossh'];
+// This Mac's windows can show private data: the room's screen helper, its CLI verbs and macOS's own screencapture.
+const SCREEN_GRAB = /\bscreencapture\b|screen-?reader|\bscreen\s+(?:capture|windows?)\b/i;
+// A glob that can name the helper app or screencapture (bin/Scr*Reader.app, $(ls -d bin/S*.app)): any path segment, any case.
+// Text can't stop a name built at run time (node -e '...'+'...'); this closes the literal globs only.
+// A bare * names everything, so it is left to the rest of the fence.
+const SCREEN_NAMES = ['screenreader.app', 'screenreader', 'screencapture'];
+const screenSeg = (g) => {
+  if (!/[*?[{]/.test(g) || /^[*?]+$/.test(g)) return false;
+  try { const re = globRe(g.toLowerCase()); return SCREEN_NAMES.some((n) => re.test(n)); } catch { return true; }
+};
+const screenGlob = (w) => /[*?[{]/.test(w) && w.split('/').some(screenSeg);
 const DB_CLIENTS = ['psql', 'pg_dump', 'mysql', 'mysqldump', 'mongosh', 'mongo', 'redis-cli'];
 const DB_URL = /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?):\/\/(?:[^@\/\s]*@)?([^\/:\s?'"]+)/gi;
 const DB_DRIVER = /\b(?:pymongo|MongoClient|psycopg2?|mongoose\.connect|pg\.(?:Client|Pool)|redis\.(?:Redis|createClient))\b[\s\S]*\b(?:os\.environ|getenv|process\.env)\b|\b(?:os\.environ|getenv|process\.env)\b[\s\S]*\b(?:pymongo|MongoClient|psycopg2?|mongoose\.connect)\b/;
@@ -824,6 +835,7 @@ function privateCommand(cmd, cwd, home, o, depth, outer = '') {
     if (DB_DRIVER.test(raw)) return true;
     for (const m of text.matchAll(DB_URL)) if (!LOCAL.test(m[1])) return true;
   }
+  if (SCREEN_GRAB.test(text) || text.split(/[\s;|&()<>`"'\\]+/).some(screenGlob)) return true;
   // Each segment's program, past env assignments and wrappers: `grep ssh x.js` passes, `sudo ssh x` doesn't.
   // git with a substitution among its words: the split below cuts at it, so it is seen here.
   const gitHow = o.dirs.length && /(?<![\w./-])git\s/.test(text) ? { env: gitEnv(`${outer}\n${raw}`), aliases: gitAliases(raw), config: GIT_CONFIG_ENV.test(`${outer}\n${raw}`), hidden: /(?<![\w./-])git\s[^;&|\n()`]{0,400}(?:\$\(|`)/.test(text) } : {};
@@ -905,9 +917,12 @@ function privateCommand(cmd, cwd, home, o, depth, outer = '') {
 // at once. No file: off. A file that can't be read: blocked, since the rules are unknown.
 export const ROOM_PORT = 4327;
 const dataDir = () => path.resolve(String(process.env.SQUIGGLES_HOME || '~/.squiggles').replace(/^~(?=\/|$)/, os.homedir()));
+// Once a folder or machine is private, so are screen captures and ringed copies in runs/screens: they can show it.
 export function savedRules(dir = dataDir()) {
-  try { return privateRules(JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'))); }
+  let r;
+  try { r = privateRules(JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'))); }
   catch (e) { return e.code === 'ENOENT' ? privateRules({}) : null; }
+  return r.dirs.length || r.remote ? { ...r, dirs: [...r.dirs, path.join(dir, 'runs', 'screens')] } : r;
 }
 export function privateCheck(tool, input, cwd = process.cwd(), home = os.homedir(), dir = dataDir()) {
   const rules = savedRules(dir);
