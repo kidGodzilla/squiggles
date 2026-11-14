@@ -23,7 +23,9 @@ function markRead(id, t = lastOf(id)) {
 }
 // The open channel is read while you can see it. Opening one with unread lines keeps where they start (C.nl), for
 // the New line; that line goes 3 seconds after it scrolls out of view above, or on Esc or Mark as read.
-const seeing = () => B.view === 'chat' && document.visibilityState === 'visible';
+// On a phone the list covers the stream until a row is tapped (.open), so only then is it seen.
+const CPHONE = matchMedia('(max-width: 760px)');
+const seeing = () => B.view === 'chat' && document.visibilityState === 'visible' && (!CPHONE.matches || !!$('#chatView')?.classList.contains('open'));
 function readOpen() {
   if (!C.ch || C.ch === 'browse' || !C.list) return false;
   if (C.nl?.ch !== C.ch) C.nl = { ch: C.ch, at: unreadN(C.ch) ? markOf(C.ch) : null };
@@ -537,10 +539,14 @@ function detSend() {
 }
 // The hover bar's three actions (spec "Messages"): react (squiggle streams, the 1:1's picker), Reply, Copy link.
 const barHtml = (rx) => `<div class="chov" role="toolbar" aria-label="Message actions">${rx ? '<button type="button" data-h="rx" aria-label="Add a reaction" title="Add a reaction"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M5.5 9.5c.6 1 1.5 1.5 2.5 1.5s1.9-.5 2.5-1.5"/><path d="M6 6.2v.1M10 6.2v.1"/></svg></button>' : ''}<button type="button" data-h="reply">Reply</button><button type="button" data-h="link">Copy link</button></div>`;
-async function barDo(b) {
-  const cm = b.closest('.cm'), ts = cm?.dataset.m; if (!ts) return;
-  if (b.dataset.h === 'reply') return detShow({ kind: 'thread', ts: +ts });
+function barDo(b) {
+  const ts = b.closest('.cm')?.dataset.m; if (!ts) return;
   if (b.dataset.h === 'rx') return rxPick(b, agentOf(C.ch), +ts);
+  return barAct(b.dataset.h, ts);
+}
+// Reply and Copy link, from the hover bar or the phone's long-press sheet.
+async function barAct(h, ts) {
+  if (h === 'reply') return detShow({ kind: 'thread', ts: +ts });
   try { await navigator.clipboard.writeText(`${chatLink(C.ch)}&m=${ts}`); toast('Link copied.'); } catch { toast("Couldn't copy the link."); }
 }
 // A copied link (…&m=<time>) lands on its message once the stream holds it.
@@ -549,7 +555,7 @@ function showWanted() {
   C.wantM = ''; cm.scrollIntoView({ block: 'center' }); cm.classList.add('hit'); setTimeout(() => cm.classList.remove('hit'), 2000);
 }
 
-function chatOpen(id, nav) {
+function chatOpen(id, nav, list) {
   id = String(id || '');
   if (id && !id.includes(':') && !['team', 'lead', 'browse'].includes(id)) id = (B.goals?.active || []).some((g) => g.id === id.replace(/^#/, '')) ? `goal:${id.replace(/^#/, '')}` : `dm:${id.replace(/^@/, '').toLowerCase()}`;
   id ||= C.ch || cget(CK.ch, '') || 'team';
@@ -559,15 +565,19 @@ function chatOpen(id, nav) {
   const changed = C.ch !== id; if (changed && C.det && ['thread', 'channel'].includes(C.det.kind)) detClose();
   if (changed) { clearTimeout(C.nlt); C.nlt = 0; C.nl = null; }
   C.ch = id; cset(CK.ch, id); C.fresh = 0; $('#cnew').hidden = true;
-  $('#chatView').classList.add('open');
+  const reveal = !list && !$('#chatView').classList.contains('open');
+  $('#chatView').classList.toggle('open', !list);
+  if (!changed && reveal) { C.nl = null; readOpen(); C.shown = ''; paintStream(false); } // a phone tapping the channel it last had opens it as a fresh open does (New line, read)
   if (changed) { readOpen(); const ta = $('#cta'); ta.value = draftGet(dkey(id)); ta.placeholder = placeholder(id); C.size(); hideAsk(); C.shown = ''; paintStream(false); }
   // Jump to is a way in, not a filter that sticks: opening a conversation (and coming back to Chat) empties it.
   $('#cjump').value = '';
   paintList(); paintHead(); paintJoin(); paintChatLive(); if (id === 'browse') loadBrowse(); else loadStream(id);
-  if (nav !== 'none' && B.view === 'chat') syncUrl();
+  if (nav === 'push' && B.view === 'chat') history.pushState({ cpush: 1 }, '', location.pathname + viewUrl() + location.hash);
+  else if (nav !== 'none' && B.view === 'chat') syncUrl();
   if (matchMedia('(pointer: fine)').matches && changed) $('#cta').focus({ preventScroll: true });
 }
-function chatShow() { if (!$('#chatView .csb')) chatBuild(); loadChannels(); chatOpen(C.want || C.ch); C.want = ''; }
+// A phone lands on the list (spec "Phone": screen 1 is the sidebar) unless the URL names a conversation.
+function chatShow() { if (!$('#chatView .csb')) chatBuild(); loadChannels(); chatOpen(C.want || C.ch, undefined, CPHONE.matches && !C.want); C.want = ''; }
 
 // ---------- composer ----------
 // The box is the 1:1's (room.js): growTa sizing, keepDraft's store, wireAttach images, wireMic dictation.
@@ -617,8 +627,63 @@ function send0() {
   ta.value = ''; C.size(); draftSet(dkey(C.ch), ''); paintMirror(ta); hideAsk(); chatSend(C.ch, text, images);
 }
 
+// ---------- phone ----------
+// A row tap from the list is a history step, so the system back (and Safari's edge swipe) returns to the list.
+const chatPush = () => (CPHONE.matches && !$('#chatView').classList.contains('open') ? 'push' : undefined);
+// The URL names the conversation only while it's on screen: a phone on the list has no ch.
+const chatUrlOpen = () => !CPHONE.matches || !!$('#chatView')?.classList.contains('open');
+function chatBack() {
+  const v = $('#chatView'), el = $('#cstream'); if (C.ch) C.scroll[C.ch] = atBottom(el) ? -1 : el.scrollTop;
+  if (history.state?.cpush) return history.back(); // popstate lands on ?view=chat with no ch: chatShow paints the list
+  v.classList.remove('open'); syncUrl(); if (!CPHONE.matches) $('#cjump').focus({ preventScroll: true });
+}
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function phoneWire(v, st) {
+  const main = v.querySelector('.cmain');
+  // Swipe right from the left edge goes back, as on iOS. The stream follows the finger; past 80px (or a flick) it leaves.
+  let sw = null;
+  main.addEventListener('touchstart', (e) => { const t = e.touches[0]; sw = CPHONE.matches && v.classList.contains('open') && e.touches.length === 1 && t.clientX < 24 ? { x: t.clientX, y: t.clientY, t: e.timeStamp, dx: 0, on: false } : null; }, { passive: true });
+  main.addEventListener('touchmove', (e) => {
+    if (!sw) return; const t = e.touches[0], dx = t.clientX - sw.x, dy = t.clientY - sw.y;
+    if (!sw.on) { if (Math.abs(dy) > 10 && Math.abs(dy) > dx) { sw = null; return; } if (dx < 10) return; sw.on = true; main.style.transition = 'none'; }
+    sw.dx = Math.max(0, dx); main.style.transform = `translateX(${sw.dx}px)`; e.preventDefault();
+  }, { passive: false });
+  const swEnd = (e) => {
+    if (!sw?.on) { sw = null; return; } const go = sw.dx > 80 || sw.dx / Math.max(1, e.timeStamp - sw.t) > 0.5; sw = null;
+    main.style.transition = ''; main.style.transform = ''; if (go) chatBack();
+  };
+  main.addEventListener('touchend', swEnd); main.addEventListener('touchcancel', swEnd);
+  // Long-press a message: the hover bar's actions as a sheet (emoji row, Reply, Copy link).
+  let lp = null;
+  const lpOff = () => { if (lp) clearTimeout(lp.timer); lp = null; };
+  st.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return; const cm = e.target.closest('.cm[data-m]'); if (!cm || e.target.closest('a,button,input,textarea')) return;
+    lp = { x: e.clientX, y: e.clientY, timer: setTimeout(() => { lp = null; C.lpAt = Date.now(); navigator.vibrate?.(10); sheetOpen(cm); }, 450) };
+  });
+  st.addEventListener('pointermove', (e) => { if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) lpOff(); });
+  st.addEventListener('pointerup', lpOff); st.addEventListener('pointercancel', lpOff);
+  st.addEventListener('contextmenu', (e) => { if (e.target.closest('.cm[data-m]') && matchMedia('(pointer: coarse)').matches) e.preventDefault(); });
+  st.addEventListener('click', (e) => { if (Date.now() - (C.lpAt || 0) < 700) { e.preventDefault(); e.stopImmediatePropagation(); } }, true); // the lift after a long-press isn't a tap
+}
+function sheetClose() { $('#csheet')?.remove(); $('#cshscrim')?.remove(); document.removeEventListener('keydown', sheetKey, true); }
+const sheetKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); sheetClose(); } };
+function sheetOpen(cm) {
+  sheetClose(); const ts = +cm.dataset.m, sid = agentOf(C.ch), rx = sid && S.rxOn !== false && cm.querySelector('.cb[data-ts]');
+  const s = document.createElement('div'); s.id = 'csheet'; s.setAttribute('role', 'dialog'); s.setAttribute('aria-label', 'Message actions');
+  s.innerHTML = `${rx ? `<div class="csrx">${RX_PALETTE.slice(0, 6).map(rxBtn).join('')}<button type="button" data-more aria-label="More reactions" title="More reactions">+</button></div>` : ''}<button type="button" data-h="reply">Reply</button><button type="button" data-h="link">Copy link</button>`;
+  const scrim = document.createElement('div'); scrim.id = 'cshscrim'; scrim.onclick = sheetClose;
+  s.onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.e) { sheetClose(); return rxSend(sid, ts, b.dataset.e); }
+    if (b.hasAttribute('data-more')) { const at = cm.querySelector('.cb') || cm; sheetClose(); return rxPick(at, sid, ts); }
+    sheetClose(); barAct(b.dataset.h, ts);
+  };
+  document.body.append(scrim, s); s.querySelector('button').focus({ preventScroll: true });
+  document.addEventListener('keydown', sheetKey, true);
+}
+
 function chatBuild() {
-  $('#chatView').innerHTML = `<aside class="csb" aria-label="Channels"><div class="cjw"><input id="cjump" type="search" placeholder="Jump to…" aria-label="Jump to a channel or person" autocomplete="off"><kbd aria-hidden="true">⌘K</kbd></div><nav id="clist"></nav></aside>
+  $('#chatView').innerHTML = `<aside class="csb" aria-label="Channels"><div class="cphead"><h1>Chat</h1><button type="button" id="csearch" aria-label="Search channels and people" title="Search" aria-expanded="false"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg></button></div><div class="cjw"><input id="cjump" type="search" placeholder="Jump to…" aria-label="Jump to a channel or person" autocomplete="off"><kbd aria-hidden="true">⌘K</kbd></div><nav id="clist"></nav></aside>
   <section class="cmain" aria-labelledby="cname"><header class="cvhead"><button type="button" class="cvback" aria-label="All channels" title="All channels"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button><div class="cht"><h2 id="cname"></h2><div id="csub"></div></div><button type="button" id="cadd" class="btn" hidden aria-label="Add people" title="Add people"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><path d="M1.5 13.5c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4M12.5 5v5M10 7.5h5"/></svg></button><button type="button" id="copen" class="btn" hidden></button></header>
   <div id="cstream" role="log" aria-live="polite" aria-labelledby="cname" tabindex="-1"></div><button type="button" id="cnew" hidden></button>
   <button type="button" class="waitbar" id="cwait" hidden></button><div class="act" id="cact" aria-live="polite"></div>
@@ -627,16 +692,18 @@ function chatBuild() {
   const v = $('#chatView'), ta = $('#cta'), st = $('#cstream');
   $('#clist').oncontextmenu = (e) => { if (e.target.closest('[data-sec=channels] > .csh, [data-sec=channels] > .cadd')) { e.preventDefault(); return openMenu('h:channels', e.clientX, e.clientY); } const r = e.target.closest('.cli'); if (!r) return; e.preventDefault(); openMenu(r.querySelector('[data-ch]').dataset.ch, e.clientX, e.clientY); };
   $('#clist').onkeydown = (e) => { if (e.target.matches('[data-sec=channels] > .csh') && ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu')) { e.preventDefault(); return menuAt(e.target, 'h:channels'); } const r = e.target.closest('.crow'); if (r && ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu')) { e.preventDefault(); menuAt(r, r.dataset.ch); } };
-  $('#clist').onclick = (e) => { const mk = e.target.closest('[data-make]'); if (mk) return makeOpen(mk.dataset.make); if (e.target.closest('[data-browse]')) return chatOpen('browse'); const mo = e.target.closest('[data-more]'); if (mo) return menuAt(mo, mo.dataset.more); const r = e.target.closest('[data-ch]'); if (r) return chatOpen(r.dataset.ch); const h = e.target.closest('.csh'); if (h) { const k = h.parentNode.dataset.sec; C.fold[k] = !C.fold[k]; cset(CK.fold, C.fold); paintList(); } };
+  $('#clist').onclick = (e) => { const mk = e.target.closest('[data-make]'); if (mk) return makeOpen(mk.dataset.make); if (e.target.closest('[data-browse]')) return chatOpen('browse'); const mo = e.target.closest('[data-more]'); if (mo) return menuAt(mo, mo.dataset.more); const r = e.target.closest('[data-ch]'); if (r) return chatOpen(r.dataset.ch, chatPush()); const h = e.target.closest('.csh'); if (h) { const k = h.parentNode.dataset.sec; C.fold[k] = !C.fold[k]; cset(CK.fold, C.fold); paintList(); } };
   $('#cjump').oninput = paintList;
   $('#cjump').onkeydown = (e) => {
-    if (e.key === 'Enter') { const r = $('#clist [data-ch]'), mk = $('#clist .cmk'); if (r) { e.preventDefault(); chatOpen(r.dataset.ch); } else if (mk) { e.preventDefault(); makeOpen(mk.dataset.make); } }
+    if (e.key === 'Enter') { const r = $('#clist [data-ch]'), mk = $('#clist .cmk'); if (r) { e.preventDefault(); chatOpen(r.dataset.ch, chatPush()); } else if (mk) { e.preventDefault(); makeOpen(mk.dataset.make); } }
     else if (e.key === 'Escape') { $('#cjump').value = ''; paintList(); ta.focus(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); $('#clist [data-ch]')?.focus(); }
   };
   $('#cadd').onclick = () => addOpen(C.ch);
   $('#copen').onclick = () => { const id = C.ch; if (id.startsWith('goal:')) { B.gq = goalOf(id)?.title || ''; $('#gq').value = B.gq; setView('goals'); } else if (id === 'lead') setView('lead'); else if (S.sq[id.slice(3)]) setView('one', id.slice(3)); };
-  v.querySelector('.cvback').onclick = () => { v.classList.remove('open'); $('#cjump').focus({ preventScroll: true }); };
+  v.querySelector('.cvback').onclick = chatBack;
+  $('#csearch').onclick = () => { const on = !v.classList.contains('searching'); v.classList.toggle('searching', on); $('#csearch').setAttribute('aria-expanded', String(on)); if (on) $('#cjump').focus(); else { $('#cjump').value = ''; $('#cjump').blur(); paintList(); } };
+  phoneWire(v, st);
   st.onscroll = () => { C.stuck = atBottom(st); if (C.stuck) { C.fresh = 0; $('#cnew').hidden = true; } newWatch(st); };
   st.onclick = (e) => {
     if (C.ch === 'browse') return browseClick(e);

@@ -1,7 +1,7 @@
 {
   "name": "Squiggles",
   "short_name": "Squiggles",
-  "start_url": "/",
+  "start_url": "/?view=chat",
   "scope": "/",
   "display": "standalone",
   "background_color": "#111218",

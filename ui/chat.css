@@ -144,14 +144,25 @@
 
 @media (max-width: 1100px) { .chatv .csb { width: 220px } }
 @media (pointer: coarse) { .crow, .csh { height: 44px } .csend, .cbox .attach, .cbox .mic, #copen, #cadd, .cvback, #cnew { min-height: 44px; min-width: 44px } }
-/* Phone: the list is the first screen; a channel opens over it. */
+/* Phone: screen 1 is the list under a "Chat" bar; a row slides the stream in over the whole
+   visual viewport (--vvt, --vvh from room.js), so the composer rides above the keyboard and the tab bar is covered. */
+.cphead { display: none }
 @media (max-width: 760px) {
   .chatv .csb { width: 100% ; border-right: 0 }
-  .chatv.open .csb { display: none }
-  .chatv:not(.open) .cmain { display: none }
+  .cphead { display: flex; align-items: center; height: 52px; flex: none; padding: 0 4px 0 16px }
+  .cphead h1 { flex: 1; margin: 0; font: 600 17px/1.2 var(--sans) }
+  #csearch { width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--dim); cursor: pointer }
+  #csearch svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round }
+  .chatv:not(.searching) .cjw:not(:focus-within):has(input:placeholder-shown) { display: none }
+  .cjw input { height: 40px; font-size: 16px } .cjw kbd { display: none }
+  .crow { min-height: 44px }
+  .chatv .cmain { position: fixed; z-index: 35; left: 0; right: 0; top: var(--vvt, 0px); height: var(--vvh, 100dvh); background: var(--bg); transform: translateX(100%); visibility: hidden; transition: transform 180ms var(--ease, ease), visibility 0s linear 180ms; will-change: transform }
+  .chatv.open .cmain { transform: none; visibility: visible; transition: transform 180ms var(--ease, ease) }
   .cvback { display: grid; place-items: center; width: 44px; height: 44px; margin-left: -12px; background: none; border: 0 }
-  .cvhead { padding: 0 12px } .cm { padding: 2px 12px } .cst { padding-left: 58px; padding-right: 12px } .cfold > .cmore { margin-left: 58px }
-  #ccomp { padding: 0 12px calc(10px + env(safe-area-inset-bottom)) } #cwait { margin: 0 12px 6px } #cact { padding: 0 14px 6px }
+  .cvhead { padding: env(safe-area-inset-top) 12px 0; height: calc(56px + env(safe-area-inset-top)); box-sizing: border-box }
+  .chov { display: none !important }
+  .cm[data-m] { -webkit-touch-callout: none } .cm { padding: 2px 12px } .cst { padding-left: 58px; padding-right: 12px } .cfold > .cmore { margin-left: 58px }
+  #ccomp { padding: 0 12px max(10px, calc(env(safe-area-inset-bottom) + 6px - var(--kb, 0px))) } #ccomp textarea { font-size: 16px } #cwait { margin: 0 12px 6px } #cact { padding: 0 14px 6px }
   #csub .sw { display: none } #csub .sn { display: inline }
 }
 @media (prefers-reduced-motion: reduce) { .chatv *, .chatv *::before { transition: none !important; animation: none !important } }
@@ -277,3 +288,15 @@ html[data-theme=clean] #cmake::backdrop { background: rgba(0,0,0,.4) }
 }
 @media (pointer: coarse) { .cdx, .cdwho, .chov button { min-height: 44px; min-width: 44px } .chov { top: -22px } }
 @keyframes cfade { from { opacity: 0 } } @keyframes cslide { from { transform: translateX(24px); opacity: .6 } }
+/* Long-press sheet: the hover bar's actions on touch. */
+#cshscrim { position: fixed; inset: 0; z-index: 80; background: rgba(6,7,12,.45); animation: cfade 120ms var(--ease, ease) }
+#csheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 81; display: flex; flex-direction: column; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); background: var(--panel); border-radius: 16px 16px 0 0; box-shadow: 0 -8px 24px rgba(0,0,0,.25); animation: csheetup 180ms var(--ease, ease) }
+#csheet > button { height: 48px; padding: 0 16px; border: 0; border-radius: 10px; background: none; color: var(--text); font: 16px var(--sans); text-align: left; cursor: pointer }
+#csheet > button:active, #csheet > button:focus-visible { background: var(--panel2) }
+.csrx { display: flex; justify-content: space-between; padding: 4px 4px 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px }
+.csrx button { width: 44px; height: 44px; border: 0; border-radius: 22px; background: var(--panel2); color: var(--text); font-size: 22px; display: grid; place-items: center; padding: 0; cursor: pointer }
+.csrx .rxface { width: 26px; height: 26px }
+@keyframes csheetup { from { transform: translateY(100%) } }
+@keyframes cfade { from { opacity: 0 } }
+@media (prefers-reduced-motion: reduce) { #csheet, #cshscrim { animation: none } }
+@media (pointer: coarse) { .cb .rxchip { height: 36px; position: relative } .cb .rxchip::after { content: ''; position: absolute; inset: -4px 0 } .cb > .rxrow { gap: 8px 6px } }

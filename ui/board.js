@@ -866,8 +866,8 @@ const moreTabs = (on) => { $('.tabs').classList.toggle('open', on); $('.tabs .tm
 document.querySelector('.tabs').onclick = (e) => { if (e.target.closest('.tmore')) { e.stopPropagation(); return moreTabs(!$('.tabs').classList.contains('open')); } const v = e.target.dataset.view; if (v) setView(v); };
 document.addEventListener('click', (e) => { if (!e.target.closest('.tabs')) moreTabs(false); });
 function viewUrl(v = B.view, who = B.who) {
-  const p = new URLSearchParams(); if (v) p.set('view', v); // room too: Chat is the default view
-  if (v === 'chat' && C.ch) p.set('ch', C.ch); if (v === 'one') p.set('with', who);
+  const p = new URLSearchParams(); if (v) p.set('view', v); // room too: Chat is the default
+  if (v === 'chat' && C.ch && chatUrlOpen()) p.set('ch', C.ch); if (v === 'one') p.set('with', who);
   // Board filters: goals search; tasks search, goal, owner and show (open is the default).
   if (v === 'goals' && B.gq) p.set('q', B.gq);
   if (v === 'tasks') { if (B.tq) p.set('q', B.tq); if (B.tgoal) p.set('goal', B.tgoal); if (B.towner) p.set('owner', B.towner); if (B.tshow !== 'open') p.set('show', B.tshow); }
