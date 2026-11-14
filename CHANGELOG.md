@@ -4,6 +4,9 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 ## 0.1.2 (unreleased)
 
+### Added
+- Chat: Slack-like channels (#team, #lead, one per goal) and direct messages with people and squiggles. It's the default view.
+
 ### Security
 - The shared screen refuses a hard-linked file outside the files and research folders. Inside them it refuses one that is also a data folder file, a backup or an SSH key. A hard link to a backup or an SSH key used to pass the name and path checks.
 - With private rules on, non-Claude squiggles can't capture this Mac's screen. That covers the screen capture commands, the helper app by name or glob, and `screencapture`. With a private folder or machine, `runs/screens` is private too.
