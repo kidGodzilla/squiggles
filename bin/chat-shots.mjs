@@ -97,6 +97,12 @@ try {
   ok(await ev("(() => { document.querySelector('#cta').blur(); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); const f = document.activeElement?.id === 'cta'; document.querySelector('#cta').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return f && document.activeElement?.id !== 'cta' })()"), 'c focuses Chat\'s box, Esc leaves it');
   ok(await ev("(() => { discuss('ada', 'About the footer pick'); const ok1 = C.ch === 'dm:ada' && document.querySelector('#cta').value === 'About the footer pick' && B.view === 'chat'; const ta = document.querySelector('#cta'); ta.value = ''; ta.dispatchEvent(new Event('input')); chatOpen('dm:iris'); return ok1 })()"), 'Discuss while in Chat puts the item in that squiggle\'s DM box');
   await shot('1440-composer');
+  ok(await ev(`(async () => {
+    const j = document.querySelector('#cjump'), q = () => document.querySelector('#cjump').value;
+    j.value = 'ad'; j.dispatchEvent(new Event('input')); document.querySelector('#clist [data-ch]').click(); const a = q() === '' && document.querySelectorAll('#clist [data-ch]').length > 2;
+    j.value = 'iri'; j.dispatchEvent(new Event('input')); setView('tasks'); setView('chat'); await new Promise((r) => setTimeout(r, 300));
+    return a && q() === '' && document.querySelectorAll('#clist [data-ch]').length > 2;
+  })()`), 'Jump to empties when a conversation opens and when you come back to Chat');
   // The empty composer is one line, before and after focus (the mention mirror is laid on top, not above: t5721).
   await ev("chatOpen('goal:site'), true"); await pause(600);
   const box = async () => ev("(() => { const t = document.querySelector('#cta'), b = t.closest('.cbox'); return { ta: Math.round(t.getBoundingClientRect().height), box: Math.round(b.getBoundingClientRect().height) } })()");

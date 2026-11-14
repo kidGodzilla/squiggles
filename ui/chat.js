@@ -197,6 +197,8 @@ function chatOpen(id, nav) {
   const changed = C.ch !== id; C.ch = id; cset(CK.ch, id); C.fresh = 0; $('#cnew').hidden = true;
   $('#chatView').classList.add('open');
   if (changed) { const ta = $('#cta'); ta.value = draftGet(dkey(id)); ta.placeholder = placeholder(id); C.size(); hideAsk(); C.shown = ''; paintStream(false); }
+  // Jump to is a way in, not a filter that sticks: opening a conversation (and coming back to Chat) empties it (t5742).
+  $('#cjump').value = '';
   paintList(); paintHead(); paintChatLive(); loadStream(id);
   if (nav !== 'none' && B.view === 'chat') syncUrl();
   if (matchMedia('(pointer: fine)').matches && changed) $('#cta').focus({ preventScroll: true });
@@ -241,7 +243,7 @@ function chatBuild() {
   $('#clist').onclick = (e) => { const r = e.target.closest('[data-ch]'); if (r) return chatOpen(r.dataset.ch); const h = e.target.closest('.csh'); if (h) { const k = h.parentNode.dataset.sec; C.fold[k] = !C.fold[k]; cset(CK.fold, C.fold); paintList(); } };
   $('#cjump').oninput = paintList;
   $('#cjump').onkeydown = (e) => {
-    if (e.key === 'Enter') { const r = $('#clist [data-ch]'); if (r) { e.preventDefault(); const id = r.dataset.ch; $('#cjump').value = ''; chatOpen(id); } }
+    if (e.key === 'Enter') { const r = $('#clist [data-ch]'); if (r) { e.preventDefault(); chatOpen(r.dataset.ch); } }
     else if (e.key === 'Escape') { $('#cjump').value = ''; paintList(); ta.focus(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); $('#clist [data-ch]')?.focus(); }
   };
