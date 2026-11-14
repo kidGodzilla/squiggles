@@ -11,7 +11,7 @@ const KEYS = [
     ['Esc', 'Close a popup or sheet; clear a list highlight; leave a 1:1'],
   ]],
   ['Act', [
-    ['c', 'Chat box of the open 1:1, else the front chat window'],
+    ['c', 'Chat box: Chat\'s, the open 1:1\'s, else the front chat window'],
     ['n', 'New: note on Tasks, goal on Goals, meeting on Calendar'],
     ['m', 'More menu'],
     ['L', 'Lock the room'],
@@ -116,7 +116,7 @@ if (typeof document === 'object') {
     else if (k === ',') act = () => setView('settings');
     else if ((k === '[' || k === ']') && office) act = () => step(k === ']' ? 1 : -1);
     else if (k === 'c') act = () => {
-      const ta = document.querySelector(`#cw-${S.officeIds?.[0]} textarea`) || [...document.querySelectorAll('.cw:not(.min) textarea')].sort((a, b) => (+getComputedStyle(b.closest('.cw')).zIndex || 0) - (+getComputedStyle(a.closest('.cw')).zIndex || 0))[0];
+      const ta = (B.view === 'chat' && document.querySelector('#cta')) || document.querySelector(`#cw-${S.officeIds?.[0]} textarea`) || [...document.querySelectorAll('.cw:not(.min) textarea')].sort((a, b) => (+getComputedStyle(b.closest('.cw')).zIndex || 0) - (+getComputedStyle(a.closest('.cw')).zIndex || 0))[0];
       ta?.focus();
     };
     else if (k === 'n') act = { tasks: () => document.querySelector('#tasksView [data-addnote]')?.click(), goals: () => document.querySelector('#wbcols [data-addgoal]')?.click(), calendar: () => document.getElementById('calAdd').click() }[B.view];

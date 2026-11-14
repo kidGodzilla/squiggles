@@ -571,6 +571,7 @@ function saveWin(cw) {
 // A chat with a draft waiting: the 1:1 (or the floating chat), the text in the box, not sent. An unsent draft already there wins.
 function discuss(id, text, office = true) {
   if (!S.sq[id]) return;
+  if (B.view === 'chat' && window.chatDiscuss) return chatDiscuss(id, text); // Chat open: the item lands in that squiggle's DM (t5724)
   if (office) oneOnOne(id); else openChat(id);
   const ta = document.querySelector(`#cw-${id} textarea`); if (!ta) return;
   if (text && !ta.value.trim()) { ta.value = text; ta.dispatchEvent(new Event('input')); }
@@ -702,10 +703,13 @@ function shrinkImage(file) {
   });
 }
 // Unsent text survives a reload or restart: kept per chat in this tab's sessionStorage until sent or emptied.
+// One store for the 1:1 and Chat: a squiggle's DM and its 1:1 share the key, so a draft started in one is there in the other.
 const drafts = () => { try { return JSON.parse(sessionStorage.squigglesDrafts || '{}'); } catch { return {}; } };
+const draftGet = (key) => drafts()[key] || '';
+function draftSet(key, v) { const all = drafts(); if (v.trim()) all[key] = v; else delete all[key]; try { sessionStorage.squigglesDrafts = JSON.stringify(all); } catch {} }
 function keepDraft(ta, key) {
-  const d = drafts()[key]; if (d && !ta.value) ta.value = d;
-  const save = () => { const all = drafts(); if (ta.value.trim()) all[key] = ta.value; else delete all[key]; try { sessionStorage.squigglesDrafts = JSON.stringify(all); } catch {} };
+  const d = draftGet(key); if (d && !ta.value) ta.value = d;
+  const save = () => draftSet(key, ta.value);
   ta.addEventListener('input', save); return save;
 }
 // Composer height follows its text (max 140). Sizing a hidden textarea reads scrollHeight 0 and pinned it at 0px, cutting off
@@ -749,18 +753,20 @@ function wireChat(cw, id) {
     const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); cw.classList.remove('dragging'); saveWin(cw); setTimeout(() => { cw.dragged = false; head.downOn = null; }, 0); };
     head.addEventListener('pointermove', move); head.addEventListener('pointerup', up);
   });
-  const mic = cw.querySelector('.mic'), SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) mic.style.display = 'none';
-  else {
-    let rec = null;
-    mic.onclick = () => {
-      if (rec) { rec.stop(); return; }
-      rec = new SR(); rec.interimResults = true; rec.continuous = true; const start = ta.value;
-      rec.onresult = (e) => { ta.value = (start ? start + ' ' : '') + [...e.results].map((r) => r[0].transcript).join(''); autosize(); };
-      rec.onend = () => { rec = null; mic.classList.remove('on'); mic.textContent = 'Dictate'; };
-      rec.start(); mic.classList.add('on'); mic.textContent = 'Listening';
-    };
-  }
+  wireMic(cw.querySelector('.mic'), ta, autosize);
+}
+// Dictate into a chat box, the 1:1's or Chat's (t5724). onText runs after each heard phrase (resize, save the draft).
+function wireMic(mic, ta, onText) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { mic.style.display = 'none'; return; }
+  let rec = null;
+  mic.onclick = () => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR(); rec.interimResults = true; rec.continuous = true; const start = ta.value;
+    rec.onresult = (e) => { ta.value = (start ? start + ' ' : '') + [...e.results].map((r) => r[0].transcript).join(''); onText(); };
+    rec.onend = () => { rec = null; mic.classList.remove('on'); mic.textContent = 'Dictate'; };
+    rec.start(); mic.classList.add('on'); mic.textContent = 'Listening';
+  };
 }
 const ACT = { cmd: (e) => e.note || 'running a command', read: (e) => `reading ${base(e.file)}`, edit: (e) => `editing ${base(e.file)}`, write: (e) => `writing ${base(e.file)}`, search: () => 'searching', web: () => 'checking the web', todo: () => 'planning', tool: (e) => e.name };
 

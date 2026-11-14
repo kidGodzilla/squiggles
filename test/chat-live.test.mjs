@@ -110,3 +110,14 @@ test('read: a goal channel holds its posts and the replies; #team; a DM', async 
   assert.match(cli('read', '@iris'), /terminal \(to iris\): hello[\s\S]*IDLE/);
   assert.match(cli('read', '#g1', '1'), /^\S+ \S+  bob: IDLE: nothing new\n?$/);
 });
+
+test('post --image: the picture goes with the post and shows in the channel, as in the 1:1 (t5724)', async () => {
+  const png = path.join(room, 'dot.png');
+  fs.writeFileSync(png, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64'));
+  assert.match(cli('post', '@iris', 'see this', '--image', png), /posted in dm:iris, woke iris/);
+  assert.match(cli('post', '@iris', '--image', png), /posted in dm:iris, woke iris/, 'a picture alone is a post');
+  await until(async () => (await get('/api/chat/read?ch=dm:iris')).messages.filter((m) => m.imgs?.length).length === 2, () => log.slice(-600));
+  const m = (await get('/api/chat/read?ch=dm:iris')).messages.find((x) => x.text === 'see this');
+  assert.match(m.imgs[0], /^\/files\/chat-.*\.png$/);
+  assert.match(cli('post', '@iris', '--image', path.join(room, 'x.txt')), /--image must be png/);
+});

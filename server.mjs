@@ -1791,12 +1791,14 @@ const server = http.createServer(async (req, res) => {
           return json(res, { ch, messages: chatStream(ch, { ...ctx, squiggles: all, tasks: board.view(), visible, n, events: (id) => tailEvents(id, 400) }) });
         }
         if (url.pathname === '/api/chat/post' && req.method === 'POST') {
-          const b = await body(req, res), ch = chatId(b.ch, goals), text = String(b.text || '').trim();
-          if (!text) return json(res, { error: 'nothing to post' }, 400);
+          const b = await body(req, res), ch = chatId(b.ch, goals), text = String(b.text || '').trim(), imgs = Array.isArray(b.images) ? b.images.slice(0, 8) : [];
+          if (!text && !imgs.length) return json(res, { error: 'nothing to post' }, 400);
           const r = chatRoute(ch, text, { ...ctx, toLead: b.toLead === true });
           if (r.ask) return json(res, { ask: r.ask, error: 'No one named. Send to Lead? (post again with toLead, or @name someone)' }, 409);
           const w = await whoSent(req, b.human);
-          for (const id of r.to.filter((x) => x !== c)) send(id, text, w.from, { human: w.human, ch });
+          // Images (t5724) are saved once and go to everyone the post wakes, as the 1:1's do.
+          const images = imgs.map(saveImage);
+          for (const id of r.to.filter((x) => x !== c)) send(id, text, w.from, { human: w.human, ch, images });
           return json(res, { ch, to: r.to.filter((x) => x !== c) });
         }
       } catch (e) { return json(res, { error: e.message }, 400); }

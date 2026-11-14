@@ -107,12 +107,17 @@
 .cbox .mwrap { flex: 1; min-width: 0; position: relative; display: grid } /* grid stacks the mention mirror under the textarea */
 #cta { display: block; width: 100%; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: 16px/1.4 var(--sans); padding: 5px 0; max-height: calc(16px * 1.4 * 8 + 10px) }
 .cbox .mmirror { font: 16px/1.4 var(--sans); padding: 5px 0 }
+/* The 1:1's attach and dictate buttons (room.js wireAttach, wireMic), sized to the box (t5724). */
+.cbox .attach, .cbox .mic { flex: none; height: 34px; border: 0; border-radius: 8px; background: none; color: var(--dim); cursor: pointer; font: 13px var(--sans) }
+.cbox .attach { display: grid; place-items: center; width: 34px; padding: 0 } .cbox .mic { padding: 0 8px }
+.cbox .attach:hover, .cbox .mic:hover { color: var(--text); background: rgba(127,127,127,.12) } .cbox .mic.on { color: #fff; background: #b8332b }
+#ccomp .atts { padding: 0 0 6px } .cmain.dropping .cbox { border-color: var(--accent) }
 .csend { flex: none; width: 34px; height: 34px; border-radius: 8px; border: 0; background: var(--accent); color: var(--on-accent, #0d1020) !important; display: grid; place-items: center; cursor: pointer }
 .csend svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
 .cvback svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8 }
 
 @media (max-width: 1100px) { .chatv .csb { width: 220px } }
-@media (pointer: coarse) { .crow, .csh { height: 44px } .csend, #copen, .cvback, #cnew { min-height: 44px; min-width: 44px } }
+@media (pointer: coarse) { .crow, .csh { height: 44px } .csend, .cbox .attach, .cbox .mic, #copen, .cvback, #cnew { min-height: 44px; min-width: 44px } }
 /* Phone: the list is the first screen; a channel opens over it. */
 @media (max-width: 760px) {
   .chatv .csb { width: 100% ; border-right: 0 }

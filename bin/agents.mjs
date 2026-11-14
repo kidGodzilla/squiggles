@@ -15,6 +15,13 @@ const [cmd, ...a] = process.argv.slice(2);
 
 // Your terminal unlocks squiggle settings, charters, hiring, stopping, clearing and removing, quitting, deleting shared files and sharing; merges stay browser-only.
 const UNLOCKS = /^\/(squiggles(\/[^/]+\/(update|stop|clear|remove))?|files|quit|slots|share|watches|humans|room|peers|tasks)$/;
+// A local picture as the data URL the room takes (tell and post --image).
+const imageUrl = async (img) => {
+  const { readFileSync } = await import('node:fs'), { resolve, extname } = await import('node:path');
+  const type = { '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.gif': 'gif', '.webp': 'webp' }[extname(img).toLowerCase()];
+  if (!type) throw new Error('--image must be png, jpg, gif or webp');
+  return `data:image/${type};base64,${readFileSync(resolve(img)).toString('base64')}`;
+};
 const call = (path, body) => callWithUnlock(base, path, body, process.stdin.isTTY && UNLOCKS.test(path) && (() => askCode('this change')));
 
 // The room passcode, typed at a terminal and not echoed. Squiggles have no terminal, so they can't answer it.
@@ -64,10 +71,7 @@ const cmds = {
     const pins = []; for (let j; (j = a.indexOf('--pin')) >= 0;) pins.push(a.splice(j, 2)[1]);
     if (pins.length) { const { parsePin } = await import('../pins.mjs'); return call(`/squiggles/${a[0]}/send`, { text: a[1] || '', pins: pins.map((p, n) => parsePin(p, n + 1)) }); }
     if (!img) return call(`/squiggles/${a[0]}/send`, { text: a[1] });
-    const { readFileSync } = await import('node:fs'), { resolve, extname } = await import('node:path');
-    const type = { '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.gif': 'gif', '.webp': 'webp' }[extname(img).toLowerCase()];
-    if (!type) throw new Error('--image must be png, jpg, gif or webp');
-    return call(`/squiggles/${a[0]}/send`, { text: a[1] || '', images: [`data:image/${type};base64,${readFileSync(resolve(img)).toString('base64')}`] });
+    return call(`/squiggles/${a[0]}/send`, { text: a[1] || '', images: [await imageUrl(img)] });
   },
   stop: () => call(`/squiggles/${a[0]}/stop`, {}),
   clear: () => call(`/squiggles/${a[0]}/clear`, {}),
@@ -92,10 +96,12 @@ const cmds = {
     const at = (t) => { const d = new Date(t), z = (n) => String(n).padStart(2, '0'); return `${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
     return r.messages.map((m) => `${at(m.ts)}  ${m.from.id}${m.room !== m.from.id ? ` (to ${m.room})` : ''}: ${m.kind === 'status' ? `${m.status.toUpperCase()}${m.text ? `: ${m.text}` : ''}` : m.text.replace(/\s+/g, ' ').slice(0, 400)}`).join('\n') || `nothing in ${r.ch} yet`;
   },
+  // post <channel> "<text>" [--lead] [--image <path>]: Chat's composer, images included (t5724).
   post: async () => {
+    const i = a.indexOf('--image'), img = i >= 0 ? a.splice(i, 2)[1] : '';
     const lead = a.includes('--lead'), [ch, ...t] = a.filter((x) => x !== '--lead');
-    if (!ch || !t.length) throw new Error('usage: post <#team|#lead|#goal|@id> "<text>" [--lead]');
-    const r = await call('/chat/post', { ch, text: t.join(' '), toLead: lead });
+    if (!ch || (!t.length && !img)) throw new Error('usage: post <#team|#lead|#goal|@id> "<text>" [--lead] [--image <path>]');
+    const r = await call('/chat/post', { ch, text: t.join(' '), toLead: lead, ...(img && { images: [await imageUrl(img)] }) });
     return `posted in ${r.ch}, woke ${r.to.join(', ') || 'no one'}`;
   },
   // The owner and the lead only: closes a squiggle's transcript and journal to its peers.
@@ -568,7 +574,7 @@ if (!cmds[cmd]) {
     'private <id> on|off',
     'channels',
     'read <#team|#lead|#goal|@id> [n]',
-    'post <#team|#lead|#goal|@id> "<text>" [--lead]',
+    'post <#team|#lead|#goal|@id> "<text>" [--lead] [--image <path>]',
     'charter <id> [new text]',
     'rename <id> <name> [role]',
     'create <id> <name> <role> <cwd> <every> <charter>',

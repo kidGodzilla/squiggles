@@ -3,10 +3,10 @@
 // Cached per channel so a switch paints at once and refreshes in place; drafts and scroll kept per channel.
 // CLI: room view chat [channel], channels, read <channel> [n], post <channel> "<text>".
 const C = { list: null, ch: '', cache: new Map(), scroll: {}, pending: [], fresh: 0, rt: 0, lt: 0, seq: 0, shown: '' };
-const CK = { fold: 'agents.chat.fold', drafts: 'agents.chat.drafts', ch: 'agents.chat.ch' };
+const CK = { fold: 'agents.chat.fold', ch: 'agents.chat.ch' };
 const cget = (k, d) => { try { return JSON.parse(localStorage[k] || '') ?? d; } catch { return d; } };
 const cset = (k, v) => { try { localStorage[k] = JSON.stringify(v); } catch {} };
-C.fold = cget(CK.fold, {}); C.drafts = cget(CK.drafts, {});
+C.fold = cget(CK.fold, {});
 const MIN5 = 5 * 60e3, tsOf = (t) => (typeof t === 'number' ? t : Date.parse(t) || 0);
 const dayKey = (t) => new Date(t).toDateString();
 const hm = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -196,7 +196,7 @@ function chatOpen(id, nav) {
   if (C.ch && C.ch !== id) { C.scroll[C.ch] = atBottom(el) ? -1 : el.scrollTop; saveDraft(); }
   const changed = C.ch !== id; C.ch = id; cset(CK.ch, id); C.fresh = 0; $('#cnew').hidden = true;
   $('#chatView').classList.add('open');
-  if (changed) { const ta = $('#cta'); ta.value = C.drafts[id] || ''; ta.placeholder = placeholder(id); grow(ta); hideAsk(); C.shown = ''; paintStream(false); }
+  if (changed) { const ta = $('#cta'); ta.value = draftGet(dkey(id)); ta.placeholder = placeholder(id); C.size(); hideAsk(); C.shown = ''; paintStream(false); }
   paintList(); paintHead(); paintChatLive(); loadStream(id);
   if (nav !== 'none' && B.view === 'chat') syncUrl();
   if (matchMedia('(pointer: fine)').matches && changed) $('#cta').focus({ preventScroll: true });
@@ -204,17 +204,19 @@ function chatOpen(id, nav) {
 function chatShow() { if (!$('#chatView .csb')) chatBuild(); loadChannels(); chatOpen(C.want || C.ch); C.want = ''; }
 
 // ---------- composer ----------
-function grow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, parseFloat(getComputedStyle(ta).lineHeight) * 8 + 20) + 'px'; }
-function saveDraft() { const v = $('#cta').value; if (v.trim()) C.drafts[C.ch] = v; else delete C.drafts[C.ch]; cset(CK.drafts, C.drafts); }
+// The box is the 1:1's (room.js): growTa sizing, keepDraft's store, wireAttach images, wireMic dictation (t5724).
+// A squiggle's DM keeps its draft under the squiggle's id, the 1:1's key, so the two share it.
+const dkey = (ch) => agentOf(ch) || ch;
+function saveDraft() { if (C.ch) draftSet(dkey(C.ch), $('#cta').value); }
 function hideAsk() { const a = $('#cask'); a.hidden = true; a.innerHTML = ''; }
 async function post(p) {
   p.failed = false; p.pending = true; paintStream(true); $('#cstream').scrollTop = 1e9;
-  const r = await api('/chat/post', { ch: p.ch, text: p.text, human: me().id, ...(p.toLead && { toLead: true }) }).catch(() => null);
+  const r = await api('/chat/post', { ch: p.ch, text: p.text, human: me().id, ...(p.toLead && { toLead: true }), ...(p.send?.length && { images: p.send }) }).catch(() => null);
   if (r?.ask) {
     C.pending = C.pending.filter((x) => x !== p); paintStream(true);
     const a = $('#cask'); a.hidden = false;
     a.innerHTML = '<span>No one named. Send to Lead?</span><button type="button" class="btn primary" data-a="lead">Send to Lead</button><button type="button" class="btn" data-a="cancel">Cancel</button>';
-    a.onclick = (e) => { const b = e.target.closest('[data-a]'); if (!b) return; hideAsk(); if (b.dataset.a === 'lead') { p.toLead = true; C.pending.push(p); post(p); } else { const ta = $('#cta'); ta.value = p.text; grow(ta); ta.focus(); } };
+    a.onclick = (e) => { const b = e.target.closest('[data-a]'); if (!b) return; hideAsk(); if (b.dataset.a === 'lead') { p.toLead = true; C.pending.push(p); post(p); } else { const ta = $('#cta'); ta.value = p.text; C.size(); saveDraft(); ta.focus(); } };
     a.querySelector('[data-a=lead]').focus();
     return;
   }
@@ -223,9 +225,10 @@ async function post(p) {
   paintStream(true); streamSoon();
 }
 function send0() {
-  const ta = $('#cta'), text = ta.value.trim(); if (!text || !C.ch) return;
-  const p = { pid: `p${Date.now()}${Math.random().toString(36).slice(2, 6)}`, ch: C.ch, text, ts: Date.now(), kind: 'msg', from: { kind: 'human', id: me().id }, pending: true };
-  C.pending.push(p); ta.value = ''; grow(ta); delete C.drafts[C.ch]; cset(CK.drafts, C.drafts); hideAsk(); post(p);
+  const ta = $('#cta'), text = ta.value.trim(), f = $('#ccomp'); if ((!text && !f._imgs.length) || !C.ch) return;
+  const images = takeImages(f);
+  const p = { pid: `p${Date.now()}${Math.random().toString(36).slice(2, 6)}`, ch: C.ch, text, ts: Date.now(), kind: 'msg', from: { kind: 'human', id: me().id }, pending: true, ...(images.length && { imgs: images, send: images }) };
+  C.pending.push(p); ta.value = ''; C.size(); draftSet(dkey(C.ch), ''); paintMirror(ta); hideAsk(); post(p);
 }
 
 function chatBuild() {
@@ -233,7 +236,7 @@ function chatBuild() {
   <section class="cmain" aria-labelledby="cname"><header class="cvhead"><button type="button" class="cvback" aria-label="All channels" title="All channels"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button><div class="cht"><h2 id="cname"></h2><div id="csub"></div></div><button type="button" id="copen" class="btn" hidden></button></header>
   <div id="cstream" role="log" aria-live="polite" aria-labelledby="cname" tabindex="-1"></div><button type="button" id="cnew" hidden></button>
   <button type="button" class="waitbar" id="cwait" hidden></button><div class="act" id="cact" aria-live="polite"></div>
-  <form id="ccomp" autocomplete="off"><div id="cask" role="alert" hidden></div><div class="cbox"><textarea id="cta" rows="1" aria-label="Message"></textarea><button type="submit" class="csend" aria-label="Send" title="Send (Enter)"><svg viewBox="0 0 16 16"><path d="M2.5 8h10M8.5 4l4 4-4 4"/></svg></button></div></form></section>`;
+  <form id="ccomp" autocomplete="off"><div id="cask" role="alert" hidden></div><div class="cbox"><textarea id="cta" rows="1" aria-label="Message"></textarea><button type="button" class="mic" title="Dictate">Dictate</button><button type="submit" class="csend" aria-label="Send" title="Send (Enter)"><svg viewBox="0 0 16 16"><path d="M2.5 8h10M8.5 4l4 4-4 4"/></svg></button></div></form></section>`;
   const v = $('#chatView'), ta = $('#cta'), st = $('#cstream');
   $('#clist').onclick = (e) => { const r = e.target.closest('[data-ch]'); if (r) return chatOpen(r.dataset.ch); const h = e.target.closest('.csh'); if (h) { const k = h.parentNode.dataset.sec; C.fold[k] = !C.fold[k]; cset(CK.fold, C.fold); paintList(); } };
   $('#cjump').oninput = paintList;
@@ -250,14 +253,21 @@ function chatBuild() {
     const r = e.target.closest('.cretry'); if (r) { const p = C.pending.find((x) => x.pid === r.dataset.p); if (p) post(p); }
   };
   $('#cnew').onclick = () => { st.scrollTo({ top: st.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); C.fresh = 0; $('#cnew').hidden = true; };
-  ta.oninput = () => { grow(ta); saveDraft(); };
+  C.size = growTa(ta); wireAttach($('#ccomp'), ta, v.querySelector('.cmain')); wireMic(v.querySelector('#ccomp .mic'), ta, () => { C.size(); saveDraft(); });
+  ta.oninput = () => { C.size(); saveDraft(); };
   ta.onkeydown = (e) => {
     if (MN.ta === ta && MN.el?.classList.contains('on')) return; // the @ list takes Enter, Tab and arrows
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send0(); }
-    else if (e.key === 'Escape' && !$('#cask').hidden) hideAsk();
+    else if (e.key === 'Escape') { if (!$('#cask').hidden) hideAsk(); else ta.blur(); } // Esc leaves the box, as it leaves the 1:1
   };
   $('#ccomp').onsubmit = (e) => { e.preventDefault(); send0(); ta.focus(); };
 }
+// Discuss from a review item while Chat is open (room.js discuss): the text waits in that squiggle's DM; an unsent draft wins.
+window.chatDiscuss = (id, text) => {
+  chatOpen(`dm:${id}`); const ta = $('#cta');
+  if (text && !ta.value.trim()) { ta.value = text; C.size(); saveDraft(); }
+  ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+};
 // ⌘K in Chat focuses Jump to (the room's own jump elsewhere).
 window.addEventListener('keydown', (e) => {
   if (B.view !== 'chat' || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'k') return;
