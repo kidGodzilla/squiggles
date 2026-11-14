@@ -97,3 +97,12 @@ test('the poll that held messages up skips merges and never overlaps', () => {
 test('only your own copy clears a line: someone else saying the same words does not', () => {
   assert.match(ui('room.js'), /live && line\.cls === 'm you'\) sends\.echoed\(id, ev\.text\)/);
 });
+
+test('a dropped line goes without saying Sent, and extra fields ride on it', async () => {
+  const { t, posts, seen, gone } = rig();
+  const p = t.add('team', 'Lunch?', [], { ts: 5, toLead: true, id: 'ignored' });
+  assert.equal(p.ts, 5); assert.equal(p.toLead, true); assert.equal(p.id, 'team');
+  t.drop(p); posts[0].ok({ ask: true }); await tick();
+  assert.deepEqual(seen, ['sending']); assert.deepEqual(gone, [p]); assert.equal(t.of('team').length, 0);
+  t.drop(p); assert.equal(gone.length, 1);
+});

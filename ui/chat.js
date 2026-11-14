@@ -2,7 +2,7 @@
 // a sidebar of channels and DMs, the selected stream, a composer that wakes only who the post routes to.
 // Cached per channel so a switch paints at once and refreshes in place; drafts and scroll kept per channel.
 // CLI: room view chat [channel], channels, read <channel> [n], post <channel> "<text>".
-const C = { list: null, ch: '', cache: new Map(), scroll: {}, pending: [], fresh: 0, rt: 0, lt: 0, seq: 0, shown: '' };
+const C = { list: null, ch: '', cache: new Map(), scroll: {}, fresh: 0, rt: 0, lt: 0, seq: 0, shown: '' };
 const CK = { fold: 'agents.chat.fold', ch: 'agents.chat.ch' };
 const cget = (k, d) => { try { return JSON.parse(localStorage[k] || '') ?? d; } catch { return d; } };
 const cset = (k, v) => { try { localStorage[k] = JSON.stringify(v); } catch {} };
@@ -95,7 +95,7 @@ function agentShape(msgs, sid) {
   for (const m of msgs) {
     const ts = tsOf(m.ts);
     if (m.kind === 'status') { if (endShown(lead, m.status, m.text)) h.push({ ...m, word: endWord(m.status, m.proactive, STATUS) }); continue; }
-    if (m.kind === 'msg' && m.from.kind === 'squiggle' && m.from.id === sid && !m.wake && !m.pending) {
+    if (m.kind === 'msg' && m.from.kind === 'squiggle' && m.from.id === sid && !m.wake && !m.state) {
       const t = stripStatus(m.text);
       if (HANDLED.test(t)) { foldStep(h, ts); continue; }
       if (!t && !m.imgs?.length) continue;
@@ -152,10 +152,11 @@ function msgHtml(m, head) {
   const w = whoIs(m.from), t = tsOf(m.ts), sys = m.from.kind === 'harness' || m.from.kind === 'terminal';
   const text = sys ? `<details class="csysd"><summary>${esc(String(m.text).split('\n')[0].slice(0, 140))}</summary>${body(m.text)}</details>` : body(m.text);
   const imgs = (m.imgs || []).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img class="cimg" src="${esc(u)}" alt="Image" loading="lazy"></a>`).join('');
-  const state = m.pending ? (m.failed ? ' failed' : ' pending') : '';
+  const state = m.state === 'failed' ? ' failed' : m.state && m.state !== 'sent' ? ' pending' : '';
   // Reactions ride the 1:1's key (squiggle id + event time), so a reaction shows in both views.
-  const sid = agentOf(C.ch), rx = sid && !m.pending && !sys && (m.from.kind === 'human' || m.from.id === sid) ? ` data-ts="${t}"` : '';
-  const foot = m.failed ? `<div class="cfail">Not sent. <button type="button" class="cretry" data-p="${m.pid}">Retry</button></div>` : m.to ? `<div class="cto">To ${esc(m.to)}</div>` : '';
+  const sid = agentOf(C.ch), rx = sid && !m.state && !sys && (m.from.kind === 'human' || m.from.id === sid) ? ` data-ts="${t}"` : '';
+  // The 1:1's words (sending.js), so a send reads the same in both views.
+  const foot = m.state === 'failed' ? `<div class="cfail">${SEND_WORDS.failed} <button type="button" class="cretry" data-p="${m.pid}">Try again</button></div>` : m.state ? `<div class="cto">${SEND_WORDS[m.state]}${m.state === 'sent' && m.to ? ` to ${esc(m.to)}` : ''}</div>` : '';
   const time = timeHtml(t);
   const from = m.ch && m.ch !== C.ch && C.ch?.startsWith('dm:') ? `<span class="cin">in ${esc(chName(m.ch))}</span>` : '';
   return `<div class="cm${head ? ' head' : ''}${sys ? ' sys' : ''}${state}"${m.pid ? ` data-p="${m.pid}"` : ''}>${head ? `<span class="cav">${w.face}</span>` : `<span class="cav">${time}</span>`}<div class="cb"${rx}>${head ? `<div class="cmeta"><b>${esc(w.name)}</b>${time}${from}</div>` : ''}<div class="ctext">${text}</div>${imgs}${foot}</div></div>`;
@@ -164,7 +165,7 @@ const skeleton = () => [0, 1, 2].map((i) => `<div class="cm head cskel"><span cl
 const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 function paintStream(keep) {
   const el = $('#cstream'), id = C.ch, c = C.cache.get(id);
-  const msgs = c ? [...c, ...C.pending.filter((p) => p.ch === id)] : null;
+  const msgs = c ? [...c, ...csends.of(id).map(asMsg)] : null;
   const html = msgs ? streamHtml(msgs) : skeleton();
   if (html === C.shown && keep) return; // nothing changed: no repaint, no layout shift
   const stick = !keep || atBottom(el), before = el.scrollHeight - el.scrollTop, oldN = Number(el.dataset.n || 0);
@@ -185,8 +186,8 @@ async function loadStream(id = C.ch) {
   if (seq !== C.seq && id === C.ch) return; // a newer read for this channel is on its way
   if (!r || r.error) { if (id === C.ch && !C.cache.has(id)) { $('#cstream').innerHTML = `<p class="cempty">${esc(r?.error ? `Couldn't open ${chName(id)}: ${r.error}` : `Couldn't reach the room. It retries when the room is back.`)}</p>`; C.shown = ''; } return; }
   C.cache.set(id, r.messages || []);
-  // A sent post shows once the channel holds it.
-  C.pending = C.pending.filter((p) => !(p.ch === id && !p.failed && p.sent && (r.messages || []).some((m) => m.text === p.text && m.from.kind === 'human' && tsOf(m.ts) >= p.ts - 60e3)));
+  // A line on its way goes once the channel holds it; an older post with the same words doesn't count.
+  for (const p of csends.of(id)) if ((r.messages || []).some((m) => m.text === p.text && m.from.kind === 'human' && tsOf(m.ts) >= p.ts - 60e3)) csends.echoed(id, p.text);
   if (id === C.ch) paintStream(true);
 }
 const streamSoon = () => { clearTimeout(C.rt); C.rt = setTimeout(() => loadStream(), 150); };
@@ -224,26 +225,30 @@ async function joinCh() {
   await loadChannels(); if (C.ch === id) $('#cta').focus();
 }
 function hideAsk() { const a = $('#cask'); a.hidden = true; a.innerHTML = ''; }
-async function post(p) {
-  p.failed = false; p.pending = true; paintStream(true); $('#cstream').scrollTop = 1e9;
-  const r = await api('/chat/post', { ch: p.ch, text: p.text, human: me().id, ...(p.toLead && { toLead: true }), ...(p.send?.length && { images: p.send }) }).catch(() => null);
-  if (r?.ask) {
-    C.pending = C.pending.filter((x) => x !== p); paintStream(true);
-    const a = $('#cask'); a.hidden = false;
-    a.innerHTML = '<span>No one named. Send to Lead?</span><button type="button" class="btn primary" data-a="lead">Send to Lead</button><button type="button" class="btn" data-a="cancel">Cancel</button>';
-    a.onclick = (e) => { const b = e.target.closest('[data-a]'); if (!b) return; hideAsk(); if (b.dataset.a === 'lead') { p.toLead = true; C.pending.push(p); post(p); } else { const ta = $('#cta'); ta.value = p.text; C.size(); saveDraft(); ta.focus(); } };
-    a.querySelector('[data-a=lead]').focus();
-    return;
-  }
-  if (!r || r.error) { p.failed = true; p.err = r?.error || ''; paintStream(true); if (r?.error) toast(r.error); return; }
-  p.sent = true; p.pending = false; p.to = (r.to || []).map((x) => S.sq[x]?.name || x).join(', ');
-  paintStream(true); streamSoon(); if (unjoined(p.ch)) loadChannels();
+// Sends ride the 1:1's tracker (sending.js): Sending, Still sending, Sent, Not sent and Try again.
+const csends = sendTracker({
+  post: async (p) => {
+    const r = await api('/chat/post', { ch: p.id, text: p.text, human: me().id, ...(p.toLead && { toLead: true }), ...(p.images?.length && { images: p.images }) });
+    if (r?.ask) { csends.drop(p); askLead(p); return r; }
+    if (r?.error) toast(r.error);
+    else if (r) { p.to = (r.to || []).map((x) => S.sq[x]?.name || x).join(', '); streamSoon(); if (unjoined(p.id)) loadChannels(); }
+    return r || { error: 'unreachable' };
+  },
+  show: (p) => { if (p.id !== C.ch) return; paintStream(true); if (p.state === 'sending') $('#cstream').scrollTop = 1e9; },
+  gone: (p) => { if (p.id === C.ch) paintStream(true); },
+});
+const asMsg = (p) => ({ pid: p.pid, ch: p.id, text: p.text, ts: p.ts, kind: 'msg', from: { kind: 'human', id: p.human }, state: p.state, to: p.to, ...(p.images?.length && { imgs: p.images }) });
+const chatSend = (ch, text, images, toLead) => csends.add(ch, text, images, { pid: `p${Date.now()}${Math.random().toString(36).slice(2, 6)}`, ts: Date.now(), human: me().id, ...(toLead && { toLead }) });
+function askLead(p) {
+  const a = $('#cask'); a.hidden = false;
+  a.innerHTML = '<span>No one named. Send to Lead?</span><button type="button" class="btn primary" data-a="lead">Send to Lead</button><button type="button" class="btn" data-a="cancel">Cancel</button>';
+  a.onclick = (e) => { const b = e.target.closest('[data-a]'); if (!b) return; hideAsk(); if (b.dataset.a === 'lead') chatSend(p.id, p.text, p.images, true); else { const ta = $('#cta'); ta.value = p.text; C.size(); saveDraft(); ta.focus(); } };
+  a.querySelector('[data-a=lead]').focus();
 }
 function send0() {
   const ta = $('#cta'), text = ta.value.trim(), f = $('#ccomp'); if ((!text && !f._imgs.length) || !C.ch) return;
   const images = takeImages(f);
-  const p = { pid: `p${Date.now()}${Math.random().toString(36).slice(2, 6)}`, ch: C.ch, text, ts: Date.now(), kind: 'msg', from: { kind: 'human', id: me().id }, pending: true, ...(images.length && { imgs: images, send: images }) };
-  C.pending.push(p); ta.value = ''; C.size(); draftSet(dkey(C.ch), ''); paintMirror(ta); hideAsk(); post(p);
+  ta.value = ''; C.size(); draftSet(dkey(C.ch), ''); paintMirror(ta); hideAsk(); chatSend(C.ch, text, images);
 }
 
 function chatBuild() {
@@ -265,7 +270,7 @@ function chatBuild() {
   st.onscroll = () => { C.stuck = atBottom(st); if (C.stuck) { C.fresh = 0; $('#cnew').hidden = true; } };
   st.onclick = (e) => {
     const f = e.target.closest('.cmore'); if (f) { const box = f.nextElementSibling, open = box.hidden; box.hidden = !open; f.parentNode.classList.toggle('open', open); f.textContent = open ? (f.parentNode.dataset.t ? f.parentNode.dataset.t : 'Hide status lines') : f.parentNode.dataset.t || `Show ${box.children.length} status lines`; return; }
-    const r = e.target.closest('.cretry'); if (r) { const p = C.pending.find((x) => x.pid === r.dataset.p); if (p) post(p); }
+    const r = e.target.closest('.cretry'); if (r) { const p = csends.of(C.ch).find((x) => x.pid === r.dataset.p); if (p) csends.go(p); }
   };
   $('#cjoin button').onclick = joinCh;
   $('#cnew').onclick = () => { st.scrollTo({ top: st.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); C.fresh = 0; $('#cnew').hidden = true; };

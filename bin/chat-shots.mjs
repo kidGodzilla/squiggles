@@ -139,6 +139,22 @@ try {
   await ev("(() => { const t = document.querySelector('#cta'); t.value = 'Can we ship the header today?'; t.dispatchEvent(new Event('input')); document.querySelector('#ccomp').requestSubmit(); return true })()"); await pause(1500);
   ok(await ev("[...document.querySelectorAll('#cstream .cm:not(.pending) .ctext')].some(e => e.textContent.includes('ship the header'))"), 'goal post lands in the goal channel (sent to its owner)');
   await shot('1440-dark-posted');
+  // a Chat send says what the 1:1 says (sending.js): Sending, Still sending, Not sent with Try again, then Sent.
+  ok(await ev(`(async () => {
+    const real = window.fetch, seen = [], word = () => document.querySelector('#cstream .cm[data-p]:last-of-type .cb > div:last-child')?.textContent || '';
+    let hold; window.fetch = (u, o) => String(u).endsWith('/api/chat/post') ? new Promise((r) => { hold = r; }) : real(u, o);
+    const t = document.querySelector('#cta'); t.value = 'state words check'; document.querySelector('#ccomp').requestSubmit();
+    await new Promise((r) => setTimeout(r, 50)); seen.push(word());
+    await new Promise((r) => setTimeout(r, 5300)); seen.push(word());
+    hold(new Response(JSON.stringify({ error: 'no' }), { status: 500 })); await new Promise((r) => setTimeout(r, 200)); seen.push(word());
+    const again = document.querySelector('#cstream .cm.failed .cretry')?.textContent;
+    window.fetch = (u, o) => String(u).endsWith('/api/chat/post') ? new Promise((r) => { hold = r; }) : real(u, o);
+    document.querySelector('#cstream .cm.failed .cretry').click(); await new Promise((r) => setTimeout(r, 50)); seen.push(word());
+    hold(new Response(JSON.stringify({ ok: true, to: ['iris'] }), { status: 200 })); await new Promise((r) => setTimeout(r, 100)); seen.push(word());
+    window.fetch = real; window._sendSeen = seen;
+    return typeof C.pending === 'undefined' && again === 'Try again' && seen.join('|') === [SEND_WORDS.sending, SEND_WORDS.slow, SEND_WORDS.failed + ' Try again', SEND_WORDS.sending, SEND_WORDS.sent + ' to Iris'].join('|');
+  })()`), 'a Chat send shows the 1:1\'s Sending / Still sending / Not sent + Try again / Sent words');
+  if (!(await ev('window._sendSeen?.length === 5'))) console.log('send states seen:', await ev('JSON.stringify(window._sendSeen)'));
   // #team with no name asks before waking the lead.
   await ev("chatOpen('team'), true"); await pause(600);
   await ev("(() => { const t = document.querySelector('#cta'); t.value = 'Lunch?'; document.querySelector('#ccomp').requestSubmit(); return true })()"); await pause(1000);
