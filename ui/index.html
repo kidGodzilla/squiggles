@@ -12,13 +12,14 @@
 <title>Squiggles</title>
 <link rel="icon" type="image/png" href="/ui/favicon-64.png">
 <link rel="stylesheet" href="/ui/room.css">
+<link rel="stylesheet" href="/ui/chat.css">
 <script src="/ui/theme.js"></script>
 <link rel="stylesheet" href="/local.css">
 </head>
 <body class="locked">
 <header>
   <div class="brand"><img class="logo" src="/ui/logo-64.png" alt=""><b>Squiggles</b></div>
-  <nav class="tabs"><button data-view="room" class="on">Room</button><button data-view="lead" title="The lead's office: just the two of you, everyone else quiet">Lead</button><button data-view="team" title="Everyone on the team: what they care about, what they guard, how they run">Team</button><button data-view="calendar" title="Meetings with squiggles and goal due dates">Calendar</button><button data-view="goals">Goals</button><button data-view="tasks">Tasks</button><button data-view="merge" title="Picks, asks and branches waiting for you">Review</button><button data-view="files" title="Shared files: your drops and the research folders">Files</button><button type="button" class="tmore" aria-expanded="false">More</button></nav>
+  <nav class="tabs"><button data-view="chat" title="Channels and direct messages with people and squiggles">Chat</button><button data-view="room" class="on">Room</button><button data-view="lead" title="The lead's office: just the two of you, everyone else quiet">Lead</button><button data-view="team" title="Everyone on the team: what they care about, what they guard, how they run">Team</button><button data-view="calendar" title="Meetings with squiggles and goal due dates">Calendar</button><button data-view="goals">Goals</button><button data-view="tasks">Tasks</button><button data-view="merge" title="Picks, asks and branches waiting for you">Review</button><button data-view="files" title="Shared files: your drops and the research folders">Files</button><button type="button" class="tmore" aria-expanded="false">More</button></nav>
   <div id="summary"></div>
   <button class="chip asksb" id="asksBtn" hidden></button>
   <div class="sp"></div>
@@ -77,6 +78,7 @@
     <div class="btool"><div class="seg"><button id="calPrev" aria-label="Previous week">&lsaquo;</button><button id="calToday">This week</button><button id="calNext" aria-label="Next week">&rsaquo;</button></div><span id="calRange"></span><div class="seg" id="calMode"><button data-m="week">Week</button><button data-m="month">Month</button></div><span class="sp"></span><button class="chip" id="calNow">Start now</button><button class="chip primary" id="calAdd">Schedule<span class="wd"> meeting</span></button></div>
     <div class="cal" id="calWeek"></div>
   </section>
+  <section id="chatView" class="bview chatv" aria-label="Chat"></section>
   <section id="goalsView" class="bview">
     <div class="btool"><input id="gq" type="search" placeholder="Search goals and areas"><span id="gcount"></span><span id="gload"></span></div>
     <div class="wbframe"><div class="areas" id="areas" aria-label="Areas: ongoing, no finish line" hidden></div><div class="wbcols" id="wbcols"></div></div>
@@ -220,7 +222,9 @@
 <script src="/ui/gen/notionists.js"></script>
 <script src="/ui/gen/lorelei-parts.js"></script>
 <script src="/ui/gen/lorelei.js"></script>
+<script src="/ui/chatline.js"></script>
 <script src="/ui/room.js"></script>
+<script src="/ui/chat.js"></script>
 <script src="/ui/board.js"></script>
 <script src="/ui/settings.js"></script>
 <script src="/ui/files.js"></script>

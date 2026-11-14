@@ -1,0 +1,122 @@
+// Chat view screenshots and checks on a temp room (never the live one): node bin/chat-shots.mjs <shots dir> [--patch <branch>]
+// --patch applies `git diff main...<branch>` to the copy, for UI work that needs server code not yet on main.
+// Checks: Chat opens by default, #team/goal/DM streams render, a goal post routes to its owner, no page errors. Exits 1 on a failed check.
+import fs from 'node:fs'; import net from 'node:net'; import os from 'node:os'; import path from 'node:path';
+import { spawn, execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url))), argv = process.argv.slice(2);
+const arg = (k) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : null), SHOTS = argv[0] && !argv[0].startsWith('--') ? path.resolve(argv[0]) : null, PATCH = arg('--patch');
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-shots-')), app = path.join(dir, 'app'), data = path.join(dir, 'data');
+fs.mkdirSync(app); fs.mkdirSync(data);
+const code = new Set(['assets', 'bin', 'claude', 'codex', 'cursor', 'pi', 'prompts', 'ui', 'voice']);
+for (const f of fs.readdirSync(REPO, { withFileTypes: true }))
+  if (f.isDirectory() ? code.has(f.name) : f.name.endsWith('.mjs') || f.name === 'package.json') fs.cpSync(path.join(REPO, f.name), path.join(app, f.name), { recursive: true });
+if (PATCH) execFileSync('git', ['apply', '--include=*.mjs', '--exclude=test/*', '-'], { cwd: app, input: execFileSync('git', ['-C', REPO, 'diff', `main...${PATCH}`]) });
+fs.writeFileSync(path.join(app, 'bin', 'render-icons.sh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+const sq = [['boss', 'Lead', 'Runs the team', true], ['ada', 'Ada', 'Builds the site'], ['bo', 'Bo', 'Writer'], ['iris', 'Iris', 'UX designer']];
+for (const [id, name, role, lead] of sq) {
+  const d = path.join(data, 'squiggles', id); fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(d, 'squiggle.json'), JSON.stringify({ name, role, cwd: '~', every: 0, paused: id === 'bo', permissionMode: 'auto', ...(lead ? { lead: true } : {}) }));
+  fs.writeFileSync(path.join(d, 'charter.md'), 'Test fixture.\n'); fs.writeFileSync(path.join(d, 'journal.md'), '');
+}
+const today = new Date().toISOString().slice(0, 10), due = new Date(Date.now() + 18 * 864e5).toISOString().slice(0, 10);
+fs.writeFileSync(path.join(data, 'goals.json'), JSON.stringify({
+  active: [{ id: 'site', title: 'Website relaunch', owner: 'ada', due, last_confirmed: today, note: 'Demo goal.' },
+    { id: 'writing', title: 'Writing', owner: 'bo', last_confirmed: today, note: 'Demo goal.' }], hold: [], todo: [], done: [] }, null, 2));
+fs.writeFileSync(path.join(data, 'tasks.json'), JSON.stringify({ last: 3, tasks: [
+  { id: 't1', title: 'Draft the pricing page', status: 'todo', created: today, confirmed: today, goal: 'writing', owner: 'bo', by: 'boss' },
+  { id: 't2', title: 'Fix the header layout', status: 'doing', created: today, confirmed: today, goal: 'site', owner: 'ada', by: 'boss' },
+  { id: 't3', title: 'New footer links', status: 'todo', created: today, confirmed: today, goal: 'site', owner: 'iris', by: 'boss' }] }, null, 2));
+// Histories: yesterday and today, a #team post, a goal thread with code and a task link, a run of status lines.
+const runs = path.join(data, 'runs'); fs.mkdirSync(runs);
+const t0 = Date.now() - 26 * 3600e3, at = (m) => t0 + m * 60e3, day2 = (m) => Date.now() - 90 * 60e3 + m * 60e3;
+const H = {
+  ada: [{ k: 'user', from: 'harness', text: 'Wake: work on t2', ts: at(0) }, { k: 'say', text: 'Header layout: the logo was 4px off on Safari. Fixed in `ui/header.css`, checked at 1440 and 390.', ts: at(3) },
+    { k: 'end', status: 'done', note: 'header fixed, shots in t2', ts: at(4) },
+    ...[0, 30, 60, 90].map((m, i) => [{ k: 'user', from: 'harness', text: 'Wake: t2', ts: day2(m) }, { k: 'end', status: i === 3 ? 'waiting' : 'idle', note: i === 3 ? 'build running' : 'nothing new', ts: day2(m + 1) }]).flat(),
+    { k: 'user', from: 'owner', human: 'owner', text: 'Anyone free for a quick look at the footer?', ch: 'team', ts: day2(2) }, { k: 'say', text: 'I can after the header build. 10 minutes.', ts: day2(3) }, { k: 'end', status: 'idle', ts: day2(4) }],
+  iris: [{ k: 'user', from: 'owner', human: 'owner', text: 'Anyone free for a quick look at the footer?', ch: 'team', ts: day2(2) }, { k: 'say', text: 'Me. Footer links need 44px rows on phone; spec in t3.', ts: day2(5) }, { k: 'end', status: 'done', note: 'spec linked', ts: day2(6) },
+    { k: 'user', from: 'owner', human: 'thomas', text: 'Does the footer need a language picker?', ch: 'goal:site', ts: day2(20) },
+    { k: 'say', text: 'Not yet. One language until launch; the picker goes in the account menu after.\n\n- keeps the footer to two rows\n- matches the app', ts: day2(22) },
+    { k: 'say', text: 'Draft:\n```\n<footer>Pricing · Docs · Status</footer>\n```', ts: day2(23) }, { k: 'say', text: 'Docs live at https://example.com/docs. Code stays code: `curl https://example.com/x`', ts: day2(23) }, { k: 'end', status: 'blocked', note: 'needs the docs URL from Sam', ts: day2(24) }],
+  boss: [{ k: 'user', from: 'owner', human: 'owner', text: 'What is everyone on today?', ts: at(10) }, { k: 'say', text: 'Ada: header (t2). Iris: footer spec (t3). Bo is off until Monday.\n\n| Who | Task |\n|---|---|\n| Ada | t2 |\n| Iris | t3 |\n\n---\n\nt999 is not a task.', ts: at(11) }, { k: 'end', status: 'done', ts: at(12) },
+    ...['Ada · DONE] header fixed', 'Iris · DONE] spec linked', 'Bo · IDLE] nothing new'].map((r, i) => [{ k: 'user', from: 'harness', text: `Team reports:\n[${r}`, ts: at(13 + i * 3) }, { k: 'say', text: 'Handled.\n\nIDLE: nothing else', ts: at(14 + i * 3) }, { k: 'end', status: 'idle', ts: at(15 + i * 3) }]).flat()],
+};
+for (const [id, evs] of Object.entries(H)) fs.writeFileSync(path.join(runs, `${id}.jsonl`), evs.map((e) => JSON.stringify(e)).join('\n') + '\n');
+const stubs = path.join(dir, 'stubs'); fs.mkdirSync(stubs);
+fs.writeFileSync(path.join(stubs, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+const port = await freePort(), base = `http://127.0.0.1:${port}`, cport = await freePort();
+if (port === 4317) throw new Error('refusing live port');
+const server = spawn(process.execPath, ['server.mjs'], { cwd: app, stdio: 'ignore', env: { ...process.env, HOME: dir, SQUIGGLES_HOME: data, PORT: String(port), PATH: `${stubs}:${process.env.PATH}` } });
+const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--use-mock-keychain', `--remote-debugging-port=${cport}`, `--user-data-dir=${path.join(dir, 'chrome')}`, '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
+const fails = [], errors = [], ok = (c, msg) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${msg}`); if (!c) fails.push(msg); };
+try {
+  let up = false;
+  for (let i = 0; i < 200 && !up; i++) { up = await fetch(`${base}/api/humans`).then((r) => r.ok).catch(() => false); if (!up) await pause(200); }
+  if (!up) throw new Error('server not up');
+  let tgt;
+  for (let i = 0; i < 100 && !tgt; i++) { tgt = await fetch(`http://127.0.0.1:${cport}/json/list`).then((r) => r.json()).then((l) => l.find((t) => t.type === 'page')).catch(() => null); if (!tgt) await pause(200); }
+  const ws = new WebSocket(tgt.webSocketDebuggerUrl); await new Promise((r) => (ws.onopen = r));
+  let n = 0; const wait = new Map();
+  ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && wait.has(d.id)) { wait.get(d.id)(d); wait.delete(d.id); }
+    if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails?.exception?.description?.split('\n').slice(0,3).join(' ') || d.params.exceptionDetails?.text); };
+  const cdp = (method, params = {}) => new Promise((r, no) => { const id = ++n; const t = setTimeout(() => { wait.delete(id); no(new Error(`${method}: no reply in 20s`)); }, 20e3); wait.set(id, (d) => { clearTimeout(t); r(d); }); ws.send(JSON.stringify({ id, method, params })); });
+  const ev = async (expr) => { const r = await cdp('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); const x = r.result?.exceptionDetails; if (x) throw new Error(x.exception?.description?.split('\n').slice(0,4).join(' ') || x.text); return r.result?.result?.value; };
+  const shot = async (name) => { if (!SHOTS) return; fs.mkdirSync(SHOTS, { recursive: true }); const { result } = await cdp('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(result.data, 'base64')); };
+  const load = async (url = '/') => { await cdp('Page.navigate', { url: base + url }); for (let t = 0; t < 60 && !(await ev("typeof setView === 'function'").catch(() => false)); t++) await pause(250); await ev("document.querySelector('#joinBtn')?.click(), true"); for (let t = 0; t < 40 && !(await ev("!!document.querySelector('#chatView .crow')")); t++) await pause(250); console.log('  body:', await ev('document.body.className')); };
+  await cdp('Page.enable'); await cdp('Runtime.enable'); await cdp('Emulation.setFocusEmulationEnabled', { enabled: true }); // focus events fire (the mention mirror is built on focus)
+  for (const [theme, scheme] of [['clean', 'light'], ['flat', 'dark']]) {
+    await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await fetch(`${base}/api/room`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ theme }) }).catch(() => {});
+    await load(); await ev(`document.documentElement.dataset.theme = '${theme}', true`);
+    if (theme === 'clean') ok(await ev("document.body.classList.contains('v-chat') && !!document.querySelector('#chatView .crow')"), 'Chat opens by default with a channel list');
+    if (theme === 'clean') { await ev("chatOpen('goal:site'), document.querySelector('#cta').focus(), true"); await pause(200); ok(await ev("(() => { const t = document.querySelector('#cta'); return t.matches(':focus-visible') && getComputedStyle(t).boxShadow === 'none' })()"), 'focused composer has one ring, on the box, not the textarea'); await ev("document.activeElement.blur(), true"); }
+    for (const ch of ['team', 'goal:site', 'dm:ada', 'lead']) {
+      await ev(`chatOpen('${ch}'), true`); await pause(900);
+      const s = await ev("({msgs: document.querySelectorAll('#cstream .cm').length, st: document.querySelectorAll('#cstream .cst').length, name: document.querySelector('#cname')?.textContent, err: document.querySelector('#cstream .cempty')?.textContent || ''})");
+      if (theme === 'clean') ok(s.msgs + s.st > 0, `${ch} shows ${s.msgs} messages, ${s.st} status lines (${s.name}) ${s.err}`);
+      await shot(`1440-${scheme}-${ch.replace(/\W+/g, '-')}`);
+      if (ch === 'lead') ok(await ev("getComputedStyle(document.querySelector('#cstream .ctext table')).fontSize === '13px'"), `${theme}: tables are 13px, no fourth size`);
+      if (theme === 'clean' && ch === 'lead') ok(await ev("(() => { const th = document.querySelector('#cstream .ctext th'), hr = document.querySelector('#cstream .ctext hr'), l = [...document.querySelectorAll('#cstream a.tlink')].map(a => a.textContent); return !!th && getComputedStyle(th).backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(hr).borderTopStyle === 'solid' && l.includes('t2') && !l.includes('t999') })()"), 'lead: table and rule styled as in the 1:1; real task ids link, t999 does not');
+      if (theme === 'clean' && ch === 'lead') ok(await ev("(() => { const f = [...document.querySelectorAll('#cstream .chandled')], txt = document.querySelector('#cstream').innerText; f[0]?.querySelector('.cmore').click(); return f.length === 1 && f[0].querySelector('.cmore').textContent === '3 reports handled' && f[0].querySelectorAll('.cst').length === 3 && !f[0].querySelector('div').hidden && ![...document.querySelectorAll('#cstream .cstw')].some(w => /Idle|Reports|Woke/.test(w.textContent)) && !/\\bHandled\\.|IDLE:/.test(txt) })()"), 'lead: 3 team reports answered Handled fold into one "3 reports handled" line that opens; no Idle, Woke or Handled rows');
+    }
+  }
+  // The empty composer is one line, before and after focus (the mention mirror is laid on top, not above).
+  await ev("chatOpen('goal:site'), true"); await pause(600);
+  const box = async () => ev("(() => { const t = document.querySelector('#cta'), b = t.closest('.cbox'); return { ta: Math.round(t.getBoundingClientRect().height), box: Math.round(b.getBoundingClientRect().height) } })()");
+  const b0 = await box(); await ev("document.querySelector('#cta').focus(), document.querySelector('#cta').dispatchEvent(new Event('input')), true"); await pause(200); const b1 = await box();
+  ok(b0.box <= 56 && b1.box <= 56 && b1.ta <= 34, `empty composer is one line (${b0.ta}px in a ${b0.box}px box, ${b1.ta}px in ${b1.box}px once focused)`);
+  // A goal post with no @name goes to the goal's owner.
+  await ev("(() => { const t = document.querySelector('#cta'); t.value = 'Can we ship the header today?'; t.dispatchEvent(new Event('input')); document.querySelector('#ccomp').requestSubmit(); return true })()"); await pause(1500);
+  ok(await ev("[...document.querySelectorAll('#cstream .cm:not(.pending) .ctext')].some(e => e.textContent.includes('ship the header'))"), 'goal post lands in the goal channel (sent to its owner)');
+  await shot('1440-dark-posted');
+  // #team with no name asks before waking the lead.
+  await ev("chatOpen('team'), true"); await pause(600);
+  await ev("(() => { const t = document.querySelector('#cta'); t.value = 'Lunch?'; document.querySelector('#ccomp').requestSubmit(); return true })()"); await pause(1000);
+  ok(await ev("!document.querySelector('#cask').hidden"), '#team post with no name asks "Send to Lead?"');
+  await shot('1440-dark-team-ask');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await load(); await shot('390-dark-list');
+  await ev("chatOpen('goal:site'), true"); await pause(900); await shot('390-dark-goal');
+  // Layout pre-pass.
+  ok(await ev("(() => { const t = document.querySelector('#cta'); return t.placeholder === 'Message #Website relaunch' && t.offsetHeight < parseFloat(getComputedStyle(t).lineHeight) * 1.6 + 24 })()"), 'goal composer placeholder is one line at 390, routing hint in the header');
+  ok(await ev("/Goes to .+ unless you @name someone/.test(document.querySelector('#csub').textContent)"), 'goal header says who a post goes to');
+  ok(await ev("(() => { const e = document.querySelector('#csub'); return /^Posts go to \\S/.test(e.innerText) && e.scrollWidth <= e.clientWidth })()"), 'goal header subline fits at 390');
+  ok(await ev("(async () => { C.list = null; chatOpen('lead'); chatOpen('goal:site'); const before = document.querySelector('#cta').placeholder; await loadChannels(); return before === 'Message #site' && document.querySelector('#cta').placeholder === 'Message #Website relaunch' })()"), 'goal placeholder takes the name once the list loads');
+  ok(await ev("(async () => { chatOpen('team'); await new Promise((r) => setTimeout(r, 300)); const t = document.querySelector('#cta'), e = document.querySelector('#csub'); const one = t.placeholder === 'Message #team' && t.offsetHeight < parseFloat(getComputedStyle(t).lineHeight) * 1.6 + 24 && e.scrollWidth <= e.clientWidth; chatOpen('goal:site'); await new Promise((r) => setTimeout(r, 300)); return one })()"), '#team composer is one line and its subline fits at 390');
+  ok(await ev("[...document.querySelectorAll('#cstream .cav *')].every((e) => getComputedStyle(e).animationName === 'none')"), 'stream avatars do not animate');
+  ok(await ev("(() => { const t = document.querySelector('#cstream').innerText; return /Thomas/.test(t) && !/\\bthomas\\b/.test(t) })()"), 'a human with no record shows a capitalised name, not the raw id');
+  ok(await ev("[...document.querySelectorAll('#cstream .cst .cstn')].every((n) => !n.querySelector('time') || n.querySelector('.nw time'))"), 'status row time is kept with its last word');
+  ok(await ev("(() => { const a = [...document.querySelectorAll('#cstream a')].find((x) => x.getAttribute('href') === 'https://example.com/docs'); return !!a && a.textContent === 'https://example.com/docs' && !document.querySelector('#cstream code a') })()"), 'bare URLs are links, trailing dot and code spans left alone');
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 }); await load(); await ev("chatOpen('goal:site'), true"); await pause(900);
+  ok(await ev("matchMedia('(pointer: coarse)').matches && [...document.querySelectorAll('#cstream a.tlink, .csend, #copen')].every((e) => { const r = e.getBoundingClientRect(); return r.height >= 44 })"), 'phone targets: task links, Send and Open goal are 44px tall');
+  ok(!errors.length, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
+} catch (e) { console.log('THREW', e.message, '\nerrors:', errors.join(' || ')); fails.push('threw'); } finally {
+  server.kill(); chrome.kill(); await pause(500);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+if (SHOTS) console.log('shots in', SHOTS);
+process.exit(fails.length ? 1 : 0);

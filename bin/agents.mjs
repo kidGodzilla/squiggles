@@ -80,6 +80,24 @@ const cmds = {
   },
   tail: async () => (await call(`/squiggles/${a[0]}/events?n=${a[1] || 60}`)).map(brief).filter(Boolean).join('\n'),
   journal: () => call(`/squiggles/${a[0]}/journal`),
+  // Chat view: channels lists the sidebar; read <channel> [n] prints it; post <channel> "<text>" [--lead] wakes who it routes to.
+  channels: async () => {
+    const c = await call('/chat/channels'), dm = (x) => `  ${x.name}${x.status ? `  ${x.status}` : ''}  (${x.id.replace(/^dm:/, '@')})`;
+    return [c.needs.length && ['Needs you', ...c.needs.map((x) => `  ${x.name}  ${x.status}${x.note ? `: ${x.note}` : ''}`)],
+      ['Channels', ...c.channels.map((x) => `  ${x.name}${x.goal ? `  (#${x.goal})` : ''}`)], ['Direct messages', ...c.dms.map(dm)]].filter(Boolean).flat().join('\n');
+  },
+  read: async () => {
+    if (!a[0]) throw new Error('usage: read <#team|#lead|#goal|@id> [n]');
+    const r = await call(`/chat/read?ch=${encodeURIComponent(a[0])}&n=${Number(a[1]) || 40}`);
+    const at = (t) => { const d = new Date(t), z = (n) => String(n).padStart(2, '0'); return `${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+    return r.messages.map((m) => `${at(m.ts)}  ${m.from.id}${m.room !== m.from.id ? ` (to ${m.room})` : ''}: ${m.kind === 'status' ? `${m.status.toUpperCase()}${m.text ? `: ${m.text}` : ''}` : m.text.replace(/\s+/g, ' ').slice(0, 400)}`).join('\n') || `nothing in ${r.ch} yet`;
+  },
+  post: async () => {
+    const lead = a.includes('--lead'), [ch, ...t] = a.filter((x) => x !== '--lead');
+    if (!ch || !t.length) throw new Error('usage: post <#team|#lead|#goal|@id> "<text>" [--lead]');
+    const r = await call('/chat/post', { ch, text: t.join(' '), toLead: lead });
+    return `posted in ${r.ch}, woke ${r.to.join(', ') || 'no one'}`;
+  },
   // The owner and the lead only: closes a squiggle's transcript and journal to its peers.
   private: () => { if (!a[0] || !['on', 'off'].includes(a[1])) throw new Error('usage: private <id> on|off'); return call(`/squiggles/${a[0]}/update`, { private: a[1] === 'on' }); },
   charter: async () => a[1] == null
@@ -384,7 +402,7 @@ const cmds = {
   remove: () => call(`/squiggles/${a[0]}/remove`, {}),
   // emojis [query]: names from the pack, for react and the page's picker search.
   emojis: async () => { const q = (a[0] || '').toLowerCase(), l = ((await call('/react')).pack || []).filter((n) => n.includes(q)); return l.map((n) => `:${n}:`).join(' ') || 'no match'; },
-  // room radio <fip|fipjazz|...|off> | room volume <0-1> | room voices on|off | room reactions on|off | room chatter quiet|normal|lively | room theme flat|clean | room characters <generator> | room view room|lead|meeting|team|calendar|goals|tasks|merge|review|files|settings | room view files <name> (preview) | room view blocked|rethink | room keys | room view keys|jump | room fold|unfold active|hold|next|done|areas | room view 1on1 <id> | room view calendar week|month | room view settings [room|characters|squiggles|people|sharing|defaults|security] | room chat <id> ["<draft>"] | room lock
+  // room radio <fip|fipjazz|...|off> | room volume <0-1> | room voices on|off | room reactions on|off | room chatter quiet|normal|lively | room theme flat|clean | room characters <generator> | room view chat [#team|#lead|#<goal>|@<id>] | room view room|lead|meeting|team|calendar|goals|tasks|merge|review|files|settings | room view files <name> (preview) | room view blocked|rethink | room keys | room view keys|jump | room fold|unfold active|hold|next|done|areas | room view 1on1 <id> | room view calendar week|month | room view settings [room|characters|squiggles|people|sharing|defaults|security] | room chat <id> ["<draft>"] | room lock
   // room passcode set <code>|clear|status|local on|off: optional lock-screen passcode. Once set, changing it asks for the current one.
   room: async () => {
     if (a[0] === 'passcode') {
@@ -480,6 +498,7 @@ if (!cmds[cmd]) {
     'room reactions on|off',
     'react <chat> <emoji> [words from the message]',
     'room passcode set <code>|clear|status|local on|off',
+    'room view chat [#team|#<goal>|@<id>]',
     'room view 1on1 <id>',
     'room view calendar week|month',
     'room view settings [room|characters|squiggles|people|sharing|defaults|security]',
@@ -547,6 +566,9 @@ if (!cmds[cmd]) {
     'tail <id> [n]',
     'journal <id>',
     'private <id> on|off',
+    'channels',
+    'read <#team|#lead|#goal|@id> [n]',
+    'post <#team|#lead|#goal|@id> "<text>" [--lead]',
     'charter <id> [new text]',
     'rename <id> <name> [role]',
     'create <id> <name> <role> <cwd> <every> <charter>',

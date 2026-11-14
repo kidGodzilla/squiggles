@@ -1,0 +1,133 @@
+// Chat view: channels, reads and post routing over the existing
+// histories. Nothing new is stored: a channel is a read of runs/<id>.jsonl, and a post is a send() tagged with its channel.
+// Channel ids: 'team', 'lead', 'goal:<goal id>', 'dm:<squiggle or human id>'. Pure: the server passes in what it reads.
+
+const NAME_MAX = 28;
+const cut = (s) => (s.length > NAME_MAX ? `${s.slice(0, NAME_MAX - 1)}…` : s);
+const byName = (a, b) => (a.name || a.id).localeCompare(b.name || b.id, 'en', { sensitivity: 'base' });
+
+// The word after a name in the sidebar (no dots). Humans show nothing in phase 1.
+export function statusWord(v = {}) {
+  if (v.paused) return 'off';
+  return ['working', 'waiting', 'blocked', 'rethink'].includes(v.status) ? v.status : 'idle';
+}
+
+// '#team', '#lead', '#<goal>', '@<id>' or a raw id, as typed in the CLI or a link.
+export function channelId(s, goals = []) {
+  s = String(s || '').trim();
+  if (/^(team|lead)$/.test(s.replace(/^#/, ''))) return s.replace(/^#/, '');
+  if (s.startsWith('@')) return `dm:${s.slice(1).toLowerCase()}`;
+  if (s.startsWith('#')) return `goal:${s.slice(1)}`;
+  if (/^(goal|dm):/.test(s)) return s;
+  return goals.some((g) => g.id === s) ? `goal:${s}` : `dm:${s.toLowerCase()}`;
+}
+
+// Sidebar: Needs you, Channels (#team, #lead, goals by due then name), DMs (the owner, people A-Z, squiggles A-Z; never reordered).
+export function channels({ goals = [], squiggles = [], humans = [] } = {}) {
+  const lead = squiggles.find((s) => s.lead);
+  const due = (g) => g.due || '9999';
+  const goalCh = [...goals].sort((a, b) => due(a).localeCompare(due(b)) || byName({ name: a.title }, { name: b.title }))
+    .map((g) => ({ id: `goal:${g.id}`, name: `#${cut(g.title || g.id)}`, goal: g.id, owner: g.owner || null }));
+  const owner = humans.find((h) => h.id === 'owner') || { id: 'owner', name: 'You' };
+  const people = humans.filter((h) => h.id !== 'owner').sort(byName);
+  const sq = squiggles.filter((s) => !s.lead).sort(byName);
+  return {
+    needs: squiggles.filter((s) => ['blocked', 'rethink'].includes(statusWord(s))).sort(byName)
+      .map((s) => ({ id: `dm:${s.id}`, name: s.name || s.id, status: statusWord(s), note: s.note || '' })),
+    channels: [{ id: 'team', name: '#team' }, ...(lead ? [{ id: 'lead', name: '#lead', squiggle: lead.id }] : []), ...goalCh],
+    dms: [owner, ...people].map((h) => ({ id: `dm:${h.id}`, name: h.name || h.id, kind: 'human' }))
+      .concat(sq.map((s) => ({ id: `dm:${s.id}`, name: s.name || s.id, kind: 'squiggle', status: statusWord(s) }))),
+  };
+}
+
+// One event as a channel message, or null for what a channel doesn't show (tools, logs, state).
+export function message(ev, sqId) {
+  if (ev.k === 'user') {
+    const human = ev.from === 'owner';
+    return { ts: ev.ts, room: sqId, kind: 'msg', from: { kind: human ? 'human' : ['harness', 'terminal'].includes(ev.from) ? ev.from : 'squiggle', id: human ? ev.human || 'owner' : ev.from },
+      text: ev.text || '', ...(ev.imgs && { imgs: ev.imgs }), ...(ev.ch && { ch: ev.ch }), ...(['lead', 'mention'].includes(ev.from) && { wake: ev.from }) };
+  }
+  if (ev.k === 'say') return { ts: ev.ts, room: sqId, kind: 'msg', from: { kind: 'squiggle', id: ev.by || sqId }, text: ev.text || '' };
+  if (ev.k === 'end' && ev.status) return { ts: ev.ts, room: sqId, kind: 'status', from: { kind: 'squiggle', id: sqId }, status: ev.status, text: ev.note || '', ...(ev.proactive?.length && { proactive: ev.proactive }) };
+  return null;
+}
+
+// Split a history into turns: a turn opens at a user event that arrives while idle and closes at its end line.
+function turns(events) {
+  const out = []; let cur = null;
+  for (const e of events) {
+    if (e.k === 'user' && !cur) { cur = { start: e, events: [] }; out.push(cur); }
+    if (cur) cur.events.push(e); else out.push({ start: null, events: [e] });
+    if (e.k === 'end') cur = null;
+  }
+  return out;
+}
+
+// Which goal a turn is about: its channel tag, else the first task id in the wake text, else the squiggle's only active goal.
+export function turnGoal(start, sqId, { tasks = [], goals = [] } = {}) {
+  if (start?.ch?.startsWith('goal:')) return start.ch.slice(5);
+  if (start?.ch) return null;
+  const ids = new Set(goals.map((g) => g.id));
+  for (const m of String(start?.text || '').matchAll(/\bt(\d+)\b/g)) {
+    const t = tasks.find((x) => x.id === `t${m[1]}`); if (t?.goal && ids.has(t.goal)) return t.goal;
+  }
+  const mine = goals.filter((g) => g.owner === sqId || tasks.some((t) => t.goal === g.id && t.owner === sqId && t.status !== 'done'));
+  return mine.length === 1 ? mine[0].id : null;
+}
+
+// A channel's messages, oldest first. events(id) returns that squiggle's history; visible(id) hides private squiggles from the caller.
+export function streamFor(ch, { events, goals = [], tasks = [], squiggles = [], visible = () => true, n = 200 } = {}) {
+  const ok = (id) => squiggles.some((s) => s.id === id) && visible(id);
+  const lead = squiggles.find((s) => s.lead);
+  const from = (id) => events(id).map((e) => message(e, id)).filter(Boolean);
+  let out;
+  if (ch.startsWith('dm:')) out = ok(ch.slice(3)) ? from(ch.slice(3)) : [];
+  else if (ch === 'lead') out = lead && ok(lead.id) ? from(lead.id) : [];
+  else {
+    const goal = ch.startsWith('goal:') ? ch.slice(5) : null;
+    if (goal && !goals.some((g) => g.id === goal)) throw new Error(`no active goal ${goal}`);
+    if (!goal && ch !== 'team') throw new Error(`no channel ${ch}`);
+    const seen = new Set(); out = [];
+    for (const s of squiggles) {
+      if (!ok(s.id)) continue;
+      for (const t of turns(events(s.id))) {
+        if (!t.start) continue;
+        const hit = goal ? turnGoal(t.start, s.id, { tasks, goals }) === goal : t.start.ch === 'team';
+        for (const e of t.events) {
+          // A post tagged for a channel mid-turn belongs to that channel, not the turn's.
+          const own = e !== t.start && e.k === 'user' && e.ch;
+          if (own ? e.ch !== ch : !hit) continue;
+          const m = message(e, s.id); if (!m) continue;
+          if (m.from.kind === 'harness') continue; // wake prompts are the harness's, not a channel line
+          // One post to #team wakes several squiggles: show it once.
+          if ((e === t.start || own) && m.from.kind === 'human') { const key = `${m.ts}|${m.text}`; if (seen.has(key)) continue; seen.add(key); }
+          out.push(m);
+        }
+      }
+    }
+  }
+  const at = (t) => (typeof t === 'number' ? t : Date.parse(t) || 0); // events carry epoch ms
+  out.sort((a, b) => at(a.ts) - at(b.ts)); // DMs too: a history can be written out of order
+  return out.slice(-n);
+}
+
+// Who a post wakes. @names always; else a DM's squiggle, #lead's lead, a goal's owner; #team with no name asks first.
+export function route(ch, text, { goals = [], squiggles = [], humans = [], toLead = false } = {}) {
+  const lead = squiggles.find((s) => s.lead);
+  const find = (w) => (w === 'lead' ? lead : squiggles.find((s) => s.id === w || (s.name || '').toLowerCase() === w));
+  const named = [...new Set([...String(text || '').matchAll(/@([\w-]+)/g)].map((m) => find(m[1].toLowerCase())?.id).filter(Boolean))];
+  let base = [];
+  if (ch.startsWith('dm:')) {
+    const id = ch.slice(3);
+    if (squiggles.some((s) => s.id === id)) base = [id];
+    else if (humans.some((h) => h.id === id)) { if (!named.length) throw new Error('messages between people come in phase 2; @name a squiggle to wake one'); }
+    else throw new Error(`no one called ${id}`);
+  } else if (ch === 'lead') base = lead ? [lead.id] : [];
+  else if (ch.startsWith('goal:')) {
+    const g = goals.find((x) => x.id === ch.slice(5)); if (!g) throw new Error(`no active goal ${ch.slice(5)}`);
+    if (!named.length) base = g.owner && squiggles.some((s) => s.id === g.owner) ? [g.owner] : lead ? [lead.id] : [];
+  } else if (ch === 'team') {
+    if (!named.length) { if (!toLead) return { ask: 'lead', to: [] }; base = lead ? [lead.id] : []; }
+  } else throw new Error(`no channel ${ch}`);
+  return { to: [...new Set([...base, ...named])] };
+}

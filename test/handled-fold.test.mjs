@@ -3,7 +3,9 @@ import fs from 'node:fs'; import vm from 'node:vm';
 
 // The lead's bare "Handled." replies must not add chat lines; one fold per chat collects them.
 const js = fs.readFileSync(new URL('../ui/room.js', import.meta.url), 'utf8');
-const src = js.slice(js.indexOf('const HANDLED'), js.indexOf('function chatEvent'));
+// The fold rules live in chatline.js; room.js paints them.
+const line = fs.readFileSync(new URL('../ui/chatline.js', import.meta.url), 'utf8');
+const src = line + js.slice(js.indexOf('function foldHandled'), js.indexOf('function chatEvent'));
 function room() {
   const shown = [], cw = { classList: { contains: () => false } };
   const ctx = { S: { hist: {} }, esc: (s) => s, when: () => '', document: { getElementById: () => cw },

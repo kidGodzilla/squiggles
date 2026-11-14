@@ -32,7 +32,7 @@ async function loadBoard() {
   if (B.view === 'merge') loadMerges();
   if (B.view === 'tasks') loadStuck();
 }
-window.onBoard = () => loadBoard();
+window.onBoard = () => { loadBoard(); window.onChatBoard?.(); };
 
 // ---------- Goals: the whiteboard ----------
 // Areas: ongoing responsibilities with no finish line sit in one strip above the columns, never in a tier.
@@ -832,10 +832,10 @@ function setView(v, who, nav) {
   const office = v === 'lead' || v === 'one' || v === 'meeting';
   if (v === 'lead') who = leadId() || who; if (v === 'one' && !who) v = 'room'; if (v === 'meeting') who = meetOrder();
   B.view = v; B.who = who; closePop(); paintMeetOn(); if (v !== 'merge' && B.diff) closeDiff(false);
-  document.body.classList.toggle('v-goals', v === 'goals'); document.body.classList.toggle('v-tasks', v === 'tasks'); document.body.classList.toggle('v-merge', v === 'merge'); document.body.classList.toggle('v-files', v === 'files'); document.body.classList.toggle('v-team', v === 'team'); document.body.classList.toggle('v-settings', v === 'settings'); document.body.classList.toggle('v-cal', v === 'calendar');
+  document.body.classList.toggle('v-goals', v === 'goals'); document.body.classList.toggle('v-tasks', v === 'tasks'); document.body.classList.toggle('v-merge', v === 'merge'); document.body.classList.toggle('v-files', v === 'files'); document.body.classList.toggle('v-team', v === 'team'); document.body.classList.toggle('v-settings', v === 'settings'); document.body.classList.toggle('v-cal', v === 'calendar'); document.body.classList.toggle('v-chat', v === 'chat');
   document.body.classList.toggle('v-one', office); document.body.classList.toggle('v-meet', v === 'meeting'); if (v !== 'meeting') document.body.classList.remove('sharing'); document.body.classList.toggle('v-lead', v === 'lead'); if (v === 'lead') loadCall(); setOffice(office ? who : '');
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
-  $('.tabs .tmore').classList.toggle('on', ['team', 'calendar', 'goals', 'files'].includes(v)); moreTabs(false);
+  $('.tabs .tmore').classList.toggle('on', ['lead', 'team', 'calendar', 'goals', 'files'].includes(v)); moreTabs(false);
   try { localStorage.agentsView = v === 'one' ? 'one:' + who : v; } catch {}
   // The view lives in the URL (?view=tasks, ?view=one&with=<id>): back, forward, new tabs and copied links.
   const q = viewUrl(v, who);
@@ -844,6 +844,7 @@ function setView(v, who, nav) {
   if (v === 'merge') loadMerges();
   if (v === 'team') { renderTeam(); loadHumans(); loadCost(); loadUsage(); loadWatches(); }
   if (v === 'calendar') loadCal();
+  if (v === 'chat') chatShow();
   if (v === 'goals') loadLoad();
   if (v === 'files' && typeof loadFiles === 'function') loadFiles();
   if (v === 'settings') { if (typeof renderSettings === 'function') renderSettings(); loadHumans(); }
@@ -865,7 +866,8 @@ const moreTabs = (on) => { $('.tabs').classList.toggle('open', on); $('.tabs .tm
 document.querySelector('.tabs').onclick = (e) => { if (e.target.closest('.tmore')) { e.stopPropagation(); return moreTabs(!$('.tabs').classList.contains('open')); } const v = e.target.dataset.view; if (v) setView(v); };
 document.addEventListener('click', (e) => { if (!e.target.closest('.tabs')) moreTabs(false); });
 function viewUrl(v = B.view, who = B.who) {
-  const p = new URLSearchParams(); if (v && v !== 'room') p.set('view', v); if (v === 'one') p.set('with', who);
+  const p = new URLSearchParams(); if (v) p.set('view', v); // room too: Chat is the default view
+  if (v === 'chat' && C.ch) p.set('ch', C.ch); if (v === 'one') p.set('with', who);
   // Board filters: goals search; tasks search, goal, owner and show (open is the default).
   if (v === 'goals' && B.gq) p.set('q', B.gq);
   if (v === 'tasks') { if (B.tq) p.set('q', B.tq); if (B.tgoal) p.set('goal', B.tgoal); if (B.towner) p.set('owner', B.towner); if (B.tshow !== 'open') p.set('show', B.tshow); }
@@ -880,13 +882,14 @@ function viewUrl(v = B.view, who = B.who) {
 // Opening, raising or closing a floating chat updates the URL in place, without a history step.
 function syncUrl() { const q = viewUrl(); if (location.search !== q) history.replaceState(null, '', location.pathname + q); }
 const SET_TABS = ['room', 'characters', 'squiggles', 'people', 'sharing', 'defaults', 'security'], setTab = (t) => (SET_TABS.includes(t) ? t : 'room');
-const VIEWS = ['room', 'lead', 'meeting', 'one', 'team', 'calendar', 'goals', 'tasks', 'merge', 'files', 'settings'];
+const VIEWS = ['chat', 'room', 'lead', 'meeting', 'one', 'team', 'calendar', 'goals', 'tasks', 'merge', 'files', 'settings'];
 function viewFromUrl(search, nav) {
   const q = new URLSearchParams(search), v = q.get('view');
   if (!VIEWS.includes(v)) return false;
   if (v === 'goals') $('#gq').value = B.gq = q.get('q') || '';
   if (v === 'tasks') { $('#tq').value = B.tq = q.get('q') || ''; B.tgoal = q.get('goal') || ''; B.towner = q.get('owner') || ''; B.tshow = ['open', 'all', 'stale', 'stuck', 'suggest'].includes(q.get('show')) ? q.get('show') : 'open'; }
   if (v === 'settings') B.stab = setTab(q.get('tab'));
+  if (v === 'chat') C.want = q.get('ch') || '';
   if (v === 'calendar') {
     const w = /^(\d{4})-(\d\d)-(\d\d)$/.exec(q.get('week') || ''), mo = /^(\d{4})-(\d\d)$/.exec(q.get('month') || '');
     B.week = mondayOf(w ? new Date(+w[1], w[2] - 1, +w[3]) : new Date()); B.month = mo ? new Date(+mo[1], mo[2] - 1, 1) : monthOf(new Date());
@@ -896,14 +899,14 @@ function viewFromUrl(search, nav) {
   setView(v, q.get('with') || '', nav); if (d) openDiff(d); return true;
 }
 window.addEventListener('popstate', () => {
-  if (!viewFromUrl(location.search, 'none')) setView('room', '', 'none');
+  if (!viewFromUrl(location.search, 'none')) setView('chat', '', 'none');
   const c = new URLSearchParams(location.search).get('chat'); if (S.joined && S.sq[c]) openChat(c);
 });
-// The URL wins; without one, the last view.
+// The URL wins; without one, the last view; never used here, Chat.
 setTimeout(() => {
   if (viewFromUrl(URL0, 'replace')) return;
   let v = ''; try { v = localStorage.agentsView || ''; } catch {}
-  if (['goals', 'tasks', 'lead', 'merge', 'files', 'team', 'calendar', 'settings'].includes(v)) setView(v, '', 'replace'); else if (v.startsWith('one:')) setView('one', v.slice(4), 'replace');
+  if (['room', 'goals', 'tasks', 'lead', 'merge', 'files', 'team', 'calendar', 'settings'].includes(v)) setView(v, '', 'replace'); else if (v.startsWith('one:')) setView('one', v.slice(4), 'replace'); else setView('chat', '', 'replace');
 }, 0);
 loadBoard();
 document.querySelector('.brand').onclick = () => setView('room');

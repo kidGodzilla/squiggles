@@ -1,0 +1,112 @@
+// t5710 end to end: the Chat routes and CLI (channels, read, post) in a temp room with a stub `claude`.
+// HOME and SQUIGGLES_HOME are the temp room: nothing here touches the live room.
+import test, { after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, execFileSync } from 'node:child_process';
+
+const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const room = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'chat-')));
+const HOME = path.join(room, 'home'), APP = path.join(room, 'app'), DATA = path.join(room, 'data'), BIN = path.join(room, 'stub');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const inbox = (id) => { try { return fs.readFileSync(path.join(HOME, `inbox-${id}.jsonl`), 'utf8'); } catch { return ''; } };
+async function until(fn, what, ms = 20000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) { const v = await fn(); if (v) return v; }
+  throw new Error(`timed out: ${typeof what === 'function' ? what() : what}`);
+}
+const port = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => res(p)); }); });
+
+// A turn reports its context on an assistant event, then ends IDLE. `/compact` answers the way the real CLI does.
+const stub = `#!/usr/bin/env node
+const fs = require('fs'), path = require('path');
+const home = process.env.HOME, id = process.env.AGENTS_ID, sid = 'stub-' + id;
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+let buf = '', n = 0;
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (d) => {
+  buf += d; const lines = buf.split('\\n'); buf = lines.pop();
+  for (const l of lines) {
+    fs.appendFileSync(path.join(home, 'inbox-' + id + '.jsonl'), l + '\\n');
+    out({ type: 'system', subtype: 'init', session_id: sid });
+    if (l.includes('/compact')) { out({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'manual', pre_tokens: 60000 } }); out({ type: 'result', subtype: 'success', result: '', session_id: sid, usage: {}, total_cost_usd: 0.5 + n }); continue; }
+    n++;
+    out({ type: 'assistant', message: { id: 'm' + n, content: [{ type: 'text', text: 'IDLE: nothing new' }], usage: { input_tokens: 5, cache_read_input_tokens: id === 'big' ? 60000 : 1000, cache_creation_input_tokens: 0 } } });
+    out({ type: 'result', subtype: 'success', result: 'IDLE: nothing new', session_id: sid, usage: {}, total_cost_usd: n });
+  }
+});
+process.stdin.on('end', () => process.exit(0));
+`;
+
+let server, base, log = '';
+const PAGE = { 'user-agent': 'Mozilla/5.0', 'sec-fetch-site': 'same-origin' };
+const api = (p, b, headers = {}) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(b) });
+const wake = (id, text) => api(`/api/squiggles/${id}/send`, { text, from: 'harness' });
+const up = () => fetch(`${base}/api/humans`).then((r) => r.ok).catch(() => false);
+
+before(async () => {
+  fs.mkdirSync(HOME); fs.mkdirSync(APP); fs.mkdirSync(BIN);
+  // The code only: never the board, journals, runs or research.
+  const DIRS = new Set(['assets', 'bin', 'claude', 'codex', 'cursor', 'muse', 'pi', 'prompts', 'ui', 'voice']);
+  for (const f of fs.readdirSync(REPO, { withFileTypes: true })) {
+    if (f.isDirectory() ? DIRS.has(f.name) : f.name.endsWith('.mjs') || f.name === 'package.json') fs.cpSync(path.join(REPO, f.name), path.join(APP, f.name), { recursive: true });
+  }
+  if (fs.existsSync(path.join(REPO, 'node_modules'))) fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(APP, 'node_modules'));
+  for (const [id, extra] of [['boss', { lead: true, name: 'Boss' }], ['iris', { name: 'Iris' }], ['bob', { name: 'Bob' }], ['hid', { name: 'Hid', private: true }]]) {
+    const d = path.join(DATA, 'squiggles', id); fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, 'squiggle.json'), JSON.stringify({ name: id, ...extra, role: 'Test', cwd: '~', every: 0, paused: true, permissionMode: 'auto' }));
+    fs.writeFileSync(path.join(d, 'charter.md'), 'Test fixture.\n'); fs.writeFileSync(path.join(d, 'journal.md'), '');
+  }
+  fs.writeFileSync(path.join(DATA, 'goals.json'), JSON.stringify({ active: [{ id: 'g1', title: 'Goal one', owner: 'bob', due: '2026-12-01' }, { id: 'g0', title: 'Another goal', owner: 'iris' }], hold: [], todo: [], done: [] }));
+  fs.writeFileSync(path.join(DATA, 'tasks.json'), JSON.stringify({ last: 1, tasks: [{ id: 't1', title: 'x', status: 'doing', goal: 'g1', owner: 'bob' }] }));
+  fs.writeFileSync(path.join(BIN, 'claude'), stub, { mode: 0o755 });
+  const p = await port(); base = `http://127.0.0.1:${p}`; PAGE.origin = base;
+  server = spawn(process.execPath, ['server.mjs'], { cwd: APP, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, HOME, SQUIGGLES_HOME: DATA, PORT: String(p), PATH: `${BIN}:${process.env.PATH}` } });
+  server.stdout.on('data', (d) => { log += d; }); server.stderr.on('data', (d) => { log += d; });
+  await until(up, () => `server up: ${log.slice(-400)}`);
+});
+after(async () => {
+  if (await up()) await api('/api/quit', { now: true }, PAGE).catch(() => {});
+  if (server && server.exitCode === null) { server.kill(); await new Promise((r) => { server.on('exit', r); setTimeout(r, 3000); }); }
+  await sleep(500);
+  fs.rmSync(room, { recursive: true, force: true });
+});
+
+
+const cli = (...args) => { try { return execFileSync(process.execPath, [path.join(APP, 'bin', 'agents.mjs'), ...args], { env: { PATH: process.env.PATH, HOME, SQUIGGLES_HOME: DATA, PORT: new URL(base).port }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return `ERR ${e.stderr}${e.stdout}`; } };
+const get = (p) => fetch(base + p, { headers: PAGE }).then((r) => r.json());
+
+test('channels: #team, #lead, goals by due date, DMs A-Z by name with status words', async () => {
+  const c = await get('/api/chat/channels');
+  assert.deepEqual(c.channels.map((x) => x.id), ['team', 'lead', 'goal:g1', 'goal:g0']);
+  assert.deepEqual(c.dms.map((x) => x.id), ['dm:owner', 'dm:bob', 'dm:hid', 'dm:iris']);
+  assert.ok(c.dms.filter((x) => x.kind === 'squiggle').every((x) => x.status === 'off'), 'paused fixtures read off');
+  const out = cli('channels');
+  assert.match(out, /Channels\n  #team\n  #lead\n  #Goal one  \(#g1\)/); assert.match(out, /Bob  off  \(@bob\)/);
+});
+
+test('post routes: #team asks first, --lead sends to the lead, a goal wakes its owner, @name wakes only them', async () => {
+  assert.match(cli('post', '#team', 'anyone?'), /No one named\. Send to Lead\?/);
+  assert.equal(inbox('boss'), '');
+  assert.match(cli('post', '#team', 'anyone?', '--lead'), /posted in team, woke boss/);
+  assert.match(cli('post', '#g1', 'status of t1?'), /posted in goal:g1, woke bob/);
+  assert.match(cli('post', '#g0', 'hi @bob'), /posted in goal:g0, woke bob/);
+  assert.match(cli('post', '@iris', 'hello'), /posted in dm:iris, woke iris/);
+  await until(() => inbox('bob').includes('status of t1?') && inbox('bob').includes('hi @bob') && inbox('boss').includes('anyone?') && inbox('iris').includes('hello'), () => log.slice(-600));
+  assert.ok(!inbox('iris').includes('hi @bob'), 'a goal post with an @name wakes only that name');
+  assert.match(cli('post', '#nope', 'x'), /no active goal nope/);
+});
+
+test('read: a goal channel holds its posts and the replies; #team; a DM', async () => {
+  await until(async () => (await get('/api/chat/read?ch=goal:g1')).messages.some((m) => m.kind === 'status'), 'reply landed');
+  const g1 = (await get('/api/chat/read?ch=%23g1')).messages;
+  assert.deepEqual(g1.map((m) => [m.room, m.kind, m.from.id]), [['bob', 'msg', 'terminal'], ['bob', 'msg', 'bob'], ['bob', 'status', 'bob']]);
+  assert.equal(g1[0].ch, 'goal:g1'); assert.equal(g1[2].status, 'idle');
+  const g0 = (await get('/api/chat/read?ch=goal:g0')).messages;
+  assert.deepEqual(g0.filter((m) => m.kind === 'msg' && m.from.kind === 'terminal').map((m) => m.text), ['hi @bob']);
+  assert.match(cli('read', '#team'), /terminal \(to boss\): anyone\?/);
+  assert.match(cli('read', '@iris'), /terminal \(to iris\): hello[\s\S]*IDLE/);
+  assert.match(cli('read', '#g1', '1'), /^\S+ \S+  bob: IDLE: nothing new\n?$/);
+});

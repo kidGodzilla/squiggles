@@ -424,10 +424,13 @@ function fileUrl(p) {
 const mdImg = (u, alt) => `<a class="mimg" href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(alt || 'Image')}" loading="lazy"></a>`;
 // Bare image paths in a paragraph (code spans included, ![]() excluded) show under it, once each.
 const pathImgs = (raw) => { const seen = new Set(), out = []; for (const m of raw.replace(/!\[[^\]]*\]\([^)\s]+\)/g, '').matchAll(IMG_PATH)) { const u = fileUrl(m[0]); if (u && !seen.has(u)) { seen.add(u); out.push(mdImg(u, m[0].split('/').pop())); } } return out.length ? `<div class="mimgs">${out.join('')}</div>` : ''; };
+// Bare http(s) URLs become links; code spans and existing links are skipped. Trailing punctuation stays text.
+const AUTOLINK = /<code>[\s\S]*?<\/code>|<a [^>]*>[\s\S]*?<\/a>|(https?:\/\/[^\s<]+)/g;
+const autoA = (u) => { const t = /(?:[.,;:!?)\]']|&quot;|&gt;)+$/.exec(u)?.[0] || ''; const h = u.slice(0, u.length - t.length); return `<a href="${h}" target="_blank" rel="noopener">${h}</a>${t}`; };
 function md(src) {
   const blocks = [], text = String(src || '').replace(/```(\w*)\n?([\s\S]*?)```/g, (_, l, code) => { blocks.push(`<pre><code>${esc(code.replace(/\n$/, ''))}</code></pre>`); return `\u0000${blocks.length - 1}\u0000`; });
   const inline = (s) => { const im = []; s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (all, alt, u) => { const f = fileUrl(u); if (!f) return `[${alt || u}](${u})`; im.push(mdImg(f, alt)); return `\u0001${im.length - 1}\u0001`; }); return inline0(s).replace(/\u0001(\d+)\u0001/g, (_, i) => im[+i]); };
-  const inline0 = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>').replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/\[([^\]]+)\]\(1on1:([a-z0-9_-]+)\)/g, '<a href="#" class="go1" data-sq="$2">$1</a>');
+  const inline0 = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>').replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/\[([^\]]+)\]\(1on1:([a-z0-9_-]+)\)/g, '<a href="#" class="go1" data-sq="$2">$1</a>').replace(AUTOLINK, (m, u) => (u ? autoA(u) : m));
   return text.split(/\n{2,}/).map((para) => {
     if (/^\u0000\d+\u0000$/.test(para.trim())) return blocks[+para.trim().slice(1, -1)];
     const lines = para.split('\n');
@@ -453,34 +456,27 @@ const chatLine = (id, ev) => {
   if (ev.k === 'user' && ev.from === 'owner') {
     const h = ev.human || 'owner';
     const imgs = (ev.imgs || []).length ? `<div class="mimgs">${ev.imgs.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Image"></a>`).join('')}</div>` : '';
-    return h === (S.me || 'owner') ? { cls: 'm you', text: ev.text, html: mentionHtml(esc(ev.text)) + imgs } : { cls: 'm you other', text: ev.text, html: mentionHtml(esc(`${B.humans.find((x) => x.id === h)?.name || h}: ${ev.text}`)) + imgs };
+    return h === (S.me || 'owner') ? { cls: 'm you', text: ev.text, html: mentionHtml(esc(ev.text)) + imgs } : { cls: 'm you other', text: ev.text, html: mentionHtml(esc(`${humanName(B.humans, h)}: ${ev.text}`)) + imgs };
   }
   if (ev.k === 'user') {
-    const from = ev.from === 'lead' ? 'From the lead' : ev.from === 'mention' ? 'Mentioned' : ev.from === 'terminal' ? 'From a terminal' : ev.from === 'harness' ? (/^Team reports/.test(ev.text) ? 'Team reports' : 'Woke up') : ev.from;
-    const rep = /^Team reports/.test(ev.text) ? ev.text.split('\n').filter((l) => l.startsWith('[')) : null;
-    return { cls: 'm sys', rep, text: rep ? `${from}: ${ev.text.split('\n').filter((l) => l.startsWith('[')).length}` : `${from}: ${ev.text.split('\n')[0].slice(0, 80)}` };
+    const from = wakeLabel(ev.from, ev.text), rep = reportLines(ev.text);
+    return { cls: 'm sys', rep, text: rep ? `${from}: ${rep.length}` : `${from}: ${ev.text.split('\n')[0].slice(0, 80)}` };
   }
-  if (ev.k === 'say') { const t = ev.text.replace(/^\s*(DONE|IDLE):.*$/gim, '').trim(); if (HANDLED.test(t)) return { handled: true }; return t ? { cls: 'm lead', html: (ev.by ? `<b class="by">${esc(S.sq[ev.by]?.name || ev.by)}</b>` : '') + mentionHtml(md(t)) + `<span class="when">${when(ev.ts)}</span>` } : null; }
-  if (ev.k === 'end' && !s?.lead && ev.status !== 'idle' && ev.note) return { cls: 'm sys', text: `${(ev.status === 'done' && ev.proactive?.length ? 'Proactive' : STATUS_WORD[ev.status]) || ev.status}: ${ev.note}` };
+  if (ev.k === 'say') { const t = stripStatus(ev.text); if (HANDLED.test(t)) return { handled: true }; return t ? { cls: 'm lead', html: (ev.by ? `<b class="by">${esc(S.sq[ev.by]?.name || ev.by)}</b>` : '') + mentionHtml(md(t)) + `<span class="when">${when(ev.ts)}</span>` } : null; }
+  if (ev.k === 'end' && endShown(s?.lead, ev.status, ev.note)) return { cls: 'm sys', text: `${endWord(ev.status, ev.proactive, STATUS_WORD)}: ${ev.note}` };
   return null;
 };
-// The lead answers most team reports with just "Handled.": the reply and the report it answers fold into
-// one quiet line, "7 reports handled", that opens to list them. The transcript keeps everything.
-const HANDLED = /^handled[.!]?$/i;
+// "Handled." folds: the rules are foldStep in chatline.js; this paints them.
 function foldHandled(id, ts) {
-  const h = S.hist[id] = S.hist[id] || [], last = h[h.length - 1];
-  let items = [];
-  if (last?.rep) { h.pop(); last.el?.remove(); items = last.rep.map((r) => ({ r, ts: last.ts })); }
-  // One fold per chat: a later "Handled." moves it to the bottom instead of adding a line.
-  const at = h.findLastIndex((x) => x.fold), cw = document.getElementById('cw-' + id);
-  if (at >= 0 && at === h.length - 1) { h[at].fold.push(...items); h[at].ts = ts; foldPaint(h[at]); return; }
-  const f = at < 0 ? { cls: 'm sys fold', fold: [], ts } : h.splice(at, 1)[0];
-  f.fold.push(...items); f.ts = ts; foldPaint(f); h.push(f);
-  f.el?.remove(); if (cw && !cw.classList.contains('min')) appendLine(cw, f, true);
+  const h = S.hist[id] = S.hist[id] || [], cw = document.getElementById('cw-' + id);
+  const { fold: f, removed, moved } = foldStep(h, ts);
+  for (const x of removed) x.el?.remove();
+  foldPaint(f);
+  if (moved) { f.el?.remove(); if (cw && !cw.classList.contains('min')) appendLine(cw, f, true); }
 }
 function foldPaint(f) {
-  const n = f.fold.length, item = ({ r, ts }) => { const m = /^\[(.+?) · \w+\]\s*(.*)$/.exec(r); return `<li>${m ? `<b>${esc(m[1])}</b> ${esc(m[2])}` : esc(r)}<span class="when">${when(ts)}</span></li>`; };
-  f.html = `<button type="button" class="fhead">${n ? `${n} report${n === 1 ? '' : 's'} handled` : 'Handled'}</button>${n ? `<ul>${f.fold.map(item).join('')}</ul>` : ''}`;
+  const n = f.fold.length, item = ({ r, ts }) => { const x = reportItem(r); return `<li>${x.name ? `<b>${esc(x.name)}</b> ` : ''}${esc(x.text)}<span class="when">${when(ts)}</span></li>`; };
+  f.html = `<button type="button" class="fhead">${foldTitle(n)}</button>${n ? `<ul>${f.fold.map(item).join('')}</ul>` : ''}`;
   if (f.el) { const open = f.el.classList.contains('open'); f.el.innerHTML = f.html; f.el.classList.toggle('open', open); }
 }
 function chatEvent(id, ev, live) {
@@ -510,7 +506,7 @@ const RX_CUDDLY = 'blobbee_hug_heart blobbee_snuggle blobbee_uwu blobbee_heart_e
 const rxFace = (e) => { const m = /^:([a-z0-9_]+):$/.exec(e); return m ? `<img class="rxface" src="/ui/emoji/${m[1]}.svg" alt="${e}" loading="lazy">` : esc(e); };
 const rxWords = (e) => e.replace(/^:|:$/g, '').replace(/_/g, ' ');
 const rxBtn = (e) => `<button type="button" data-e="${esc(e)}" title="${esc(rxWords(e))}" aria-label="${esc(rxWords(e))}">${rxFace(e)}</button>`;
-const rxName = (by) => S.sq[by]?.name || B.humans.find((h) => h.id === by)?.name || (by === 'owner' ? 'You' : by);
+const rxName = (by) => S.sq[by]?.name || (by === 'owner' && !B.humans.some((h) => h.id === by) ? 'You' : humanName(B.humans, by));
 function paintRx(d, id) {
   if (!d.dataset.ts) return;
   const list = S.rx[`${id}:${d.dataset.ts}`] || [], me = S.me || 'owner', groups = new Map();
@@ -637,7 +633,8 @@ function mentionOpen(ta) {
   const before = ta.value.slice(0, ta.selectionStart), m = before.match(/(^|\s)@([\w-]*)$/);
   if (!m) return mentionClose();
   const q = m[2].toLowerCase();
-  MN.list = mentionables().filter((x) => !q || x.name.toLowerCase().startsWith(q) || x.id.toLowerCase().startsWith(q) || (q && x.role === 'Lead' && 'lead'.startsWith(q)));
+  const all = mentionables(), ord = ta.closest('#chatView') ? [...all.filter((x) => x.human), ...all.filter((x) => !x.human)] : all; // Chat: people first
+  MN.list = ord.filter((x) => !q || x.name.toLowerCase().startsWith(q) || x.id.toLowerCase().startsWith(q) || (q && x.role === 'Lead' && 'lead'.startsWith(q)));
   if (!MN.list.length) return mentionClose();
   MN.ta = ta; MN.at = before.length - m[2].length - 1; MN.i = Math.min(MN.i, MN.list.length - 1);
   if (!MN.el) { MN.el = document.createElement('div'); MN.el.id = 'mentions'; MN.el.setAttribute('role', 'listbox'); document.body.append(MN.el);
@@ -653,7 +650,7 @@ function mentionPick(i) {
   ta.value = ta.value.slice(0, MN.at) + ins + ta.value.slice(end); ta.selectionStart = ta.selectionEnd = MN.at + ins.length;
   mentionClose(); ta.focus(); ta.dispatchEvent(new Event('input', { bubbles: true }));
 }
-const chatInput = (t) => t?.tagName === 'TEXTAREA' && t.closest('.cw form, #meetThread form');
+const chatInput = (t) => t?.tagName === 'TEXTAREA' && t.closest('.cw form, #meetThread form, #chatView form');
 document.addEventListener('input', (e) => { if (!chatInput(e.target)) return; paintMirror(e.target); if (e.isTrusted || MN.ta) mentionOpen(e.target); });
 document.addEventListener('focusin', (e) => { if (chatInput(e.target)) paintMirror(e.target); });
 document.addEventListener('focusout', (e) => { if (e.target === MN.ta) setTimeout(mentionClose, 120); });
@@ -793,7 +790,7 @@ function apply(id, ev, live) {
       paintSubs(id); break;
     case 'say':
       // A presenter is heard in full (their 60-second summary); everyone else by their first sentence or two.
-      if (live && !HANDLED.test(ev.text.replace(/^\s*(DONE|IDLE):.*$/gim, '').trim())) say(id, presenter() === id ? firstSentences(ev.text, 40, 1400) : firstSentences(ev.text, s.lead ? 2 : 1, s.lead ? 260 : 180), { priority: s.lead || presenter() === id, cap: S.forUser[id] || presenter() === id || /^\s*(BLOCKED|RETHINK):/m.test(ev.text) }); break;
+      if (live && !HANDLED.test(stripStatus(ev.text))) say(id, presenter() === id ? firstSentences(ev.text, 40, 1400) : firstSentences(ev.text, s.lead ? 2 : 1, s.lead ? 260 : 180), { priority: s.lead || presenter() === id, cap: S.forUser[id] || presenter() === id || /^\s*(BLOCKED|RETHINK):/m.test(ev.text) }); break;
     case 'screen':
       if (ev.kind === 'off' || ev.gone) delete S.pin[id]; else S.pin[id] = ev;   // gone: content not kept past a restart
       if (!ev.gone && (ev.kind === 'image' || ev.kind === 'url' || ev.kind === 'video')) seen(id, ev.kind === 'image' ? { view: 'image', title: ev.title, imgs: [ev.url] } : { view: ev.kind === 'url' ? 'page' : 'video', title: ev.title, url: ev.url }, ev.ts);
@@ -846,7 +843,7 @@ async function roomCommand(ev) {
     case 'react': rxUpdate(ev); break;
     case 'chatter': if (['quiet', 'normal', 'lively'].includes(v)) { prefs.chatter = v; paintSound(); } break;
     case 'theme': if (['flat', 'clean'].includes(v)) { prefs.theme = v; savePrefs(); applyTheme(); paintSound(); } break;
-    case 'view': if (v === 'review') v = 'merge'; if (v === 'settings' && ev.id) B.stab = setTab(String(ev.id).toLowerCase()); if (v === 'calendar' && ev.id) setCalMode(String(ev.id).toLowerCase()); if (['room', 'lead', 'meeting', 'team', 'calendar', 'goals', 'tasks', 'merge', 'files', 'settings'].includes(v)) { setView(v); if (v === 'files' && ev.id) previewByName(ev.id); } else if (v === 'blocked' || v === 'rethink') openStuck(v); else if (v === '1on1' && S.sq[ev.id]) oneOnOne(ev.id); else if (v === 'keys') window.openKeys?.(); else if (v === 'jump') window.openJump?.(); break;
+    case 'view': if (v === 'review') v = 'merge'; if (v === 'settings' && ev.id) B.stab = setTab(String(ev.id).toLowerCase()); if (v === 'calendar' && ev.id) setCalMode(String(ev.id).toLowerCase()); if (v === 'chat') { C.want = ev.id || ''; setView('chat'); if (ev.id && B.view === 'chat') chatOpen(ev.id); } else if (['room', 'lead', 'meeting', 'team', 'calendar', 'goals', 'tasks', 'merge', 'files', 'settings'].includes(v)) { setView(v); if (v === 'files' && ev.id) previewByName(ev.id); } else if (v === 'blocked' || v === 'rethink') openStuck(v); else if (v === '1on1' && S.sq[ev.id]) oneOnOne(ev.id); else if (v === 'keys') window.openKeys?.(); else if (v === 'jump') window.openJump?.(); break;
     case 'fold': case 'unfold': foldGoals(v, ev.action === 'fold'); break;
     case 'chat': if (S.sq[ev.value]) { if (S.office && !S.officeIds.includes(ev.value)) setView('room'); discuss(ev.value, ev.text, false); } break;
     case 'lock': lock(); break;
@@ -911,7 +908,7 @@ function listen() {
     if (id === '*board') { window.onBoard?.(); return; }
     if (id === '*room') { roomCommand(ev); return; }
     if (!S.sq[id]) { await load(); return; }
-    apply(id, ev, true);
+    apply(id, ev, true); window.onChatEv?.(id, ev);
   };
 }
 

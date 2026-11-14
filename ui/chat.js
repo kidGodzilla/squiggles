@@ -1,0 +1,264 @@
+// Chat view. Reads /api/chat/* (chat.mjs):
+// a sidebar of channels and DMs, the selected stream, a composer that wakes only who the post routes to.
+// Cached per channel so a switch paints at once and refreshes in place; drafts and scroll kept per channel.
+// CLI: room view chat [channel], channels, read <channel> [n], post <channel> "<text>".
+const C = { list: null, ch: '', cache: new Map(), scroll: {}, pending: [], fresh: 0, rt: 0, lt: 0, seq: 0, shown: '' };
+const CK = { fold: 'agents.chat.fold', drafts: 'agents.chat.drafts', ch: 'agents.chat.ch' };
+const cget = (k, d) => { try { return JSON.parse(localStorage[k] || '') ?? d; } catch { return d; } };
+const cset = (k, v) => { try { localStorage[k] = JSON.stringify(v); } catch {} };
+C.fold = cget(CK.fold, {}); C.drafts = cget(CK.drafts, {});
+const MIN5 = 5 * 60e3, tsOf = (t) => (typeof t === 'number' ? t : Date.parse(t) || 0);
+const dayKey = (t) => new Date(t).toDateString();
+const hm = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const dayName = (t) => {
+  const d = new Date(t), n = new Date(), y = new Date(n); y.setDate(n.getDate() - 1);
+  if (d.toDateString() === n.toDateString()) return 'Today';
+  if (d.toDateString() === y.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', ...(d.getFullYear() !== n.getFullYear() && { year: 'numeric' }) });
+};
+const fullDate = (t) => new Date(t).toLocaleString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+const STATUS = { done: 'Done', idle: 'Idle', blocked: 'Blocked', waiting: 'Waiting', rethink: 'Rethink', working: 'Working' };
+
+function whoIs(f) {
+  if (f.kind === 'human') { const name = humanName(B.humans, f.id); return { name, face: humanFace(B.humans.find((x) => x.id === f.id) || { id: f.id, name }) }; }
+  if (f.kind === 'harness') return { name: 'Harness', face: '<span class="hface csys" aria-hidden="true">H</span>' };
+  if (f.kind === 'terminal') return { name: 'Terminal', face: '<span class="hface csys" aria-hidden="true">T</span>' };
+  const s = S.sq[f.id]; return s ? { name: s.name, face: avatarSVG(P(f.id), undefined, `cv${f.id}_`) } : { name: f.id, face: `<span class="hface csys">${esc([...f.id][0]?.toUpperCase() || '?')}</span>` };
+}
+const chRow = (id) => (C.list ? [...C.list.needs, ...C.list.channels, ...C.list.dms].find((x) => x.id === id) : null);
+const chName = (id) => chRow(id)?.name || (id === 'team' ? '#team' : id === 'lead' ? '#lead' : id.startsWith('dm:') ? S.sq[id.slice(3)]?.name || id.slice(3) : '#' + id.slice(5));
+// The time stays with the note's last word, so a wrapped status row never leaves it alone on a line.
+const tailKeep = (html, time) => { const i = html.lastIndexOf(' '); return i < 0 ? `<span class="nw">${html} ${time}</span>` : `${html.slice(0, i + 1)}<span class="nw">${html.slice(i + 1)} ${time}</span>`; };
+const goalOf = (id) => (id.startsWith('goal:') ? (B.goals?.active || []).find((g) => g.id === id.slice(5)) : null);
+function placeholder(id) {
+  if (id === 'lead') return `Message ${S.sq[leadId()]?.name || 'the lead'}`;
+  return `Message ${chName(id)}`; // routing hints live in the header subline, so the composer stays one line at 390
+}
+function emptyLine(id) {
+  if (id === 'team') return 'Everything said in the room shows here.';
+  if (id.startsWith('dm:') || id === 'lead') return `No messages with ${esc(chName(id))} yet.`;
+  const g = goalOf(id), o = g?.owner && S.sq[g.owner]?.name;
+  return `Nothing said about ${esc(g?.title || chName(id))} yet. Messages to ${esc(o || 'the lead')} and the goal's task owners show here.`;
+}
+
+// ---------- sidebar ----------
+const SECTIONS = [['needs', 'Needs you'], ['channels', 'Channels'], ['dms', 'Direct messages']];
+function paintList() {
+  const el = $('#clist'); if (!el || !C.list) return;
+  const q = $('#cjump').value.trim().toLowerCase(), hit = (r) => !q || r.name.toLowerCase().replace(/^#/, '').includes(q.replace(/^[#@]/, ''));
+  let any = false;
+  el.innerHTML = SECTIONS.map(([k, label]) => {
+    const rows = (C.list[k] || []).filter(hit); if (!rows.length && (k === 'needs' || q)) return '';
+    any ||= rows.length > 0;
+    const shut = !q && C.fold[k], none = k === 'channels' && !q && !C.list.channels.some((r) => r.goal) ? '<p class="cnone">Goal channels appear when a goal is active.</p>' : '';
+    return `<section class="csec" data-sec="${k}"><button type="button" class="csh" aria-expanded="${!shut}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>${label}</button>${shut ? '' : `<ul role="list">${rows.map(rowHtml).join('')}</ul>${none}`}</section>`;
+  }).join('') + (q && !any ? `<p class="cnone">No channel or person called '${esc($('#cjump').value.trim())}'.</p>` : '');
+}
+function rowHtml(r) {
+  const word = r.status && r.status !== 'idle' ? r.status : r.kind === 'squiggle' ? r.status : '';
+  return `<li><button type="button" class="crow${r.id === C.ch ? ' on' : ''}${word === 'blocked' ? ' bad' : ''}" data-ch="${esc(r.id)}"${r.id === C.ch ? ' aria-current="true"' : ''}><span class="cn">${esc(r.name)}</span>${word ? `<span class="cw8">${esc(word)}</span>` : ''}</button></li>`;
+}
+async function loadChannels() {
+  const r = await api('/chat/channels'); if (!r || r.error) return;
+  C.list = r; paintList(); paintHead();
+  if (C.ch) $('#cta').placeholder = placeholder(C.ch); // names come with the list: '#site' becomes '#Website relaunch'
+}
+const listSoon = () => { clearTimeout(C.lt); C.lt = setTimeout(loadChannels, 800); };
+
+// ---------- stream ----------
+const body = (text) => mentionHtml(md(text)); // task ids: linkTasks after paint, as in the 1:1
+function paintHead() {
+  const id = C.ch; if (!id) return;
+  $('#cname').textContent = chName(id);
+  let sub = '', btn = '';
+  // Two lengths: the short one shows under 760px, so a phone header never truncates.
+  let short = '';
+  if (id === 'team') { sub = 'Everyone. Only people you @name wake up.'; short = 'Only @named people wake up'; }
+  else if (id.startsWith('goal:')) { const g = goalOf(id), o = (g?.owner && S.sq[g.owner]?.name) || 'the lead'; sub = [`Goes to ${o} unless you @name someone`, g?.due && `due ${new Date(g.due + 'T12:00').toLocaleDateString([], { day: 'numeric', month: 'short' })}`].filter(Boolean).join(' · '); short = `Posts go to ${o}`; btn = 'Open goal'; }
+  else {
+    const sid = id === 'lead' ? leadId() : id.slice(3), s = S.sq[sid];
+    if (s) { sub = s.status === 'working' ? `${s.name} is working…` : [s.lead ? 'Lead' : s.role, chRow(id)?.status || s.status].filter(Boolean).join(' · '); btn = 'Open 1:1'; }
+    else sub = 'Person';
+  }
+  $('#csub').innerHTML = short ? `<span class="sw">${esc(sub)}</span><span class="sn">${esc(short)}</span>` : esc(sub); $('#copen').hidden = !btn; $('#copen').textContent = btn;
+}
+// Groups: same sender within 5 minutes on the same day. Runs of 3+ Done/Idle status rows fold into one line.
+// A squiggle's own stream (its DM, or #lead) reads like its 1:1: the same chatline.js rules fold "Handled."
+// replies with their team reports, drop DONE/IDLE lines from replies, and hide the end rows the 1:1 hides.
+function agentShape(msgs, sid) {
+  const lead = !!S.sq[sid]?.lead, h = [];
+  for (const m of msgs) {
+    const ts = tsOf(m.ts);
+    if (m.kind === 'status') { if (endShown(lead, m.status, m.text)) h.push({ ...m, word: endWord(m.status, m.proactive, STATUS) }); continue; }
+    if (m.kind === 'msg' && m.from.kind === 'squiggle' && m.from.id === sid && !m.wake && !m.pending) {
+      const t = stripStatus(m.text);
+      if (HANDLED.test(t)) { foldStep(h, ts); continue; }
+      if (!t && !m.imgs?.length) continue;
+      if (h[h.length - 1]?.rep) foldStep(h, ts); // a report answered in words joins the fold; the answer stands below
+      h.push({ ...m, text: t }); continue;
+    }
+    const rep = m.kind === 'msg' && m.from.kind === 'harness' && reportLines(m.text);
+    h.push(rep ? { ...m, rep, ts } : m.wake ? { ...m, wakeRow: true } : m); // "From the lead", "Mentioned": a wake row, as in the 1:1
+  }
+  return h;
+}
+const agentOf = (ch) => (ch === 'lead' ? leadId() : ch?.startsWith('dm:') && S.sq[ch.slice(3)] ? ch.slice(3) : null);
+function streamHtml(msgs) {
+  const sid = agentOf(C.ch); if (sid) msgs = agentShape(msgs, sid);
+  if (!msgs.length) return `<p class="cempty">${emptyLine(C.ch)}</p>`;
+  const out = []; let prev = null, day = '';
+  for (let i = 0; i < msgs.length; i++) {
+    const m = msgs[i], t = tsOf(m.ts);
+    if (dayKey(t) !== day) { day = dayKey(t); out.push(`<div class="cday" role="separator"><span>${dayName(t)}</span></div>`); prev = null; }
+    if (m.fold) { out.push(foldHtml(m)); prev = null; continue; }
+    if (quiet(m)) {
+      let j = i; while (j + 1 < msgs.length && quiet(msgs[j + 1]) && dayKey(tsOf(msgs[j + 1].ts)) === day) j++;
+      if (j - i >= 2) { out.push(`<div class="cfold"><button type="button" class="cmore">Show ${j - i + 1} status lines</button><div hidden>${msgs.slice(i, j + 1).map(statusHtml).join('')}</div></div>`); i = j; prev = null; continue; }
+    }
+    if (m.kind === 'status' || isWake(m)) { out.push(statusHtml(m)); prev = null; continue; }
+    const same = prev && prev.from.id === m.from.id && prev.from.kind === m.from.kind && t - tsOf(prev.ts) < MIN5 && prev.ch === m.ch;
+    out.push(msgHtml(m, !same)); prev = m;
+  }
+  return out.join('');
+}
+// A harness wake prompt is one dim row ("Woke for t2"), not a message.
+const isWake = (m) => m.kind === 'msg' && (m.from.kind === 'harness' || !!m.wakeRow);
+const quiet = (m) => isWake(m) || (m.kind === 'status' && ['done', 'idle'].includes(m.status));
+const timeHtml = (t) => `<time datetime="${new Date(t).toISOString()}" title="${fullDate(t)}">${hm(t)}</time>`;
+// "N reports handled": opens to the reports it answered, as in the 1:1.
+function foldHtml(f) {
+  const li = ({ r, ts }) => { const x = reportItem(r); return `<div class="cst"><span class="cstn">${x.name ? `<b>${esc(x.name)}</b> ` : ''}${esc(x.text)} ${timeHtml(ts)}</span></div>`; };
+  const title = foldTitle(f.fold.length);
+  return `<div class="cfold chandled" data-t="${esc(title)}"><button type="button" class="cmore">${title}</button><div hidden>${f.fold.map(li).join('')}</div></div>`;
+}
+function statusHtml(m) {
+  const t = tsOf(m.ts), time = `<time datetime="${new Date(t).toISOString()}" title="${fullDate(t)}">${hm(t)}</time>`;
+  if (m.rep) return `<div class="cst"><span class="cstw s-idle">Reports</span><span class="cstn">${esc(m.rep.map((r) => reportItem(r).name).filter(Boolean).join(', '))} ${time}</span></div>`;
+  if (m.wakeRow) return `<div class="cst"><span class="cstw s-idle">${esc(wakeLabel(m.wake))}</span><span class="cstn">${esc(String(m.text).split('\n')[0].slice(0, 80))} ${time}</span></div>`;
+  if (isWake(m)) {
+    const ids = [...new Set(String(m.text).match(/\bt\d{2,}\b/g) || [])].slice(0, 3);
+    return `<div class="cst"><span class="cstw s-idle">Woke</span><span class="cstn">${ids.length ? `for ${ids.join(', ')}` : ''} ${time}</span></div>`;
+  }
+  const w = whoIs(m.from);
+  return `<div class="cst"><span class="cstw s-${esc(m.status)}">${esc(m.word || STATUS[m.status] || m.status)}</span><span class="cstn"><b>${esc(w.name)}</b>${m.text ? ' ' + tailKeep(esc(m.text), time) : ' ' + time}</span></div>`;
+}
+function msgHtml(m, head) {
+  const w = whoIs(m.from), t = tsOf(m.ts), sys = m.from.kind === 'harness' || m.from.kind === 'terminal';
+  const text = sys ? `<details class="csysd"><summary>${esc(String(m.text).split('\n')[0].slice(0, 140))}</summary>${body(m.text)}</details>` : body(m.text);
+  const imgs = (m.imgs || []).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img class="cimg" src="${esc(u)}" alt="Image" loading="lazy"></a>`).join('');
+  const state = m.pending ? (m.failed ? ' failed' : ' pending') : '';
+  const foot = m.failed ? `<div class="cfail">Not sent. <button type="button" class="cretry" data-p="${m.pid}">Retry</button></div>` : m.to ? `<div class="cto">To ${esc(m.to)}</div>` : '';
+  const time = timeHtml(t);
+  const from = m.ch && m.ch !== C.ch && C.ch?.startsWith('dm:') ? `<span class="cin">in ${esc(chName(m.ch))}</span>` : '';
+  return `<div class="cm${head ? ' head' : ''}${sys ? ' sys' : ''}${state}"${m.pid ? ` data-p="${m.pid}"` : ''}>${head ? `<span class="cav">${w.face}</span>` : `<span class="cav">${time}</span>`}<div class="cb">${head ? `<div class="cmeta"><b>${esc(w.name)}</b>${time}${from}</div>` : ''}<div class="ctext">${text}</div>${imgs}${foot}</div></div>`;
+}
+const skeleton = () => [0, 1, 2].map((i) => `<div class="cm head cskel"><span class="cav"></span><div class="cb"><i style="width:${[22, 30, 18][i]}%"></i><i style="width:${[78, 54, 66][i]}%"></i>${i === 1 ? '<i style="width:40%"></i>' : ''}</div></div>`).join('');
+const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+function paintStream(keep) {
+  const el = $('#cstream'), id = C.ch, c = C.cache.get(id);
+  const msgs = c ? [...c, ...C.pending.filter((p) => p.ch === id)] : null;
+  const html = msgs ? streamHtml(msgs) : skeleton();
+  if (html === C.shown && keep) return; // nothing changed: no repaint, no layout shift
+  const stick = !keep || atBottom(el), before = el.scrollHeight - el.scrollTop, oldN = Number(el.dataset.n || 0);
+  // Folded status runs a reader opened stay open across a refresh.
+  const open = new Set([...el.querySelectorAll('.cfold.open')].map((f) => f.querySelector('.cstn')?.textContent));
+  el.innerHTML = html; C.shown = html; linkTasks(el); el.dataset.n = msgs?.length || 0; el.setAttribute('aria-busy', String(!msgs));
+  el.querySelectorAll('.cfold').forEach((f) => { if (open.has(f.querySelector('.cstn')?.textContent)) { f.classList.add('open'); f.querySelector('div').hidden = false; f.querySelector('.cmore').textContent = f.dataset.t || 'Hide status lines'; } });
+  if (!keep) { const s = C.scroll[id]; el.scrollTop = s == null ? el.scrollHeight : s === -1 ? el.scrollHeight : s; }
+  else if (stick) el.scrollTop = el.scrollHeight;
+  else { el.scrollTop = el.scrollHeight - before; const n = (msgs?.length || 0) - oldN; if (n > 0) newPill(n); }
+}
+function newPill(n) { C.fresh += n; const b = $('#cnew'); b.textContent = `${C.fresh} new message${C.fresh === 1 ? '' : 's'} ↓`; b.hidden = false; }
+async function loadStream(id = C.ch) {
+  const seq = ++C.seq, r = await api(`/chat/read?ch=${encodeURIComponent(id)}&n=200`);
+  if (seq !== C.seq && id === C.ch) return; // a newer read for this channel is on its way
+  if (!r || r.error) { if (id === C.ch && !C.cache.has(id)) { $('#cstream').innerHTML = `<p class="cempty">${esc(r?.error ? `Couldn't open ${chName(id)}: ${r.error}` : `Couldn't reach the room. It retries when the room is back.`)}</p>`; C.shown = ''; } return; }
+  C.cache.set(id, r.messages || []);
+  // A sent post shows once the channel holds it.
+  C.pending = C.pending.filter((p) => !(p.ch === id && !p.failed && p.sent && (r.messages || []).some((m) => m.text === p.text && m.from.kind === 'human' && tsOf(m.ts) >= p.ts - 60e3)));
+  if (id === C.ch) paintStream(true);
+}
+const streamSoon = () => { clearTimeout(C.rt); C.rt = setTimeout(() => loadStream(), 150); };
+
+function chatOpen(id, nav) {
+  id = String(id || '');
+  if (id && !id.includes(':') && !['team', 'lead'].includes(id)) id = (B.goals?.active || []).some((g) => g.id === id.replace(/^#/, '')) ? `goal:${id.replace(/^#/, '')}` : `dm:${id.replace(/^@/, '').toLowerCase()}`;
+  id ||= C.ch || cget(CK.ch, '') || 'team';
+  if (!$('#chatView .csb')) chatBuild();
+  const el = $('#cstream');
+  if (C.ch && C.ch !== id) { C.scroll[C.ch] = atBottom(el) ? -1 : el.scrollTop; saveDraft(); }
+  const changed = C.ch !== id; C.ch = id; cset(CK.ch, id); C.fresh = 0; $('#cnew').hidden = true;
+  $('#chatView').classList.add('open');
+  if (changed) { const ta = $('#cta'); ta.value = C.drafts[id] || ''; ta.placeholder = placeholder(id); grow(ta); hideAsk(); C.shown = ''; paintStream(false); }
+  paintList(); paintHead(); loadStream(id);
+  if (nav !== 'none' && B.view === 'chat') syncUrl();
+  if (matchMedia('(pointer: fine)').matches && changed) $('#cta').focus({ preventScroll: true });
+}
+function chatShow() { if (!$('#chatView .csb')) chatBuild(); loadChannels(); chatOpen(C.want || C.ch); C.want = ''; }
+
+// ---------- composer ----------
+function grow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, parseFloat(getComputedStyle(ta).lineHeight) * 8 + 20) + 'px'; }
+function saveDraft() { const v = $('#cta').value; if (v.trim()) C.drafts[C.ch] = v; else delete C.drafts[C.ch]; cset(CK.drafts, C.drafts); }
+function hideAsk() { const a = $('#cask'); a.hidden = true; a.innerHTML = ''; }
+async function post(p) {
+  p.failed = false; p.pending = true; paintStream(true); $('#cstream').scrollTop = 1e9;
+  const r = await api('/chat/post', { ch: p.ch, text: p.text, human: me().id, ...(p.toLead && { toLead: true }) }).catch(() => null);
+  if (r?.ask) {
+    C.pending = C.pending.filter((x) => x !== p); paintStream(true);
+    const a = $('#cask'); a.hidden = false;
+    a.innerHTML = '<span>No one named. Send to Lead?</span><button type="button" class="btn primary" data-a="lead">Send to Lead</button><button type="button" class="btn" data-a="cancel">Cancel</button>';
+    a.onclick = (e) => { const b = e.target.closest('[data-a]'); if (!b) return; hideAsk(); if (b.dataset.a === 'lead') { p.toLead = true; C.pending.push(p); post(p); } else { const ta = $('#cta'); ta.value = p.text; grow(ta); ta.focus(); } };
+    a.querySelector('[data-a=lead]').focus();
+    return;
+  }
+  if (!r || r.error) { p.failed = true; p.err = r?.error || ''; paintStream(true); if (r?.error) toast(r.error); return; }
+  p.sent = true; p.pending = false; p.to = (r.to || []).map((x) => S.sq[x]?.name || x).join(', ');
+  paintStream(true); streamSoon();
+}
+function send0() {
+  const ta = $('#cta'), text = ta.value.trim(); if (!text || !C.ch) return;
+  const p = { pid: `p${Date.now()}${Math.random().toString(36).slice(2, 6)}`, ch: C.ch, text, ts: Date.now(), kind: 'msg', from: { kind: 'human', id: me().id }, pending: true };
+  C.pending.push(p); ta.value = ''; grow(ta); delete C.drafts[C.ch]; cset(CK.drafts, C.drafts); hideAsk(); post(p);
+}
+
+function chatBuild() {
+  $('#chatView').innerHTML = `<aside class="csb" aria-label="Channels"><div class="cjw"><input id="cjump" type="search" placeholder="Jump to…" aria-label="Jump to a channel or person" autocomplete="off"><kbd aria-hidden="true">⌘K</kbd></div><nav id="clist"></nav></aside>
+  <section class="cmain" aria-labelledby="cname"><header class="cvhead"><button type="button" class="cvback" aria-label="All channels" title="All channels"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button><div class="cht"><h2 id="cname"></h2><div id="csub"></div></div><button type="button" id="copen" class="btn" hidden></button></header>
+  <div id="cstream" role="log" aria-live="polite" aria-labelledby="cname" tabindex="-1"></div><button type="button" id="cnew" hidden></button>
+  <form id="ccomp" autocomplete="off"><div id="cask" role="alert" hidden></div><div class="cbox"><textarea id="cta" rows="1" aria-label="Message"></textarea><button type="submit" class="csend" aria-label="Send" title="Send (Enter)"><svg viewBox="0 0 16 16"><path d="M2.5 8h10M8.5 4l4 4-4 4"/></svg></button></div></form></section>`;
+  const v = $('#chatView'), ta = $('#cta'), st = $('#cstream');
+  $('#clist').onclick = (e) => { const r = e.target.closest('[data-ch]'); if (r) return chatOpen(r.dataset.ch); const h = e.target.closest('.csh'); if (h) { const k = h.parentNode.dataset.sec; C.fold[k] = !C.fold[k]; cset(CK.fold, C.fold); paintList(); } };
+  $('#cjump').oninput = paintList;
+  $('#cjump').onkeydown = (e) => {
+    if (e.key === 'Enter') { const r = $('#clist [data-ch]'); if (r) { e.preventDefault(); const id = r.dataset.ch; $('#cjump').value = ''; chatOpen(id); } }
+    else if (e.key === 'Escape') { $('#cjump').value = ''; paintList(); ta.focus(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); $('#clist [data-ch]')?.focus(); }
+  };
+  $('#copen').onclick = () => { const id = C.ch; if (id.startsWith('goal:')) { B.gq = goalOf(id)?.title || ''; $('#gq').value = B.gq; setView('goals'); } else if (id === 'lead') setView('lead'); else if (S.sq[id.slice(3)]) setView('one', id.slice(3)); };
+  v.querySelector('.cvback').onclick = () => { v.classList.remove('open'); $('#cjump').focus({ preventScroll: true }); };
+  st.onscroll = () => { if (atBottom(st)) { C.fresh = 0; $('#cnew').hidden = true; } };
+  st.onclick = (e) => {
+    const f = e.target.closest('.cmore'); if (f) { const box = f.nextElementSibling, open = box.hidden; box.hidden = !open; f.parentNode.classList.toggle('open', open); f.textContent = open ? (f.parentNode.dataset.t ? f.parentNode.dataset.t : 'Hide status lines') : f.parentNode.dataset.t || `Show ${box.children.length} status lines`; return; }
+    const r = e.target.closest('.cretry'); if (r) { const p = C.pending.find((x) => x.pid === r.dataset.p); if (p) post(p); }
+  };
+  $('#cnew').onclick = () => { st.scrollTo({ top: st.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); C.fresh = 0; $('#cnew').hidden = true; };
+  ta.oninput = () => { grow(ta); saveDraft(); };
+  ta.onkeydown = (e) => {
+    if (MN.ta === ta && MN.el?.classList.contains('on')) return; // the @ list takes Enter, Tab and arrows
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send0(); }
+    else if (e.key === 'Escape' && !$('#cask').hidden) hideAsk();
+  };
+  $('#ccomp').onsubmit = (e) => { e.preventDefault(); send0(); ta.focus(); };
+}
+// ⌘K in Chat focuses Jump to (the room's own jump elsewhere).
+window.addEventListener('keydown', (e) => {
+  if (B.view !== 'chat' || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'k') return;
+  e.preventDefault(); e.stopImmediatePropagation(); $('#chatView').classList.remove('open'); $('#cjump').focus(); $('#cjump').select();
+}, true);
+// Live: a line in any history may belong to the open channel; status changes repaint the sidebar.
+window.onChatEv = (id, ev) => {
+  if (B.view !== 'chat' || !C.ch) return;
+  if (['user', 'say', 'end'].includes(ev.k)) streamSoon(); // other channels refresh when opened
+  if (ev.k === 'end' || ev.k === 'status') { listSoon(); paintHead(); }
+};
+window.onChatBoard = () => { if (B.view === 'chat') { listSoon(); linkTasks($('#cstream')); } };

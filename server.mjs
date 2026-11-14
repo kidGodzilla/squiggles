@@ -40,6 +40,7 @@ import { fenced as cursorFenced, HOOKS as CURSOR_HOOKS } from './cursor/install.
 import { createMeetings, local, markPast, meetingNotes, parseWhen } from './meetings.mjs';
 import { createInbox } from './inbox.mjs';
 import { createHumans } from './humans.mjs';
+import { channels as chatChannels, streamFor as chatStream, route as chatRoute, channelId as chatId } from './chat.mjs';
 import { dataDir, loadConfig, providerFor, tempWorkspace, CODEX_MODELS } from './config.mjs';
 import { migrate } from './migrate.mjs';
 import { createSchedule, wakeToken, stampWake, parseWakes, wakeDue } from './schedule.mjs';
@@ -653,7 +654,8 @@ function cursorTurn(s, prompt) {
   });
 }
 // from 'owner' means a person on the page; human says which one (humans.json), and the squiggle reads 'From <name>: '.
-function send(id, text, from = 'owner', { replay = false, human, images = [], asker, slot = false } = {}) {
+// ch: the Chat channel a post came from ('team', 'goal:<id>', ...), kept on the shown line so the channel can read it back.
+function send(id, text, from = 'owner', { replay = false, human, images = [], asker, slot = false, ch } = {}) {
   const s = loadSquiggle(id);
   if (!s) throw new Error(`no squiggle ${id}`);
   const r = R(id);
@@ -668,17 +670,17 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
   // A pending restart waits for everyone to be idle; new turns would starve it (a report wakes the lead, the lead wakes someone).
   // So a turn that would start now is held in state and sent after the restart. Messages to a squiggle mid-turn still go through.
   if (restartPending && r.status !== 'working' && hold.holding()) {
-    r.lastWake = now(); (persisted['*held'] ||= []).push({ id, text: raw, from, human, images }); saveState();
+    r.lastWake = now(); (persisted['*held'] ||= []).push({ id, text: raw, from, human, images, ch }); saveState();
     if (from === 'owner') { clearTimeout(hold.t); hold.t = setTimeout(capHold, hold.held()); }
-    emit(id, { k: 'user', text, from, ...(human && { human }), ...(images.length && { imgs: images.map((f) => `/files/${f}`) }) }); emit(id, { k: 'log', text: 'held until the restart' });
+    emit(id, { k: 'user', text, from, ...(human && { human }), ...(images.length && { imgs: images.map((f) => `/files/${f}`) }), ...(ch && { ch }) }); emit(id, { k: 'log', text: 'held until the restart' });
     setTimeout(maybeRestart, 500); return;
   }
   // Provider slots (slots.mjs): a turn that would start on a full provider waits in line. Mid-turn messages, the lead and you go through.
   if (!slot && r.status !== 'working' && !s.lead && from !== 'owner') {
     const key = slotKey(providerOf(s)), max = limitOf(roomCfg(), key), busy = slotsBusy(key);
     if (max && busy >= max) {
-      enqueue(persisted['*slots'] ||= [], { id, key, rank: rankOf(from, listSquiggles().find((x) => x.lead)?.id), at: Date.now(), text: raw, from, human, images, asker });
-      if (!replay) emit(id, { k: 'user', text, from, ...(human && { human }), ...(images.length && { imgs: images.map((f) => `/files/${f}`) }) });
+      enqueue(persisted['*slots'] ||= [], { id, key, rank: rankOf(from, listSquiggles().find((x) => x.lead)?.id), at: Date.now(), text: raw, from, human, images, asker, ch });
+      if (!replay) emit(id, { k: 'user', text, from, ...(human && { human }), ...(images.length && { imgs: images.map((f) => `/files/${f}`) }), ...(ch && { ch }) });
       emit(id, { k: 'log', text: `waiting for a ${key} slot (${busy} of ${max} busy)` });
       setStatus(id, r.status, `waiting for a ${key} slot`); broadcast('*room', { k: 'room', action: 'slots' });
       return;
@@ -687,7 +689,7 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
   const who = from === 'owner' && (humans.all().find((h) => h.id === (human || 'owner')) || { id: human, name: human });
   const leadId = listSquiggles().find((x) => x.lead)?.id, peer = from === 'terminal' ? 'a terminal or detached process' : loadSquiggle(from)?.name;
   let content = labelled(text, { from, who: who?.name, leadId, name: peer }) + (images.length ? `\n\n(Attached: ${images.map((f) => path.join(FILES, f)).join(', ')})` : '');
-  const shown = { k: 'user', text, from, ...(who && { human: who.id }), ...(images.length && { imgs: images.map((f) => `/files/${f}`) }) };
+  const shown = { k: 'user', text, from, ...(who && { human: who.id }), ...(images.length && { imgs: images.map((f) => `/files/${f}`) }), ...(ch && { ch }) };
   // Mid-turn: the owner hears at once that it landed, and the squiggle answers it before carrying on.
   const midTurn = () => {
     if (r.status !== 'working' || !who || replay) return;
@@ -1777,6 +1779,29 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/defaults') return json(res, teamDefaults());
     if (url.pathname === '/api/room') { const { passcode, ...c } = roomCfg(); return json(res, { ...c, fileRoots: files.SOURCES, fileReal: realRoots(), home: os.homedir(), piModels: PI_MODELS, cursorModels: CURSOR_MODELS }); } // never the passcode hash; fileRoots: chat images; fileReal: the same behind symlinks (CLI paths are realpaths)
+    // Chat view: channel list, a channel's messages, and a post that wakes only who it routes to (chat.mjs).
+    if (url.pathname.startsWith('/api/chat/')) {
+      const c = await callerSquiggle(req), lead = !!(c && loadSquiggle(c)?.lead), all = listSquiggles().map(view);
+      const visible = (id) => !peerRefusal({ owner: id, closed: all.find((x) => x.id === id)?.private === true, caller: c, lead });
+      const seen = all.filter((x) => visible(x.id)), goals = board.goals().active || [], ctx = { goals, squiggles: seen, humans: humans.all() };
+      try {
+        if (url.pathname === '/api/chat/channels' && req.method === 'GET') return json(res, chatChannels(ctx));
+        if (url.pathname === '/api/chat/read' && req.method === 'GET') {
+          const ch = chatId(url.searchParams.get('ch'), goals), n = Math.min(Number(url.searchParams.get('n')) || 200, 1000);
+          return json(res, { ch, messages: chatStream(ch, { ...ctx, squiggles: all, tasks: board.view(), visible, n, events: (id) => tailEvents(id, 400) }) });
+        }
+        if (url.pathname === '/api/chat/post' && req.method === 'POST') {
+          const b = await body(req, res), ch = chatId(b.ch, goals), text = String(b.text || '').trim();
+          if (!text) return json(res, { error: 'nothing to post' }, 400);
+          const r = chatRoute(ch, text, { ...ctx, toLead: b.toLead === true });
+          if (r.ask) return json(res, { ask: r.ask, error: 'No one named. Send to Lead? (post again with toLead, or @name someone)' }, 409);
+          const w = await whoSent(req, b.human);
+          for (const id of r.to.filter((x) => x !== c)) send(id, text, w.from, { human: w.human, ch });
+          return json(res, { ch, to: r.to.filter((x) => x !== c) });
+        }
+      } catch (e) { return json(res, { error: e.message }, 400); }
+      return json(res, { error: 'no such chat route' }, 404);
+    }
     if (url.pathname === '/api/board') return json(res, { goals: board.goals(), tasks: board.view() });
     if (url.pathname === '/api/goals' && req.method === 'POST') {
       const gb = await body(req, res), gc = await callerSquiggle(req), no = goalsRefusal({ caller: gc, lead: !!(gc && loadSquiggle(gc)?.lead), page: await pass.page(req), passcode: !!roomCfg().passcode?.hash });
