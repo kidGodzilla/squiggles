@@ -55,8 +55,10 @@ function paintList() {
     const rows = [...(C.list[k] || []), ...(q ? C.list.more?.[k] || [] : [])].filter(hit); if (!rows.length && (k === 'needs' || k === 'starred' || q)) return '';
     any ||= rows.length > 0;
     const shut = !q && C.fold[k], none = k === 'channels' && !q && !C.list.channels.some((r) => r.goal) ? `<p class="cnone">${C.list.more?.channels?.length ? 'Find other goal channels with Jump to.' : 'Goal channels appear when a goal is active.'}</p>` : '';
-    return `<section class="csec" data-sec="${k}"><button type="button" class="csh" aria-expanded="${!shut}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>${label}</button>${shut ? '' : `<ul role="list">${rows.map(rowHtml).join('')}</ul>${none}`}</section>`;
-  }).join('') + (q && !any ? `<p class="cnone">No channel or person called '${esc($('#cjump').value.trim())}'.</p>` : '');
+    const add = k === 'channels' ? '<button type="button" class="cadd" data-make="" title="Create channel" aria-label="Create channel"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>' : '';
+    return `<section class="csec" data-sec="${k}"><button type="button" class="csh" aria-expanded="${!shut}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>${label}</button>${add}${shut ? '' : `<ul role="list">${rows.map(rowHtml).join('')}</ul>${none}`}</section>`;
+  }).join('') + (q && !any ? `<p class="cnone">No channel or person called '${esc($('#cjump').value.trim())}'.</p>` : '')
+    + (q && slug(q) && !nameNo(slug(q)) ? `<button type="button" class="cmk" data-make="${esc(slug(q))}">Create #${esc(slug(q))}</button>` : ''); // Jump's last result
 }
 function rowHtml(r) {
   const word = r.status && r.status !== 'idle' ? r.status : r.kind === 'squiggle' ? r.status : '';
@@ -126,6 +128,70 @@ async function menuDo(k, id) {
     await loadChannels(); if (was) chatOpen(id);
   });
 }
+// ---------- create a channel ----------
+// Two steps in one dialog: the channel, then who's in it. POST /api/chat/channel {op:'create'}, the CLI's channels create.
+// The name rules are chat-rooms.mjs slugify and nameRefusal; the server re-checks (a private channel's name can be taken unseen).
+const slug = (s) => String(s || '').toLowerCase().replace(/^#/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 40);
+const nameNo = (x) => { x = x.replace(/-+$/, ''); if (!x) return 'Give it a name'; const used = ['team', 'lead', 'new', 'browse', ...(B.goals?.active || []).map((g) => g.id), ...allRows().filter((r) => r.id.startsWith('ch:') || r.id.startsWith('goal:')).flatMap((r) => [r.id.split(':')[1], r.name.replace(/^#/, '')])]; return used.includes(x) ? `#${x} is taken` : ''; };
+// People first, then squiggles, A-Z; not you.
+const pickable = () => [...(B.humans || []).filter((h) => h.id !== me().id).map((h) => ({ id: h.id, name: h.name || h.id, human: 1 })), ...Object.entries(S.sq).map(([id, q]) => ({ id, name: q.name || id, human: 0 }))].sort((a, b) => (b.human - a.human) || a.name.localeCompare(b.name));
+function makeOpen(name = '') {
+  closeMenu(); $('#cmake')?.remove();
+  const d = document.createElement('dialog'); d.id = 'cmake'; d.setAttribute('aria-labelledby', 'cmkT');
+  const st = { name: slug(name), purpose: '', priv: false, step: 1, picked: [], q: '' };
+  const paint = () => {
+    const no = nameNo(st.name), shown = st.name.replace(/-+$/, '');
+    if (st.step === 1) d.innerHTML = `<form method="dialog" class="cmk1"><header><h2 id="cmkT">Create a channel</h2><button type="button" class="x" data-a="x" aria-label="Close">×</button></header>
+      <div class="cmbd"><label for="cmkN">Name</label><div class="cmname"><span aria-hidden="true">#</span><input id="cmkN" maxlength="40" autocomplete="off" spellcheck="false" placeholder="e.g. maps-launch" aria-describedby="cmkE" value="${esc(st.name)}"></div><p id="cmkE" class="cmerr" aria-live="polite">${st.name && no ? esc(no) : ''}</p>
+      <label for="cmkP">Purpose <span class="cmopt">(optional)</span></label><input id="cmkP" maxlength="200" autocomplete="off" placeholder="What's it for?" value="${esc(st.purpose)}">
+      <div class="cmpriv"><div><span id="cmkL">Private</span><p id="cmkH">${st.priv ? 'Only people added can see it.' : 'Anyone in the room can find and join it.'}</p></div><button type="button" role="switch" class="cmsw" aria-checked="${st.priv}" aria-labelledby="cmkL" aria-describedby="cmkH" data-a="priv"><span></span></button></div></div>
+      <footer><button type="button" class="btn" data-a="x">Cancel</button><button type="submit" class="btn primary" data-a="next"${no ? ' disabled' : ''}>Next</button></footer></form>`;
+    else {
+      const q = st.q.trim().toLowerCase(), list = pickable().filter((p) => !q || p.name.toLowerCase().includes(q) || p.id.includes(q));
+      d.innerHTML = `<form method="dialog" class="cmk2"><header><h2 id="cmkT">Add people to #${esc(shown)}</h2><button type="button" class="x" data-a="x" aria-label="Close">×</button></header>
+      <div class="cmbd"><div class="cmchips">${st.picked.map((id) => `<button type="button" class="cmchip" data-un="${esc(id)}" aria-label="Remove ${esc(pickable().find((p) => p.id === id)?.name || id)}">${esc(pickable().find((p) => p.id === id)?.name || id)}<span aria-hidden="true">×</span></button>`).join('')}<input id="cmkQ" autocomplete="off" placeholder="${st.picked.length ? '' : 'Add people or squiggles'}" aria-label="Search people and squiggles" value="${esc(st.q)}"></div>
+      <ul class="cmlist" role="listbox" aria-multiselectable="true" aria-label="People and squiggles">${list.map((p) => `<li role="option" tabindex="-1" data-pick="${esc(p.id)}" aria-selected="${st.picked.includes(p.id)}"><span>${esc(p.name)}</span><span class="cmk8">${p.human ? 'Person' : 'Squiggle'}</span></li>`).join('') || `<li class="cmnone">No one called '${esc(st.q.trim())}'.</li>`}</ul></div>
+      <footer><button type="button" class="btn" data-a="back">Back</button><span class="cmgap"></span><button type="button" class="cmskip" data-a="skip">Skip for now</button><button type="submit" class="btn primary" data-a="make">Create</button></footer></form>`;
+    }
+  };
+  const focusName = () => { const i = d.querySelector('#cmkN'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); };
+  const focusQ = () => { const i = d.querySelector('#cmkQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); };
+  const make = async (withPeople) => {
+    const b = d.querySelector('[data-a=make]'); if (b.disabled) return; b.disabled = true;
+    const r = await api('/chat/channel', { op: 'create', name: st.name, purpose: st.purpose, private: st.priv, members: withPeople ? st.picked : [], human: me().id });
+    if (!r || r.error) { b.disabled = false; if (/taken|name/i.test(r?.error || '')) { st.step = 1; paint(); focusName(); d.querySelector('#cmkE').textContent = r.error; d.querySelector('[data-a=next]').disabled = true; return; } return toast(r?.error || "Couldn't reach the room."); }
+    d.close(); await loadChannels(); chatOpen(r.ch);
+  };
+  d.oninput = (e) => {
+    if (e.target.id === 'cmkN') { const v = slug(e.target.value); if (v !== e.target.value) { const at = e.target.selectionStart - (e.target.value.length - v.length); e.target.value = v; e.target.setSelectionRange(at, at); } st.name = v; const no = nameNo(v); d.querySelector('#cmkE').textContent = v && no ? no : ''; d.querySelector('[data-a=next]').disabled = !!no; }
+    else if (e.target.id === 'cmkP') st.purpose = e.target.value;
+    else if (e.target.id === 'cmkQ') { st.q = e.target.value; paint(); focusQ(); }
+  };
+  const toggle = (id) => { st.picked = st.picked.includes(id) ? st.picked.filter((x) => x !== id) : [...st.picked, id]; st.q = ''; paint(); focusQ(); };
+  d.onclick = (e) => {
+    if (e.target === d) return d.close(); // the scrim
+    const p = e.target.closest('[data-pick]'); if (p) return toggle(p.dataset.pick);
+    const u = e.target.closest('[data-un]'); if (u) return toggle(u.dataset.un);
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (a === 'x') d.close();
+    else if (a === 'priv') { st.priv = !st.priv; const sw = d.querySelector('.cmsw'); sw.setAttribute('aria-checked', st.priv); d.querySelector('#cmkH').textContent = st.priv ? 'Only people added can see it.' : 'Anyone in the room can find and join it.'; }
+    else if (a === 'back') { st.step = 1; paint(); focusName(); }
+    else if (a === 'skip') make(false);
+  };
+  d.onsubmit = (e) => { e.preventDefault(); if (st.step === 1) { if (nameNo(st.name)) return; st.name = st.name.replace(/-+$/, ''); st.step = 2; paint(); focusQ(); } else make(true); };
+  d.onkeydown = (e) => {
+    e.stopPropagation(); // the room's single-key shortcuts stay out of the dialog
+    if (st.step !== 2) return;
+    const q = d.querySelector('#cmkQ'), opts = [...d.querySelectorAll('[data-pick]')], i = opts.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = e.key === 'ArrowDown' ? i + 1 : i - 1; (n < 0 ? q : opts[Math.min(n, opts.length - 1)])?.focus(); }
+    else if ((e.key === 'Enter' || e.key === ' ') && i >= 0) { e.preventDefault(); toggle(opts[i].dataset.pick); }
+    else if (e.key === 'Enter' && e.target === q && st.q.trim() && opts[0]) { e.preventDefault(); toggle(opts[0].dataset.pick); }
+    else if (e.key === 'Backspace' && e.target === q && !q.value && st.picked.length) { e.preventDefault(); toggle(st.picked.at(-1)); }
+  };
+  d.onclose = () => { d.remove(); $('#cjump')?.focus({ preventScroll: true }); };
+  paint(); document.body.appendChild(d); d.showModal(); focusName();
+}
+window.chatMake = makeOpen;
 async function loadChannels() {
   const r = await api(`/chat/channels?human=${encodeURIComponent(me().id)}`); if (!r || r.error) return;
   C.list = r; paintList(); paintHead(); paintJoin();
@@ -325,10 +391,10 @@ function chatBuild() {
   const v = $('#chatView'), ta = $('#cta'), st = $('#cstream');
   $('#clist').oncontextmenu = (e) => { const r = e.target.closest('.cli'); if (!r) return; e.preventDefault(); openMenu(r.querySelector('[data-ch]').dataset.ch, e.clientX, e.clientY); };
   $('#clist').onkeydown = (e) => { const r = e.target.closest('.crow'); if (r && ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu')) { e.preventDefault(); menuAt(r, r.dataset.ch); } };
-  $('#clist').onclick = (e) => { const mo = e.target.closest('[data-more]'); if (mo) return menuAt(mo, mo.dataset.more); const r = e.target.closest('[data-ch]'); if (r) return chatOpen(r.dataset.ch); const h = e.target.closest('.csh'); if (h) { const k = h.parentNode.dataset.sec; C.fold[k] = !C.fold[k]; cset(CK.fold, C.fold); paintList(); } };
+  $('#clist').onclick = (e) => { const mk = e.target.closest('[data-make]'); if (mk) return makeOpen(mk.dataset.make); const mo = e.target.closest('[data-more]'); if (mo) return menuAt(mo, mo.dataset.more); const r = e.target.closest('[data-ch]'); if (r) return chatOpen(r.dataset.ch); const h = e.target.closest('.csh'); if (h) { const k = h.parentNode.dataset.sec; C.fold[k] = !C.fold[k]; cset(CK.fold, C.fold); paintList(); } };
   $('#cjump').oninput = paintList;
   $('#cjump').onkeydown = (e) => {
-    if (e.key === 'Enter') { const r = $('#clist [data-ch]'); if (r) { e.preventDefault(); chatOpen(r.dataset.ch); } }
+    if (e.key === 'Enter') { const r = $('#clist [data-ch]'), mk = $('#clist .cmk'); if (r) { e.preventDefault(); chatOpen(r.dataset.ch); } else if (mk) { e.preventDefault(); makeOpen(mk.dataset.make); } }
     else if (e.key === 'Escape') { $('#cjump').value = ''; paintList(); ta.focus(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); $('#clist [data-ch]')?.focus(); }
   };

@@ -174,6 +174,50 @@ try {
     ${L('leave', 'goal:site')} ${L('close', 'dm:ada')} await loadChannels();
     return back && chatLink('goal:site').endsWith('?view=chat&ch=goal%3Asite');
   })()`) === true, 'Leave channel moves to #team with a Left #name. Undo toast; Undo rejoins, restars and reopens');
+  // Create channel: + on the Channels heading and Jump's last result open a two-step dialog; a taken name keeps Next off.
+  ok(await ev(`(async () => {
+    const w = (f) => new Promise(async (r) => { for (let i = 0; i < 40; i++) { if (f()) return r(true); await new Promise((x) => setTimeout(x, 100)); } r(false); });
+    document.querySelector('#clist [data-sec="channels"] .cadd').click();
+    const d = document.querySelector('#cmake'); if (!d?.open || document.activeElement.id !== 'cmkN') return 'no dialog';
+    const n = d.querySelector('#cmkN'), next = () => d.querySelector('[data-a=next]');
+    if (!next().disabled) return 'next on with no name';
+    n.value = 'Site'; n.dispatchEvent(new Event('input', { bubbles: true }));
+    if (!next().disabled || d.querySelector('#cmkE').textContent !== '#site is taken') return 'taken: ' + d.querySelector('#cmkE').textContent;
+    n.value = 'Maps Launch!'; n.dispatchEvent(new Event('input', { bubbles: true }));
+    if (n.value !== 'maps-launch-' || next().disabled) return 'slug: ' + n.value;
+    d.querySelector('.cmsw').click(); if (d.querySelector('#cmkH').textContent !== 'Only people added can see it.') return 'private';
+    d.querySelector('.cmsw').click();
+    d.querySelector('#cmkP').value = 'Launch week'; d.querySelector('#cmkP').dispatchEvent(new Event('input', { bubbles: true }));
+    return Math.round(d.getBoundingClientRect().width) === 440 || 'width ' + d.getBoundingClientRect().width;
+  })()`) === true, 'the + on Channels opens Create a channel (440px): Next off until a name, "#site is taken", typing becomes maps-launch, Private says who sees it');
+  await pause(200); await shot('1440-create');
+  ok(await ev(`(async () => {
+    const d = document.querySelector('#cmake'); B.humans.push({ id: 'thomas', name: 'Thomas' }); d.querySelector('[data-a=next]').click(); B.humans.pop(); await new Promise((r) => setTimeout(r, 100));
+    if (d.querySelector('#cmkT').textContent !== 'Add people to #maps-launch') return d.querySelector('#cmkT').textContent;
+    const kinds = [...d.querySelectorAll('[data-pick] .cmk8')].map((x) => x.textContent).join(); if (!/^Person(,Person)*(,Squiggle)+$/.test(kinds) || !d.querySelector('[data-pick=ada]')) return 'order ' + kinds;
+    const q = d.querySelector('#cmkQ'); q.value = 'ir'; q.dispatchEvent(new Event('input', { bubbles: true }));
+    d.querySelector('#cmkQ').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    if ([...d.querySelectorAll('.cmchip')].map((x) => x.firstChild.textContent).join() !== 'Iris') return 'chips';
+    return true;
+  })()`) === true, 'step 2 lists people, then squiggles; typing and Enter adds Iris as a chip');
+  await pause(200); await shot('1440-people');
+  ok(await ev(`(async () => {
+    document.querySelector('#cmake [data-a=make]').click();
+    for (let i = 0; i < 40 && C.ch !== 'ch:maps-launch'; i++) await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 900));
+    const rows = [...document.querySelectorAll('#cstream .croom')].map((x) => x.textContent);
+    return (C.ch === 'ch:maps-launch' && !document.querySelector('#cmake') && !!document.querySelector('#clist [data-ch="ch:maps-launch"]') && rows.some((t) => t.includes('created #maps-launch')) && rows.some((t) => t.includes('added Iris'))) || (C.ch + ' ' + rows.join('|'));
+  })()`) === true, 'Create opens #maps-launch, in your list, with "created" and "added Iris" rows');
+  ok(await ev(`(async () => {
+    const j = document.querySelector('#cjump'); j.value = 'Launch Notes'; j.dispatchEvent(new Event('input'));
+    const mk = document.querySelector('#clist .cmk'); if (mk?.textContent !== 'Create #launch-notes') return 'jump: ' + mk?.textContent;
+    j.value = 'maps-launch'; j.dispatchEvent(new Event('input')); if (document.querySelector('#clist .cmk')) return 'offers a taken name';
+    j.value = 'Launch Notes'; j.dispatchEvent(new Event('input'));
+    j.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const d = document.querySelector('#cmake'), v = d?.querySelector('#cmkN').value;
+    d?.querySelector('[data-a=x]').click(); await new Promise((r) => setTimeout(r, 100));
+    return (v === 'launch-notes' && !document.querySelector('#cmake')) || v;
+  })()`) === true, 'Jump to offers "Create #launch-notes" last, not for a taken name; Enter opens the dialog filled in; × closes it');
   // The empty composer is one line, before and after focus (the mention mirror is laid on top, not above).
   await ev("chatOpen('goal:site'), true"); await pause(600);
   const box = async () => ev("(() => { const t = document.querySelector('#cta'), b = t.closest('.cbox'); return { ta: Math.round(t.getBoundingClientRect().height), box: Math.round(b.getBoundingClientRect().height) } })()");
@@ -207,6 +251,9 @@ try {
   await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await load(); await shot('390-dark-list');
   await ev("chatOpen('goal:site'), true"); await pause(900); await shot('390-dark-goal');
+  await ev("chatMake('notes'), true"); await pause(300); await shot('390-dark-create');
+  ok(await ev("(() => { const r = document.querySelector('#cmake').getBoundingClientRect(); return Math.round(r.width) === 390 && Math.round(r.bottom) === 844 })()"), 'Create a channel is a bottom sheet at 390');
+  await ev("document.querySelector('#cmake [data-a=x]').click(), true");
   // Layout pre-pass.
   ok(await ev("(() => { const t = document.querySelector('#cta'); return t.placeholder === 'Message #Website relaunch' && t.offsetHeight < parseFloat(getComputedStyle(t).lineHeight) * 1.6 + 24 })()"), 'goal composer placeholder is one line at 390, routing hint in the header');
   ok(await ev("/Goes to .+ unless you @name someone/.test(document.querySelector('#csub').textContent)"), 'goal header says who a post goes to');
