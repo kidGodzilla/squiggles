@@ -90,14 +90,17 @@
 @keyframes cin { from { opacity: 0; transform: translate(-50%, 6px) } }
 
 #ccomp { flex: none; padding: 0 20px 16px }
-/* The 1:1's waiting bar and activity line, set to the composer's edges (t5725). */
-/* Reactions (t5725): chips under the line; the add button floats at the line's right on hover, as in Slack. */
+/* The 1:1's waiting bar and activity line, set to the composer's edges. */
+/* Reactions: chips under the line; the add button floats at the line's right on hover, as in Slack. */
 .cm { position: relative } .cm:hover .rxadd { opacity: 1 }
 .cb > .rxrow:not(:has(.rxchip)) { height: 0; margin: 0 } .cb > .rxrow:not(:has(.rxchip)) .rxadd { position: absolute; top: 2px; right: 20px }
 @media (pointer: coarse) { .cb.rxshow .rxadd { display: block } .cb.rxshow > .rxrow { height: auto; margin-top: 4px } .cb.rxshow > .rxrow .rxadd { position: static } }
-/* A support reply draft is a full card at its time in the squiggle's DM, Approve and all (t5725). */
+/* A support reply draft is a full card at its time in the squiggle's DM, Approve and all. */
 .cm.cwdraft { display: block; padding: 4px 20px } .cm.cwdraft .ask { max-width: 720px; margin: 0 }
 #cwait { margin: 0 20px 6px } #cwait[hidden] { display: none } #cact { flex: none; padding: 0 22px 6px }
+#cjoin { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; font-size: 14px; color: var(--dim) }
+#cjoin[hidden] { display: none }
+#cjoin .btn { height: 32px }
 #cask { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-size: 14px }
 #cask[hidden] { display: none }
 #cask span { margin-right: 4px }
@@ -107,7 +110,7 @@
 .cbox .mwrap { flex: 1; min-width: 0; position: relative; display: grid } /* grid stacks the mention mirror under the textarea */
 #cta { display: block; width: 100%; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: 16px/1.4 var(--sans); padding: 5px 0; max-height: calc(16px * 1.4 * 8 + 10px) }
 .cbox .mmirror { font: 16px/1.4 var(--sans); padding: 5px 0 }
-/* The 1:1's attach and dictate buttons (room.js wireAttach, wireMic), sized to the box (t5724). */
+/* The 1:1's attach and dictate buttons (room.js wireAttach, wireMic), sized to the box. */
 .cbox .attach, .cbox .mic { flex: none; height: 34px; border: 0; border-radius: 8px; background: none; color: var(--dim); cursor: pointer; font: 13px var(--sans) }
 .cbox .attach { display: grid; place-items: center; width: 34px; padding: 0 } .cbox .mic { padding: 0 8px }
 .cbox .attach:hover, .cbox .mic:hover { color: var(--text); background: rgba(127,127,127,.12) } .cbox .mic.on { color: #fff; background: #b8332b }

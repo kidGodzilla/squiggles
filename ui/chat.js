@@ -27,6 +27,8 @@ function whoIs(f) {
 }
 const allRows = () => (C.list ? [...C.list.needs, ...(C.list.starred || []), ...C.list.channels, ...C.list.dms, ...(C.list.more?.channels || []), ...(C.list.more?.dms || [])] : []);
 const chRow = (id) => allRows().find((x) => x.id === id) || null;
+// A channel you can see but haven't joined: it opens as a preview with a Join bar; posting joins.
+const unjoined = (id) => !!C.list?.more?.channels?.some((x) => x.id === id);
 const chName = (id) => chRow(id)?.name || (id === 'team' ? '#team' : id === 'lead' ? '#lead' : id.startsWith('dm:') ? S.sq[id.slice(3)]?.name || id.slice(3) : '#' + id.slice(5));
 // The time stays with the note's last word, so a wrapped status row never leaves it alone on a line.
 const tailKeep = (html, time) => { const i = html.lastIndexOf(' '); return i < 0 ? `<span class="nw">${html} ${time}</span>` : `${html.slice(0, i + 1)}<span class="nw">${html.slice(i + 1)} ${time}</span>`; };
@@ -58,11 +60,11 @@ function paintList() {
 }
 function rowHtml(r) {
   const word = r.status && r.status !== 'idle' ? r.status : r.kind === 'squiggle' ? r.status : '';
-  return `<li><button type="button" class="crow${r.id === C.ch ? ' on' : ''}${word === 'blocked' ? ' bad' : ''}" data-ch="${esc(r.id)}"${r.id === C.ch ? ' aria-current="true"' : ''}><span class="cn">${esc(r.name)}</span>${word ? `<span class="cw8">${esc(word)}</span>` : ''}</button></li>`;
+  return `<li><button type="button" class="crow${r.id === C.ch ? ' on' : ''}${word === 'blocked' ? ' bad' : ''}" data-ch="${esc(r.id)}"${r.id === C.ch ? ' aria-current="true"' : ''}><span class="cn">${esc(r.name)}</span>${word ? `<span class="cw8">${esc(word)}</span>` : ''}${unjoined(r.id) ? '<span class="cw8">Not joined</span>' : ''}</button></li>`;
 }
 async function loadChannels() {
   const r = await api(`/chat/channels?human=${encodeURIComponent(me().id)}`); if (!r || r.error) return;
-  C.list = r; paintList(); paintHead();
+  C.list = r; paintList(); paintHead(); paintJoin();
   if (C.ch) $('#cta').placeholder = placeholder(C.ch); // names come with the list: '#site' becomes '#Website relaunch'
 }
 const listSoon = () => { clearTimeout(C.lt); C.lt = setTimeout(loadChannels, 800); };
@@ -201,7 +203,7 @@ function chatOpen(id, nav) {
   if (changed) { const ta = $('#cta'); ta.value = draftGet(dkey(id)); ta.placeholder = placeholder(id); C.size(); hideAsk(); C.shown = ''; paintStream(false); }
   // Jump to is a way in, not a filter that sticks: opening a conversation (and coming back to Chat) empties it.
   $('#cjump').value = '';
-  paintList(); paintHead(); paintChatLive(); loadStream(id);
+  paintList(); paintHead(); paintJoin(); paintChatLive(); loadStream(id);
   if (nav !== 'none' && B.view === 'chat') syncUrl();
   if (matchMedia('(pointer: fine)').matches && changed) $('#cta').focus({ preventScroll: true });
 }
@@ -212,6 +214,15 @@ function chatShow() { if (!$('#chatView .csb')) chatBuild(); loadChannels(); cha
 // A squiggle's DM keeps its draft under the squiggle's id, the 1:1's key, so the two share it.
 const dkey = (ch) => agentOf(ch) || ch;
 function saveDraft() { if (C.ch) draftSet(dkey(C.ch), $('#cta').value); }
+function paintJoin() {
+  const b = $('#cjoin'); if (!b) return; const show = !!C.ch && unjoined(C.ch);
+  b.hidden = !show; if (show) b.querySelector('span').textContent = `You're not in ${chName(C.ch)}.`;
+}
+async function joinCh() {
+  const id = C.ch, r = await api('/chat/list', { op: 'join', ch: id, human: me().id });
+  if (!r || r.error) return toast(r?.error || "Couldn't reach the room.");
+  await loadChannels(); if (C.ch === id) $('#cta').focus();
+}
 function hideAsk() { const a = $('#cask'); a.hidden = true; a.innerHTML = ''; }
 async function post(p) {
   p.failed = false; p.pending = true; paintStream(true); $('#cstream').scrollTop = 1e9;
@@ -226,7 +237,7 @@ async function post(p) {
   }
   if (!r || r.error) { p.failed = true; p.err = r?.error || ''; paintStream(true); if (r?.error) toast(r.error); return; }
   p.sent = true; p.pending = false; p.to = (r.to || []).map((x) => S.sq[x]?.name || x).join(', ');
-  paintStream(true); streamSoon();
+  paintStream(true); streamSoon(); if (unjoined(p.ch)) loadChannels();
 }
 function send0() {
   const ta = $('#cta'), text = ta.value.trim(), f = $('#ccomp'); if ((!text && !f._imgs.length) || !C.ch) return;
@@ -240,7 +251,7 @@ function chatBuild() {
   <section class="cmain" aria-labelledby="cname"><header class="cvhead"><button type="button" class="cvback" aria-label="All channels" title="All channels"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button><div class="cht"><h2 id="cname"></h2><div id="csub"></div></div><button type="button" id="copen" class="btn" hidden></button></header>
   <div id="cstream" role="log" aria-live="polite" aria-labelledby="cname" tabindex="-1"></div><button type="button" id="cnew" hidden></button>
   <button type="button" class="waitbar" id="cwait" hidden></button><div class="act" id="cact" aria-live="polite"></div>
-  <form id="ccomp" autocomplete="off"><div id="cask" role="alert" hidden></div><div class="cbox"><textarea id="cta" rows="1" aria-label="Message"></textarea><button type="button" class="mic" title="Dictate">Dictate</button><button type="submit" class="csend" aria-label="Send" title="Send (Enter)"><svg viewBox="0 0 16 16"><path d="M2.5 8h10M8.5 4l4 4-4 4"/></svg></button></div></form></section>`;
+  <form id="ccomp" autocomplete="off"><div id="cjoin" hidden><span></span><button type="button" class="btn primary">Join</button></div><div id="cask" role="alert" hidden></div><div class="cbox"><textarea id="cta" rows="1" aria-label="Message"></textarea><button type="button" class="mic" title="Dictate">Dictate</button><button type="submit" class="csend" aria-label="Send" title="Send (Enter)"><svg viewBox="0 0 16 16"><path d="M2.5 8h10M8.5 4l4 4-4 4"/></svg></button></div></form></section>`;
   const v = $('#chatView'), ta = $('#cta'), st = $('#cstream');
   $('#clist').onclick = (e) => { const r = e.target.closest('[data-ch]'); if (r) return chatOpen(r.dataset.ch); const h = e.target.closest('.csh'); if (h) { const k = h.parentNode.dataset.sec; C.fold[k] = !C.fold[k]; cset(CK.fold, C.fold); paintList(); } };
   $('#cjump').oninput = paintList;
@@ -256,6 +267,7 @@ function chatBuild() {
     const f = e.target.closest('.cmore'); if (f) { const box = f.nextElementSibling, open = box.hidden; box.hidden = !open; f.parentNode.classList.toggle('open', open); f.textContent = open ? (f.parentNode.dataset.t ? f.parentNode.dataset.t : 'Hide status lines') : f.parentNode.dataset.t || `Show ${box.children.length} status lines`; return; }
     const r = e.target.closest('.cretry'); if (r) { const p = C.pending.find((x) => x.pid === r.dataset.p); if (p) post(p); }
   };
+  $('#cjoin button').onclick = joinCh;
   $('#cnew').onclick = () => { st.scrollTo({ top: st.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); C.fresh = 0; $('#cnew').hidden = true; };
   C.size = growTa(ta); wireAttach($('#ccomp'), ta, v.querySelector('.cmain')); wireMic(v.querySelector('#ccomp .mic'), ta, () => { C.size(); saveDraft(); });
   ta.oninput = () => { C.size(); saveDraft(); };

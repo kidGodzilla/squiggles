@@ -115,6 +115,20 @@ try {
     return before && found && star && rows('channels') === 'team,lead';
   })()`), 'sidebar shows only joined channels and open DMs; Jump to finds the rest; Starred shows once something is starred');
   await shot('1440-sidebar');
+  // Preview: an unjoined channel says Not joined in Jump, opens with a Join bar above the composer; Join puts it in the list.
+  ok(await ev(`(async () => {
+    const j = document.querySelector('#cjump'); j.value = 'web'; j.dispatchEvent(new Event('input'));
+    const tag = document.querySelector('#clist [data-ch="goal:site"]')?.textContent.includes('Not joined');
+    chatOpen('goal:site'); const bar = document.querySelector('#cjoin');
+    return tag && !bar.hidden && bar.textContent.startsWith("You're not in #Website") && bar.getBoundingClientRect().height > 0;
+  })()`), 'an unjoined channel opens as a preview with a Join bar; Jump says Not joined');
+  await shot('1440-preview');
+  ok(await ev(`(async () => {
+    document.querySelector('#cjoin button').click(); await new Promise((r) => setTimeout(r, 600));
+    const joined = document.querySelector('#cjoin').hidden && !!document.querySelector('#clist [data-sec="channels"] [data-ch="goal:site"]') && !document.querySelector('#clist [data-ch="goal:site"]').textContent.includes('Not joined');
+    await fetch('/api/chat/list', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'leave', ch: 'goal:site', human: 'owner' }) }); await loadChannels();
+    return joined && !document.querySelector('#cjoin').hidden;
+  })()`), 'Join hides the bar and lists the channel; leaving brings the preview back');
   // The empty composer is one line, before and after focus (the mention mirror is laid on top, not above).
   await ev("chatOpen('goal:site'), true"); await pause(600);
   const box = async () => ev("(() => { const t = document.querySelector('#cta'), b = t.closest('.cbox'); return { ta: Math.round(t.getBoundingClientRect().height), box: Math.round(b.getBoundingClientRect().height) } })()");
