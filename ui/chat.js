@@ -69,6 +69,7 @@ function rowHtml(r) {
 // ---------- row menus ----------
 // Right-click, Shift-F10 / the menu key on a focused row, or the row's ⋯. Items follow the row type; every one is a
 // /api/chat/list op the CLI has too (channels star|mute|leave|close ...). Mark as read waits on unread.
+// Channel details and View profile open the detail panel. Create channel is makeOpen.
 const listOp = (op, ch) => api('/chat/list', { op, ch, human: me().id });
 const chatLink = (id) => `${location.origin}${location.pathname}?view=chat&ch=${encodeURIComponent(id)}`;
 function menuItems(id) {
@@ -82,8 +83,10 @@ function menuItems(id) {
     { k: r.muted ? 'unmute' : 'mute', label: r.muted ? 'Unmute' : 'Mute' },
     id.startsWith('ch:') && inList && { k: 'add', label: 'Add people…' },
     id.startsWith('goal:') && goalOf(id) && { k: 'goal', label: 'Open goal' },
+    (id.startsWith('ch:') || id.startsWith('goal:')) && { k: 'details', label: 'Channel details' },
     id === 'lead' && { k: 'leadchat', label: 'Open Lead chat' },
     dm && S.sq[id.slice(3)] && { k: 'one', label: 'Open 1:1' },
+    dm && { k: 'profile', label: 'View profile' },
     { k: 'copy', label: 'Copy link' },
     inList ? { k: dm ? 'close' : 'leave', label: dm ? 'Close conversation' : 'Leave channel', sep: true } : !dm && { k: 'join', label: 'Join channel', sep: true },
   ].filter(Boolean);
@@ -101,7 +104,7 @@ function openMenu(id, x, y) {
   m.style.left = `${Math.max(8, Math.min(x, innerWidth - w - 8))}px`; m.style.top = `${Math.max(8, Math.min(y, innerHeight - h - 8))}px`;
   const live = () => [...m.querySelectorAll('[role=menuitem]:not([aria-disabled])')];
   live()[0]?.focus();
-  m.onclick = (e) => { const b = e.target.closest('[data-k]'); if (!b || b.hasAttribute('aria-disabled')) return; closeMenu(!['goal', 'leadchat', 'one', 'add', 'make', 'browse'].includes(b.dataset.k)); menuDo(b.dataset.k, id); };
+  m.onclick = (e) => { const b = e.target.closest('[data-k]'); if (!b || b.hasAttribute('aria-disabled')) return; closeMenu(!['goal', 'leadchat', 'one', 'add', 'make', 'browse', 'details', 'profile'].includes(b.dataset.k)); menuDo(b.dataset.k, id); };
   m.onkeydown = (e) => {
     e.stopPropagation(); // the room's single-key shortcuts (c, m, 1-9) stay out of an open menu
     const all = live(), i = all.indexOf(document.activeElement);
@@ -122,6 +125,8 @@ async function menuDo(k, id) {
   if (k === 'add') return addOpen(id);
   if (k === 'make') return makeOpen('');
   if (k === 'browse') return chatOpen('browse');
+  if (k === 'details') { if (C.ch !== id) chatOpen(id); return detShow({ kind: 'channel', id }); }
+  if (k === 'profile') { const w = id.slice(3); return detShow({ kind: 'profile', who: { kind: S.sq[w] ? 'squiggle' : 'human', id: w } }); }
   if (k === 'one') return setView('one', id.slice(3));
   const starred = (C.list.starred || []).some((x) => x.id === id), was = C.ch === id;
   const r = await listOp(k, id); if (!r || r.error) return toast(r?.error || "Couldn't reach the room.");
@@ -334,7 +339,7 @@ function statusHtml(m) {
   const w = whoIs(m.from);
   return `<div class="cst"><span class="cstw s-${esc(m.status)}">${esc(m.word || STATUS[m.status] || m.status)}</span><span class="cstn"><b>${esc(w.name)}</b>${m.text ? ' ' + tailKeep(esc(m.text), time) : ' ' + time}</span></div>`;
 }
-function msgHtml(m, head) {
+function msgHtml(m, head, bar = true) {
   const w = whoIs(m.from), t = tsOf(m.ts), sys = m.from.kind === 'harness' || m.from.kind === 'terminal';
   const text = sys ? `<details class="csysd"><summary>${esc(String(m.text).split('\n')[0].slice(0, 140))}</summary>${body(m.text)}</details>` : body(m.text);
   const imgs = (m.imgs || []).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img class="cimg" src="${esc(u)}" alt="Image" loading="lazy"></a>`).join('');
@@ -345,7 +350,9 @@ function msgHtml(m, head) {
   const foot = m.state === 'failed' ? `<div class="cfail">${SEND_WORDS.failed} <button type="button" class="cretry" data-p="${m.pid}">Try again</button></div>` : m.state ? `<div class="cto">${SEND_WORDS[m.state]}${m.state === 'sent' && m.to ? ` to ${esc(m.to)}` : ''}</div>` : '';
   const time = timeHtml(t);
   const from = m.ch && m.ch !== C.ch && C.ch?.startsWith('dm:') ? `<span class="cin">in ${esc(chName(m.ch))}</span>` : '';
-  return `<div class="cm${head ? ' head' : ''}${sys ? ' sys' : ''}${state}"${m.pid ? ` data-p="${m.pid}"` : ''}>${head ? `<span class="cav">${w.face}</span>` : `<span class="cav">${time}</span>`}<div class="cb"${rx}>${head ? `<div class="cmeta"><b>${esc(w.name)}</b>${time}${from}</div>` : ''}<div class="ctext">${text}</div>${imgs}${foot}</div></div>`;
+  // A name or face opens the sender's profile in Detail; a settled line gets the hover bar.
+  const who = sys ? '' : ` data-wk="${esc(m.from.kind)}" data-who="${esc(m.from.id)}"`, name = sys ? `<b>${esc(w.name)}</b>` : `<button type="button" class="cwho"${who}>${esc(w.name)}</button>`;
+  return `<div class="cm${head ? ' head' : ''}${sys ? ' sys' : ''}${state}"${m.pid ? ` data-p="${m.pid}"` : ''}${m.state ? '' : ` data-m="${t}"`}>${head ? `<span class="cav"${who}>${w.face}</span>` : `<span class="cav">${time}</span>`}<div class="cb"${rx}>${head ? `<div class="cmeta">${name}${time}${from}</div>` : ''}<div class="ctext">${text}</div>${imgs}${foot}</div>${bar && !m.state && !sys ? barHtml(!!rx) : ''}</div>`;
 }
 const skeleton = () => [0, 1, 2].map((i) => `<div class="cm head cskel"><span class="cav"></span><div class="cb"><i style="width:${[22, 30, 18][i]}%"></i><i style="width:${[78, 54, 66][i]}%"></i>${i === 1 ? '<i style="width:40%"></i>' : ''}</div></div>`).join('');
 const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -376,7 +383,14 @@ async function loadStream(id = C.ch) {
   C.cache.set(id, r.messages || []);
   // A line on its way goes once the channel holds it; an older post with the same words doesn't count.
   for (const p of csends.of(id)) if ((r.messages || []).some((m) => m.text === p.text && m.from.kind === 'human' && tsOf(m.ts) >= p.ts - 60e3)) csends.echoed(id, p.text);
-  if (id === C.ch) paintStream(true);
+  if (id === C.ch) { paintStream(true); detRefresh(); showWanted(); }
+}
+// New replies land in an open thread without losing the reply being typed.
+function detRefresh() {
+  const d = C.det; if (!d || d.ch !== C.ch || !detOpen()) return;
+  if (d.kind !== 'thread') return detPaint();
+  const m = msgAt(d.ts), n = m ? repliesTo(m).length : -1; if (n === d.n) return; d.n = n;
+  const had = document.activeElement?.id === 'cdta'; detPaint(); if (had) { const ta = $('#cdta'); ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); }
 }
 const streamSoon = () => { clearTimeout(C.rt); C.rt = setTimeout(() => loadStream(), 150); };
 
@@ -417,6 +431,87 @@ async function browseClick(e) {
   const o = e.target.closest('[data-open]'); if (o) chatOpen(o.dataset.open);
 }
 
+// ---------- detail panel ----------
+// One panel: a thread, a task card, a profile or a channel's details. 360px beside the stream above 1100px; a sheet over
+// it with a scrim from 761 to 1100px; full screen with Done on a phone. ✕, Done, the scrim or Esc close it.
+// No new store: a reply is a channel post that quotes its parent's first line, and the thread is the posts that do.
+const quoteOf = (m) => `> ${String(m.text || '').split('\n').find((l) => l.trim())?.replace(/^>\s*/, '').slice(0, 80) || 'Image'}`;
+const repliesTo = (m) => { const q = quoteOf(m); return (C.cache.get(C.ch) || []).filter((x) => x !== m && x.kind === 'msg' && String(x.text || '').startsWith(q + '\n')); };
+const msgAt = (ts) => (C.cache.get(C.ch) || []).find((m) => m.kind === 'msg' && tsOf(m.ts) === +ts);
+const detOpen = () => !!$('#cdet') && !$('#cdet').hidden;
+function detShow(d) {
+  C.det = { ...d, ch: C.ch }; const el = $('#cdet'), back = document.activeElement;
+  if (!detOpen()) C.detBack = back;
+  el.hidden = false; $('#cscrim').hidden = false; $('#chatView').classList.add('det');
+  detPaint(); el.querySelector('.cdx').focus({ preventScroll: true });
+}
+function detClose() {
+  if (!detOpen()) return false;
+  $('#cdet').hidden = true; $('#cscrim').hidden = true; $('#chatView').classList.remove('det'); C.det = null;
+  const b = C.detBack; C.detBack = null; (b?.isConnected ? b : $('#cta'))?.focus({ preventScroll: true }); return true;
+}
+function detPaint() {
+  const d = C.det, el = $('#cdet'); if (!d || !el) return;
+  const titles = { thread: 'Thread', task: d.id, profile: 'Profile', channel: 'Details' };
+  let html = '';
+  if (d.kind === 'task') html = taskDet(d.id);
+  else if (d.kind === 'profile') html = profileDet(d.who);
+  else if (d.kind === 'channel') html = channelDet(d.id);
+  else html = threadDet(d.ts);
+  el.innerHTML = `<header class="cdh"><h2 id="cdetT">${esc(titles[d.kind] || '')}</h2>${d.kind === 'thread' ? `<span class="cdsub">${esc(chName(d.ch))}</span>` : ''}<button type="button" class="cdx" aria-label="Close" title="Close (Esc)"><span class="cdxx" aria-hidden="true">×</span><span class="cddone">Done</span></button></header><div class="cdb">${html}</div>`;
+  linkTasks(el.querySelector('.cdb'));
+  if (d.kind === 'thread') { const ta = el.querySelector('#cdta'); ta.value = C.detDraft?.[d.ts] || ''; growTa(ta)(); }
+}
+function taskDet(id) {
+  const t = B.tasks.find((x) => x.id === id);
+  if (!t) return `<p class="cdnone">${esc(id)} isn't on the board.</p>`;
+  const st = COLS.find(([s]) => s === t.status)?.[1] || t.status, g = t.goal && goalById(t.goal);
+  const row = (k, v) => (v ? `<dt>${k}</dt><dd>${v}</dd>` : '');
+  return `<p class="cdst s-${esc(t.status)}">${esc(st)}</p><p class="cdtt">${esc(t.title)}</p>
+    <dl class="cddl">${row('Owner', t.owner && esc(ownerName(t.owner)))}${row('Goal', g ? esc(g.title) : t.goal && esc(t.goal))}${row('Done when', t.doneWhen && esc(t.doneWhen))}${row('Branch', t.branch && `<code>${esc(t.branch)}</code>`)}${row('Note', t.note && esc(t.note))}</dl>
+    <div class="cdact"><button type="button" class="btn" data-d="board" data-id="${esc(t.id)}">Open on the board</button></div>`;
+}
+function profileDet(f) {
+  const w = whoIs(f);
+  if (f.kind !== 'squiggle' || !S.sq[f.id]) return `<div class="cdpf"><span class="cdav">${w.face}</span><div><p class="cdnm">${esc(w.name)}</p><p class="cddim">${f.kind === 'human' ? 'Person' : esc(w.name)}</p></div></div>`;
+  const s = S.sq[f.id], st = s.status || 'idle', word = s.paused ? 'Paused' : statusWord(s, st) || 'Here';
+  const care = charterLine(s.charter, 'What you care about'), goals = (B.goals?.active || []).filter((g) => g.owner === f.id);
+  const open = B.tasks.filter((t) => t.owner === f.id && !['done', 'dropped'].includes(t.status)).length;
+  return `<div class="cdpf"><span class="cdav">${w.face}</span><div><p class="cdnm">${esc(s.name)}</p><p class="cddim">${esc(s.role || '')}</p></div></div>
+    <dl class="cddl"><dt>Status</dt><dd>${esc(word)}${s.note && st !== 'idle' ? ` · ${esc(s.note)}` : ''}</dd>${care ? `<dt>Cares about</dt><dd>${esc(care)}</dd>` : ''}${goals.length ? `<dt>Goals</dt><dd>${goals.map((g) => esc(g.title)).join('<br>')}</dd>` : ''}<dt>Open tasks</dt><dd>${open}</dd></dl>
+    <div class="cdact">${C.ch !== `dm:${f.id}` ? `<button type="button" class="btn" data-d="dm" data-id="${esc(f.id)}">Message</button>` : ''}<button type="button" class="btn" data-d="one" data-id="${esc(f.id)}">Open 1:1</button></div>`;
+}
+function channelDet(id) {
+  const r = chRow(id), g = goalOf(id), ins = r?.in || [];
+  const who = (x) => esc(S.sq[x]?.name || humanName(B.humans, x) || x);
+  return `<p class="cdnm">${esc(chName(id))}</p>${r?.purpose ? `<p class="cddim">${esc(r.purpose)}</p>` : g ? `<p class="cddim">${esc(g.title)}</p>` : ''}
+    <h3 class="cdh3">Members${ins.length ? ` (${ins.length})` : ''}</h3>${ins.length ? `<ul class="cdmem" role="list">${ins.map((x) => `<li><button type="button" class="cdwho" data-who="${esc(x)}">${who(x)}</button></li>`).join('')}</ul>` : `<p class="cddim">${id === 'team' ? 'Everyone in the room.' : g ? `${esc(S.sq[g.owner]?.name || 'The lead')} and the goal's task owners.` : 'No member list.'}</p>`}`;
+}
+function threadDet(ts) {
+  const m = msgAt(ts);
+  if (!m) return '<p class="cdnone">That message isn\'t in this channel any more.</p>';
+  const reps = repliesTo(m), q = quoteOf(m), strip = (x) => ({ ...x, text: String(x.text).slice(q.length + 1).replace(/^\n/, '') });
+  return `<div class="cdth">${msgHtml(m, true, false)}</div><p class="cdcount">${reps.length ? `${reps.length} ${reps.length === 1 ? 'reply' : 'replies'}` : 'No replies yet.'}</p>${reps.map((x) => msgHtml(strip(x), true, false)).join('')}
+    <form id="cdcomp" autocomplete="off"><div class="cbox"><textarea id="cdta" rows="1" aria-label="Reply"></textarea><button type="submit" class="csend" aria-label="Send reply" title="Send (Enter)"><svg viewBox="0 0 16 16"><path d="M2.5 8h10M8.5 4l4 4-4 4"/></svg></button></div></form>`;
+}
+function detSend() {
+  const ta = $('#cdta'), m = C.det && msgAt(C.det.ts), text = ta?.value.trim(); if (!m || !text) return;
+  chatSend(C.ch, `${quoteOf(m)}\n\n${text}`); ta.value = ''; delete (C.detDraft ||= {})[C.det.ts]; ta.focus();
+}
+// The hover bar's three actions (spec "Messages"): react (squiggle streams, the 1:1's picker), Reply, Copy link.
+const barHtml = (rx) => `<div class="chov" role="toolbar" aria-label="Message actions">${rx ? '<button type="button" data-h="rx" aria-label="Add a reaction" title="Add a reaction"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M5.5 9.5c.6 1 1.5 1.5 2.5 1.5s1.9-.5 2.5-1.5"/><path d="M6 6.2v.1M10 6.2v.1"/></svg></button>' : ''}<button type="button" data-h="reply">Reply</button><button type="button" data-h="link">Copy link</button></div>`;
+async function barDo(b) {
+  const cm = b.closest('.cm'), ts = cm?.dataset.m; if (!ts) return;
+  if (b.dataset.h === 'reply') return detShow({ kind: 'thread', ts: +ts });
+  if (b.dataset.h === 'rx') return rxPick(b, agentOf(C.ch), +ts);
+  try { await navigator.clipboard.writeText(`${chatLink(C.ch)}&m=${ts}`); toast('Link copied.'); } catch { toast("Couldn't copy the link."); }
+}
+// A copied link (…&m=<time>) lands on its message once the stream holds it.
+function showWanted() {
+  if (!C.wantM) return; const cm = $(`#cstream .cm[data-m="${CSS.escape(C.wantM)}"]`); if (!cm) return;
+  C.wantM = ''; cm.scrollIntoView({ block: 'center' }); cm.classList.add('hit'); setTimeout(() => cm.classList.remove('hit'), 2000);
+}
+
 function chatOpen(id, nav) {
   id = String(id || '');
   if (id && !id.includes(':') && !['team', 'lead', 'browse'].includes(id)) id = (B.goals?.active || []).some((g) => g.id === id.replace(/^#/, '')) ? `goal:${id.replace(/^#/, '')}` : `dm:${id.replace(/^@/, '').toLowerCase()}`;
@@ -424,7 +519,8 @@ function chatOpen(id, nav) {
   if (!$('#chatView .csb')) chatBuild();
   const el = $('#cstream');
   if (C.ch && C.ch !== id) { C.scroll[C.ch] = atBottom(el) ? -1 : el.scrollTop; saveDraft(); }
-  const changed = C.ch !== id; C.ch = id; cset(CK.ch, id); C.fresh = 0; $('#cnew').hidden = true;
+  const changed = C.ch !== id; if (changed && C.det && ['thread', 'channel'].includes(C.det.kind)) detClose();
+  C.ch = id; cset(CK.ch, id); C.fresh = 0; $('#cnew').hidden = true;
   $('#chatView').classList.add('open');
   if (changed) { const ta = $('#cta'); ta.value = draftGet(dkey(id)); ta.placeholder = placeholder(id); C.size(); hideAsk(); C.shown = ''; paintStream(false); }
   // Jump to is a way in, not a filter that sticks: opening a conversation (and coming back to Chat) empties it.
@@ -488,7 +584,8 @@ function chatBuild() {
   <section class="cmain" aria-labelledby="cname"><header class="cvhead"><button type="button" class="cvback" aria-label="All channels" title="All channels"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button><div class="cht"><h2 id="cname"></h2><div id="csub"></div></div><button type="button" id="cadd" class="btn" hidden aria-label="Add people" title="Add people"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><path d="M1.5 13.5c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4M12.5 5v5M10 7.5h5"/></svg></button><button type="button" id="copen" class="btn" hidden></button></header>
   <div id="cstream" role="log" aria-live="polite" aria-labelledby="cname" tabindex="-1"></div><button type="button" id="cnew" hidden></button>
   <button type="button" class="waitbar" id="cwait" hidden></button><div class="act" id="cact" aria-live="polite"></div>
-  <form id="ccomp" autocomplete="off"><div id="cjoin" hidden><span></span><button type="button" class="btn primary">Join</button></div><div id="cask" role="alert" hidden></div><div class="cbox"><textarea id="cta" rows="1" aria-label="Message"></textarea><button type="button" class="mic" title="Dictate">Dictate</button><button type="submit" class="csend" aria-label="Send" title="Send (Enter)"><svg viewBox="0 0 16 16"><path d="M2.5 8h10M8.5 4l4 4-4 4"/></svg></button></div></form></section>`;
+  <form id="ccomp" autocomplete="off"><div id="cjoin" hidden><span></span><button type="button" class="btn primary">Join</button></div><div id="cask" role="alert" hidden></div><div class="cbox"><textarea id="cta" rows="1" aria-label="Message"></textarea><button type="button" class="mic" title="Dictate">Dictate</button><button type="submit" class="csend" aria-label="Send" title="Send (Enter)"><svg viewBox="0 0 16 16"><path d="M2.5 8h10M8.5 4l4 4-4 4"/></svg></button></div></form></section>
+  <div id="cscrim" hidden></div><aside id="cdet" role="complementary" aria-labelledby="cdetT" hidden></aside>`;
   const v = $('#chatView'), ta = $('#cta'), st = $('#cstream');
   $('#clist').oncontextmenu = (e) => { if (e.target.closest('[data-sec=channels] > .csh, [data-sec=channels] > .cadd')) { e.preventDefault(); return openMenu('h:channels', e.clientX, e.clientY); } const r = e.target.closest('.cli'); if (!r) return; e.preventDefault(); openMenu(r.querySelector('[data-ch]').dataset.ch, e.clientX, e.clientY); };
   $('#clist').onkeydown = (e) => { if (e.target.matches('[data-sec=channels] > .csh') && ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu')) { e.preventDefault(); return menuAt(e.target, 'h:channels'); } const r = e.target.closest('.crow'); if (r && ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu')) { e.preventDefault(); menuAt(r, r.dataset.ch); } };
@@ -505,17 +602,29 @@ function chatBuild() {
   st.onscroll = () => { C.stuck = atBottom(st); if (C.stuck) { C.fresh = 0; $('#cnew').hidden = true; } };
   st.onclick = (e) => {
     if (C.ch === 'browse') return browseClick(e);
+    const hb = e.target.closest('.chov [data-h]'); if (hb) return barDo(hb);
+    const wh = e.target.closest('[data-who]'); if (wh) return detShow({ kind: 'profile', who: { kind: wh.dataset.wk, id: wh.dataset.who } });
     const f = e.target.closest('.cmore'); if (f) { const box = f.nextElementSibling, open = box.hidden; box.hidden = !open; f.parentNode.classList.toggle('open', open); f.textContent = open ? (f.parentNode.dataset.t ? f.parentNode.dataset.t : 'Hide status lines') : f.parentNode.dataset.t || `Show ${box.children.length} status lines`; return; }
     const r = e.target.closest('.cretry'); if (r) { const p = csends.of(C.ch).find((x) => x.pid === r.dataset.p); if (p) csends.go(p); }
   };
   $('#cjoin button').onclick = joinCh;
+  $('#cscrim').onclick = detClose;
+  const det = $('#cdet');
+  det.onclick = (e) => {
+    if (e.target.closest('.cdx')) return detClose();
+    const a = e.target.closest('[data-d]'); if (a) { const id = a.dataset.id, k = a.dataset.d; detClose(); return k === 'board' ? openTaskNote(id) : k === 'dm' ? chatOpen(`dm:${id}`) : setView('one', id); }
+    const wh = e.target.closest('[data-who]'); if (wh) detShow({ kind: 'profile', who: { kind: S.sq[wh.dataset.who] ? 'squiggle' : wh.dataset.wk || 'human', id: wh.dataset.who } });
+  };
+  det.oninput = (e) => { if (e.target.id === 'cdta' && C.det) { (C.detDraft ||= {})[C.det.ts] = e.target.value; e.target.style.height = 'auto'; e.target.style.height = Math.min(140, e.target.scrollHeight) + 'px'; } };
+  det.onsubmit = (e) => { e.preventDefault(); detSend(); };
+  det.onkeydown = (e) => { if (e.target.id === 'cdta' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); detSend(); } };
   $('#cnew').onclick = () => { st.scrollTo({ top: st.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); C.fresh = 0; $('#cnew').hidden = true; };
   C.size = growTa(ta); wireAttach($('#ccomp'), ta, v.querySelector('.cmain')); wireMic(v.querySelector('#ccomp .mic'), ta, () => { C.size(); saveDraft(); });
   ta.oninput = () => { C.size(); saveDraft(); };
   ta.onkeydown = (e) => {
     if (MN.ta === ta && MN.el?.classList.contains('on')) return; // the @ list takes Enter, Tab and arrows
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send0(); }
-    else if (e.key === 'Escape') { if (!$('#cask').hidden) hideAsk(); else ta.blur(); } // Esc leaves the box, as it leaves the 1:1
+    else if (e.key === 'Escape') { if (!$('#cask').hidden) hideAsk(); else if (!detClose()) ta.blur(); } // Esc leaves the box, as it leaves the 1:1
   };
   $('#ccomp').onsubmit = (e) => { e.preventDefault(); send0(); ta.focus(); };
 }
@@ -530,6 +639,14 @@ window.addEventListener('keydown', (e) => {
   if (B.view !== 'chat' || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'k') return;
   e.preventDefault(); e.stopImmediatePropagation(); $('#chatView').classList.remove('open'); $('#cjump').focus(); $('#cjump').select();
 }, true);
+// Esc closes Detail from anywhere in Chat, unless a menu, picker or dialog has it first (they stop it).
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || B.view !== 'chat' || !detOpen() || document.querySelector('dialog[open], #rxpick, #cmenu')) return;
+  if (e.target.id === 'cta') return; // the composer's own Esc closes it (ta.onkeydown)
+  e.preventDefault(); detClose();
+});
+// Task ids in Chat open their card in Detail instead of the board's popover (polish bar 13). board.js asks first.
+window.chatTask = (a) => { if (B.view !== 'chat' || !a.closest('#chatView')) return false; detShow({ kind: 'task', id: a.dataset.tid }); return true; };
 // Live: a line in any history may belong to the open channel; status changes repaint the sidebar.
 window.onChatEv = (id, ev) => {
   if (B.view !== 'chat' || !C.ch) return;
@@ -552,4 +669,4 @@ window.paintChatLive = paintChatLive;
 // The 1:1's reaction row (room.js paintRx) under each reactable line; rxUpdate calls chatRx when one changes.
 function paintChatRx(el) { const sid = agentOf(C.ch); if (sid) for (const d of el.querySelectorAll('.cb[data-ts]')) paintRx(d, sid); }
 window.chatRx = (chat, ts) => { if (B.view !== 'chat' || agentOf(C.ch) !== chat) return; const d = $(`#cstream .cb[data-ts="${+ts}"]`); if (d) paintRx(d, chat); };
-window.onChatBoard = () => { if (B.view === 'chat') { listSoon(); linkTasks($('#cstream')); } };
+window.onChatBoard = () => { if (B.view === 'chat') { listSoon(); linkTasks($('#cstream')); if (C.det?.kind === 'task') detPaint(); } };

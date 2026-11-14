@@ -889,7 +889,7 @@ function viewFromUrl(search, nav) {
   if (v === 'goals') $('#gq').value = B.gq = q.get('q') || '';
   if (v === 'tasks') { $('#tq').value = B.tq = q.get('q') || ''; B.tgoal = q.get('goal') || ''; B.towner = q.get('owner') || ''; B.tshow = ['open', 'all', 'stale', 'stuck', 'suggest'].includes(q.get('show')) ? q.get('show') : 'open'; }
   if (v === 'settings') B.stab = setTab(q.get('tab'));
-  if (v === 'chat') C.want = q.get('ch') || '';
+  if (v === 'chat') { C.want = q.get('ch') || ''; C.wantM = q.get('m') || ''; }
   if (v === 'calendar') {
     const w = /^(\d{4})-(\d\d)-(\d\d)$/.exec(q.get('week') || ''), mo = /^(\d{4})-(\d\d)$/.exec(q.get('month') || '');
     B.week = mondayOf(w ? new Date(+w[1], w[2] - 1, +w[3]) : new Date()); B.month = mo ? new Date(+mo[1], mo[2] - 1, 1) : monthOf(new Date());
@@ -962,7 +962,7 @@ function openTaskNote(id) {
   const n = document.querySelector(`#corkcols [data-task="${id}"]`); if (!n) return;
   n.scrollIntoView({ block: 'center' }); n.classList.add('new'); editTask(n);
 }
-document.addEventListener('click', (e) => { const a = e.target.closest('a.tlink'); if (!a) return; e.preventDefault(); e.stopPropagation(); taskPop(a); }, true);
+document.addEventListener('click', (e) => { const a = e.target.closest('a.tlink'); if (!a) return; e.preventDefault(); e.stopPropagation(); if (!window.chatTask?.(a)) taskPop(a); }, true);
 
 // Gated merges need this browser unlocked with the passcode: once per device, then the 30-day session covers them.
 // Raw fetch for unlock: api() reloads the page on 401, which a wrong code is.
