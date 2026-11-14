@@ -107,7 +107,7 @@ const cmds = {
     const at = (t) => { const d = new Date(t), z = (n) => String(n).padStart(2, '0'); return `${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
     return r.messages.map((m) => `${at(m.ts)}  ${m.from.id}${m.room !== m.from.id ? ` (to ${m.room})` : ''}: ${m.kind === 'status' ? `${m.status.toUpperCase()}${m.text ? `: ${m.text}` : ''}` : m.text.replace(/\s+/g, ' ').slice(0, 400)}`).join('\n') || `nothing in ${r.ch} yet`;
   },
-  // post <channel> "<text>" [--lead] [--image <path>]: Chat's composer, images included (t5724).
+  // post <channel> "<text>" [--lead] [--image <path>]: Chat's composer, images included.
   post: async () => {
     const i = a.indexOf('--image'), img = i >= 0 ? a.splice(i, 2)[1] : '';
     const lead = a.includes('--lead'), [ch, ...t] = a.filter((x) => x !== '--lead');

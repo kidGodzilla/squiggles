@@ -79,7 +79,7 @@ export function turnGoal(start, sqId, { tasks = [], goals = [] } = {}) {
 export function streamFor(ch, { events, goals = [], tasks = [], squiggles = [], visible = () => true, n = 200 } = {}) {
   const ok = (id) => squiggles.some((s) => s.id === id) && visible(id);
   const lead = squiggles.find((s) => s.lead);
-  // A squiggle's own stream starts at its last clear, as its 1:1 does (t5725); the clear itself is the first line.
+  // A squiggle's own stream starts at its last clear, as its 1:1 does; the clear itself is the first line.
   const from = (id) => {
     const ev = events(id), c = ev.findLastIndex((e) => e.k === 'cleared'), cut = c < 0 ? ev : ev.slice(c + 1);
     const out = cut.map((e) => message(e, id)).filter(Boolean);
