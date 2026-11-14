@@ -32,9 +32,13 @@ process.stdin.on('data', (d) => {
     fs.appendFileSync(path.join(home, 'inbox-' + id + '.jsonl'), l + '\\n');
     out({ type: 'system', subtype: 'init', session_id: sid });
     if (l.includes('/compact')) { out({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'manual', pre_tokens: 60000 } }); out({ type: 'result', subtype: 'success', result: '', session_id: sid, usage: {}, total_cost_usd: 0.5 + n }); continue; }
-    n++;
-    out({ type: 'assistant', message: { id: 'm' + n, content: [{ type: 'text', text: 'IDLE: nothing new' }], usage: { input_tokens: 5, cache_read_input_tokens: id === 'big' ? 60000 : 1000, cache_creation_input_tokens: 0 } } });
-    out({ type: 'result', subtype: 'success', result: 'IDLE: nothing new', session_id: sid, usage: {}, total_cost_usd: n });
+    n++; const k = n;
+    // 'slow' holds the reply a moment, so a test can act while the turn runs.
+    const reply = () => {
+      out({ type: 'assistant', message: { id: 'm' + k, content: [{ type: 'text', text: 'IDLE: nothing new' }], usage: { input_tokens: 5, cache_read_input_tokens: id === 'big' ? 60000 : 1000, cache_creation_input_tokens: 0 } } });
+      out({ type: 'result', subtype: 'success', result: 'IDLE: nothing new', session_id: sid, usage: {}, total_cost_usd: k });
+    };
+    if (l.includes('slow')) setTimeout(reply, 1500); else reply();
   }
 });
 process.stdin.on('end', () => process.exit(0));
@@ -143,4 +147,20 @@ test('lists: the owner sees what they joined; join, star, mute, open, close and 
   await api('/api/squiggles/bob/send', { text: 'a 1:1 note', from: 'owner', human: 'owner' }, PAGE);
   assert.deepEqual((await get('/api/chat/channels')).dms.map((x) => x.id), ['dm:bob']);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(DATA, 'chat-lists.json'), 'utf8')).owner.muted, ['team']);
+});
+
+test('lists: a reply to a DM reopens it for whoever wrote; a goal made on the page joins its channel', async () => {
+  // PAGE carries the owner's session cookie from the test above.
+  await api('/api/squiggles/iris/send', { text: 'slow one', from: 'owner', human: 'owner' }, PAGE);
+  assert.ok((await get('/api/chat/channels')).dms.some((x) => x.id === 'dm:iris'), 'sending opens it');
+  cli('channels', 'close', '@iris');
+  assert.ok(!(await get('/api/chat/channels')).dms.some((x) => x.id === 'dm:iris'), 'closed while the turn runs');
+  await until(async () => (await get('/api/chat/channels')).dms.some((x) => x.id === 'dm:iris'), () => log.slice(-600));
+  // A wake from the harness is no one's DM: closing iris again stays closed through its reply.
+  cli('channels', 'close', '@iris'); await wake('iris', 'slow wake'); await sleep(2500);
+  assert.ok(!(await get('/api/chat/channels')).dms.some((x) => x.id === 'dm:iris'));
+  const g = await (await api('/api/goals', { op: 'add', title: 'Page goal' }, PAGE)).json();
+  assert.ok((await get('/api/chat/channels')).channels.some((x) => x.id === 'goal:' + g.id), 'the creator joins');
+  cli('goal', 'add', 'Terminal goal');
+  assert.ok(!(await get('/api/chat/channels')).channels.some((x) => x.id === 'goal:terminal-goal'), 'the terminal is no one');
 });

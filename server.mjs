@@ -671,6 +671,8 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
   if (asker) (r.askedBy ||= {})[asker] = Date.now(); // outlives the turn, so a later turn can still file the ask
   if (s.lead && from === 'owner' && !replay) r.userAt = Date.now(); // team reports hold while the user talks with the lead
   if (asker && !(r.asked ||= []).includes(asker)) r.asked.push(asker);
+  // A person who wrote this squiggle in its DM (or #lead) gets the DM back in their sidebar when the reply lands.
+  if (!replay && from === 'owner' && (!ch || ch === 'dm:' + id || (s.lead && ch === 'lead')) && !(r.dmFrom ||= []).includes(human || 'owner')) r.dmFrom.push(human || 'owner');
   // A pending restart waits for everyone to be idle; new turns would starve it (a report wakes the lead, the lead wakes someone).
   // So a turn that would start now is held in state and sent after the restart. Messages to a squiggle mid-turn still go through.
   if (restartPending && r.status !== 'working' && hold.holding()) {
@@ -909,6 +911,7 @@ function turnEnded(s, text, isError, subtype) {
     r.usageMark = { ...u }; delete r.spent;
     if (sp.in || sp.out || sp.cost) try { ledger.add({ id: s.id, wake: r.lastWake, provider: p || 'claude', model: modelFor(s), ...sp }); } catch {} }
   const relay = R(s.id).relay; if (relay?.length && !isError && text?.trim()) { delete R(s.id).relay; saveState(); const said = s.lead ? unstale(s.id, text) : text; if (said.trim()) for (const t of new Set(relay)) emit(t, { k: 'say', text: said, by: s.id }); }
+  { const r = R(s.id), to = r.dmFrom || []; delete r.dmFrom; if (!isError && text?.trim()) { let ch = false; for (const h of to) ch = chatLists.touch(h, s.lead ? 'lead' : 'dm:' + s.id).changed || ch; if (ch) chatListsChanged(); } }
   const own = st.status === 'done' && !s.lead ? ownTasks(s.id, R(s.id).lastWake) : [];
   emit(s.id, { k: 'end', status: st.status, note: st.note, ...(own.length && { proactive: own }) });
   setStatus(s.id, st.status, st.note, own);
@@ -1821,7 +1824,10 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/goals' && req.method === 'POST') {
       const gb = await body(req, res), gc = await callerSquiggle(req), no = goalsRefusal({ caller: gc, lead: !!(gc && loadSquiggle(gc)?.lead), page: await pass.page(req), passcode: !!roomCfg().passcode?.hash });
       if (no) return json(res, { error: no.error, ...(no.unlock && { unlock: true }) }, no.status);
-      return json(res, board.goalOp(gb));
+      const out = board.goalOp(gb);
+      // Whoever creates a goal on the page joins its channel.
+      if (gb.op === 'add' && out?.id) { const w = await whoSent(req, gb.human); if (w.from === 'owner' && chatLists.touch(w.human || 'owner', 'goal:' + out.id).changed) chatListsChanged(); }
+      return json(res, out);
     }
     if (url.pathname === '/api/tasks' && req.method === 'POST') {
       const b = await body(req, res);
