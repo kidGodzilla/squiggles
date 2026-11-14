@@ -395,6 +395,18 @@ function sharing() { const on = !!S.present && presenter() === S.present; if (do
 // =====================================================================
 //  chat with the lead
 // =====================================================================
+// Live windows: a shared-screen picture served from /api/squiggles/<id>/frame. Every 3 s while the page is visible, ask
+// whether the frame moved and swap only then; the server captures only when asked, and says done when the time is up.
+const liveDone = new Set();
+setInterval(async () => {
+  if (document.hidden) return;
+  const by = {}; for (const img of document.querySelectorAll('img[src*="/frame?s="]')) { const m = /\/api\/squiggles\/([^/]+)\/frame\?s=(\d+)&v=(\d+)/.exec(img.getAttribute('src')); if (m && !liveDone.has(m[1] + m[2])) (by[m[1]] ||= []).push([img, m[2], m[3]]); }
+  for (const [id, imgs] of Object.entries(by)) {
+    const r = await api(`/squiggles/${id}/live`).catch(() => null); if (!r || r.error) continue;
+    for (const [img, t, v] of imgs) { if (r.done) liveDone.add(id + t); if (r.v && String(r.v) !== v) img.src = `/api/squiggles/${id}/frame?s=${t}&v=${r.v}`; }
+  }
+}, 3000);
+
 // Images in agent messages: ![alt](path) and bare image paths render when they resolve to our own /files
 // (the drop folder or a research source, served sandboxed); remote URLs and other paths stay text.
 const IMG_PATH = /(?:~|\/)[^\s`'"()<>\[\]]*\.(?:png|jpe?g|gif|webp)(?=$|[\s`'"()<>\[\].,;:!?])/gi;

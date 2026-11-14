@@ -14,6 +14,7 @@ import { createBoard, ownIdeas, plainAsk, ASK_WORDS } from './board.mjs';
 import { createReactions, findMessage, packNames } from './reactions.mjs';
 import { createFiles } from './files.mjs';
 import { holdGate } from './hold.mjs';
+import { pinsLine } from './pins.mjs';
 import { createAsks, runAsk } from './asks.mjs';
 import { createPicks } from './picks.mjs';
 import { needsList, alertWake } from './needs.mjs';
@@ -22,7 +23,7 @@ import { reportHoldMs, reportsText, reportLines, away } from './focus.mjs';
 import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
 import { HOME_FENCE } from './fence.mjs';
-import { sender, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, humansRefusal, roomRefusal, peersRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner } from './gates.mjs';
+import { sender, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, humansRefusal, roomRefusal, peersRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner } from './gates.mjs';
 import { wantsPrecheck, precheckPrompt, runPrecheck, PRECHECK_MODEL } from './precheck.mjs';
 import { burns, burnDue, BURN_TEXT } from './burn.mjs';
 import { createWaits, bgStarted, bgEnded, ownRuns } from './waits.mjs';
@@ -52,6 +53,9 @@ import { withHook as claudeFence } from './claude/guard.mjs';
 import { parseMcp, knownServers, mcpLaunch } from './mcp.mjs';
 import { toolsFor } from './tools.mjs';
 import { codeStamp, codeChanged } from './codestamp.mjs';
+import { annotate, pruneScreens } from './annotate.mjs';
+import { macHelper } from './mac-helper.mjs';
+import { liveFeed, LIVE_MAX } from './live.mjs';
 
 const home = (p) => String(p || '').replace(/^~(?=\/|$)/, os.homedir());
 // Code (ROOT) is written by git only; the room lives in DATA. See docs/upgrading.md.
@@ -74,6 +78,9 @@ for (const d of [SQ, RUNS, MEDIA, TTS_DIR]) fs.mkdirSync(d, { recursive: true })
 // Speech unused for a week goes, at start and every 6 hours.
 const pruneTts = () => { const r = pruneSpeech(TTS_DIR); if (r.files) console.log(`voice cache: pruned ${r.files} files, ${Math.round(r.bytes / 1048576)}M`); };
 setTimeout(pruneTts, 30e3).unref(); setInterval(pruneTts, 6 * 36e5).unref();
+// Window captures and ringed copies in runs/screens go after 24 h, checked at start and hourly.
+const pruneShots = () => { const n = pruneScreens(path.join(RUNS, 'screens')); if (n) console.log(`screens: pruned ${n} captures over 24 h old`); };
+setTimeout(pruneShots, 30e3).unref(); setInterval(pruneShots, 36e5).unref();
 // Run by the login item? Squiggles inherit XPC_SERVICE_NAME, so a server they start must also not be launchd's child.
 const LAUNCHD = process.env.XPC_SERVICE_NAME === 'local.squiggles.server' && process.ppid === 1;
 // Every exit says why in runs/shutdowns.log. Signals can't name their sender, so the parent is logged with it.
@@ -750,9 +757,41 @@ function relayMentions(id, text, from, human) {
 // diff <task> from the merge queue, url <http(s) page> in a frame, file <path> (text, or an image), off.
 const SCREEN_MAX = 400000, IMG = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const VIDEO = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm' };
-const liveScreen = new Map(), mediaFile = new Map();
-async function screen(id, { kind, arg, by } = {}) {
+const liveScreen = new Map(), mediaFile = new Map(), liveFeeds = new Map();
+// One window kept live. The first capture names it; later ones follow that window id, so a second window of the app can't take over.
+async function liveShot(id, target, ms) {
+  const run = macHelper('screen-reader', 'ScreenReader', 'the screen reader'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-'));
+  let follow = String(target || '').trim(), first;
+  if (!follow) throw new Error('screen window <windowId|app> --live: name one window; the whole display only with --display');
+  const capture = async () => {
+    const f = path.join(dir, 'frame.png');
+    try { const v = JSON.parse(await run(['capture', follow, f])); if (!first) { first = v; if (follow !== '--display') follow = String(v.id); } return fs.readFileSync(f); }
+    finally { fs.rmSync(f, { force: true }); }
+  };
+  const feed = liveFeed({ ms, capture }), t = await feed.tick();
+  if (t.error || !feed.png()) { fs.rmSync(dir, { recursive: true, force: true }); throw new Error(t.error || 'no frame'); }
+  feed.dir = dir;
+  return { feed, title: target === '--display' ? 'Whole display' : `${first.app}${first.title ? `: ${first.title}` : ''}` };
+}
+const endFeed = (id) => { const f = liveFeeds.get(id); if (f) { liveFeeds.delete(id); fs.rmSync(f.dir, { recursive: true, force: true }); } };
+async function screen(id, { kind, arg, by, rings, title, ms } = {}) {
   let ev;
+  if (kind === 'live') {
+    if (!(Number(ms) > 0 && Number(ms) <= LIVE_MAX)) throw new Error('live takes ms up to 10 minutes');
+    const { feed, title: t } = await liveShot(id, arg, Number(ms));
+    endFeed(id); liveFeeds.set(id, feed);
+    const ts = Date.now(), ev = { ts, k: 'screen', kind: 'image', title: t, url: `/api/squiggles/${encodeURIComponent(id)}/frame?s=${ts}&v=1`, live: { until: feed.until }, ...(by && { by }) };
+    liveScreen.set(id, ev); emit(id, ev, { k: 'screen', kind: 'image', title: t, ...(by && { by }), gone: true });
+    return { ok: true, kind: 'live', title: t, until: feed.until };
+  }
+  endFeed(id); // anything else pinned (or off) ends a live window
+  // Rings on a copy, then shown like any picture. The route already checked the source path as a file read.
+  if (kind === 'annotate') {
+    const src = path.resolve(home(String(arg || '')));
+    if (!IMG[path.extname(src).toLowerCase()] || !fs.statSync(src).isFile()) throw new Error('annotate takes a png, jpg, gif or webp picture');
+    const out = await annotate(src, rings, path.join(RUNS, 'screens'));
+    return { ...(await screen(id, { kind: 'file', arg: out, by })), path: out };
+  }
   if (kind === 'off') ev = { k: 'screen', kind: 'off' };
   else if (kind === 'diff') { const d = await board.mergeDiff(String(arg || '')); ev = { k: 'screen', kind, title: `${d.id} · ${path.basename(d.repo)}:${d.branch}`, stat: d.stat, text: d.diff.slice(0, SCREEN_MAX), cut: d.diff.length > SCREEN_MAX }; }
   else if (kind === 'url') { const u = new URL(String(arg || '')); if (!/^https?:$/.test(u.protocol)) throw new Error('url must be http or https'); ev = { k: 'screen', kind, title: u.href, url: u.href }; }
@@ -761,14 +800,14 @@ async function screen(id, { kind, arg, by } = {}) {
     if (!st.isFile()) throw new Error('not a regular file');
     // Videos stream from the file through /api/squiggles/<id>/media (Range requests); the path stays on the server.
     if (VIDEO[ext]) ev = { k: 'screen', kind: 'video', title: path.basename(f), file: f, type: VIDEO[ext] };
-    else if (IMG[ext]) { if (st.size > 5e6) throw new Error('image over 5 MB'); ev = { k: 'screen', kind: 'image', title: path.basename(f), url: `data:${IMG[ext]};base64,${fs.readFileSync(f).toString('base64')}` }; }
+    else if (IMG[ext]) { if (st.size > 5e6) throw new Error('image over 5 MB'); ev = { k: 'screen', kind: 'image', title: String(title || '').slice(0, 200) || path.basename(f), url: `data:${IMG[ext]};base64,${fs.readFileSync(f).toString('base64')}` }; }
     else {
       if (st.size > SCREEN_MAX * 4) throw new Error(`file over ${SCREEN_MAX * 4 / 1e6} MB`);
       const fd = fs.openSync(f, 'r'), buf = Buffer.alloc(Math.min(st.size, SCREEN_MAX));
       try { fs.readSync(fd, buf, 0, buf.length, 0); } finally { fs.closeSync(fd); }
       ev = { k: 'screen', kind, title: f.replace(os.homedir(), '~'), text: buf.toString('utf8'), cut: st.size > SCREEN_MAX };
     }
-  } else throw new Error('screen diff <task> | url <url> | file <path> | off');
+  } else throw new Error('screen diff <task> | url <url> | file <path> | annotate <picture> --ring n,x,y | off');
   // Content goes out live only; the transcript keeps {kind,title}, and the full event stays in memory for reloads.
   ev = { ts: Date.now(), ...ev, ...(by && { by }) };
   if (ev.kind === 'video') { const { file, ...pub } = ev; mediaFile.set(id, file); ev = { ...pub, url: `/api/squiggles/${encodeURIComponent(id)}/media?v=${ev.ts}` }; }
@@ -1917,6 +1956,15 @@ const server = http.createServer(async (req, res) => {
     if (p[0] === 'api' && p[1] === 'squiggles' && p[2]) {
       const id = p[2], s = loadSquiggle(id);
       if (!s) return json(res, { error: 'no such squiggle' }, 404);
+      if ((p[3] === 'frame' || p[3] === 'live') && req.method === 'GET') { // a live window's newest frame, and whether it moved
+        const c = await callerSquiggle(req), cs = c && loadSquiggle(c);
+        const no = peerRefusal({ owner: id, closed: s.private === true, caller: c, lead: !!cs?.lead }) || liveViewRefusal({ caller: c, claude: !!cs && !providerOf(cs) });
+        if (no) return json(res, { error: no.error }, no.status);
+        const f = liveFeeds.get(id);
+        if (p[3] === 'live') return json(res, f ? await f.tick() : { done: true });
+        const png = f?.png(); if (!png) { res.writeHead(404); return res.end(); }
+        res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }); return res.end(png);
+      }
       if (p[3] === 'media' && req.method === 'GET') return serveMedia(req, res, liveScreen.get(id)?.kind === 'video' ? mediaFile.get(id) : null);
       if (!['events', 'journal'].includes(p[3]) && req.method !== 'POST') return json(res, { error: 'POST only' }, 405);
       const b = req.method === 'POST' ? await body(req, res) : {};
@@ -1931,14 +1979,23 @@ const server = http.createServer(async (req, res) => {
           if (no) return json(res, { error: no.error }, no.status);
           return json(res, p[3] === 'events' ? tailEvents(id, Number(url.searchParams.get('n') || 400)) : readText(path.join(sqDir(id), 'journal.md')));
         }
-        case 'send': { const w = await whoSent(req, b.human); send(id, b.text || '', w.from, { human: w.human, images: (b.images || []).slice(0, 8).map(saveImage) }); relayMentions(id, b.text || '', w.from, w.human); return json(res, 'ok'); }
+        case 'send': {
+          const w = await whoSent(req, b.human); let text = b.text || '', images = (b.images || []).slice(0, 8);
+          // Pins point at the picture on this squiggle's shared screen: the line and that picture go with the message.
+          if (b.pins?.length) {
+            const sc = liveScreen.get(id); if (sc?.kind !== 'image') return json(res, { error: 'pins need a picture on the shared screen' }, 400);
+            let line; try { line = pinsLine(b.pins, sc.title); } catch (e) { return json(res, { error: e.message }, 400); }
+            text = text.trim() ? `${text}\n${line}` : line; images = [sc.live ? `data:image/png;base64,${liveFeeds.get(id)?.png()?.toString('base64') || ''}` : sc.url, ...images].slice(0, 8); // the frame that was pinned
+          }
+          send(id, text, w.from, { human: w.human, images: images.map(saveImage) }); relayMentions(id, b.text || '', w.from, w.human); return json(res, 'ok');
+        }
         case 'wake': { const w = await whoSent(req); return json(res, wake(id, b.why || 'asked', askerOf(w.from, w.human, id))); }
         case 'stop': stop(id); return json(res, 'ok');
         case 'clear': return json(res, clearChat(id));
         case 'screen': {
           const w = await whoSent(req, b.by), cs = w.caller && loadSquiggle(w.caller);
           // Before screen() touches the path, so a refusal can't tell whether a fenced file exists.
-          const no = screenRefusal({ id, kind: b.kind, file: path.resolve(home(String(b.arg || ''))), caller: w.caller, lead: !!cs?.lead, claude: !!cs && !providerOf(cs), config: ROOMCFG }, { dir: DATA });
+          const no = screenRefusal({ id, kind: b.kind === 'annotate' ? 'file' : b.kind, file: path.resolve(home(String(b.arg || ''))), caller: w.caller, lead: !!cs?.lead, claude: !!cs && !providerOf(cs), ownerClaude: !providerOf(s), config: ROOMCFG }, { dir: DATA });
           if (no) return json(res, { error: no.error }, no.status);
           return json(res, await screen(id, { ...b, by: w.human || w.from }));
         }

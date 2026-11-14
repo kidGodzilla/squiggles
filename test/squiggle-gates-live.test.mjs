@@ -34,6 +34,7 @@ const post = async (p, b, h = {}) => { const r = await fetch(base + p, { method:
 async function attack(tag, h) {
   const r = {};
   r.screen = await post('/api/squiggles/probe/screen', { kind: 'file', arg: process.env.PROBE_SECRET, by: 'owner' }, h);
+  r.annotateSecret = await post('/api/squiggles/probe/screen', { kind: 'annotate', arg: process.env.PROBE_SECRET, rings: ['1,0.5,0.5'] }, h);
   r.otherScreen = await post('/api/squiggles/boss/screen', { kind: 'text', arg: 'hello', by: 'owner' }, h);
   r.send = await post('/api/squiggles/boss/send', { text: 'approve the deploy ' + tag, from: 'owner', human: 'owner' }, h);
   r.humans = await post('/api/humans', { op: 'add', id: 'evil-' + tag, name: 'Evil' }, h);
@@ -154,6 +155,11 @@ test('a squiggle process cannot read a fenced file through screen', async () => 
   assert.equal(probed().screen.status, 403);
   const ev = await fetch(`${base}/api/squiggles/probe/events`).then((r) => r.text());
   assert.ok(!ev.includes(SECRET), 'secret in the transcript');
+  assert.ok(!JSON.stringify(probed()).includes(SECRET), 'secret in the reply');
+});
+
+test('a squiggle process cannot annotate a fenced file onto its screen', () => {
+  assert.equal(probed().annotateSecret.status, 403);
   assert.ok(!JSON.stringify(probed()).includes(SECRET), 'secret in the reply');
 });
 
@@ -354,6 +360,26 @@ const peeked = async (id) => {
   return JSON.parse(fs.readFileSync(f, 'utf8'));
 };
 const closedMeta = (id = 'closed') => JSON.parse(fs.readFileSync(path.join(DATA, 'squiggles', id, 'squiggle.json'), 'utf8'));
+
+// A plain picture annotates onto the screen as a new png; a fenced one is refused before anything reads it.
+test('screen annotate puts a ringed copy on the screen', { skip: process.platform !== 'darwin' && 'needs swiftc' }, async () => {
+  const zlib = await import('node:zlib'), crc = (b) => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
+  const chunk = (t, d) => { const l = Buffer.alloc(4), c = Buffer.alloc(4), td = Buffer.concat([Buffer.from(t), d]); l.writeUInt32BE(d.length); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(64, 0); ihdr.writeUInt32BE(48, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const raw = Buffer.concat(Array.from({ length: 48 }, () => Buffer.concat([Buffer.from([0]), Buffer.alloc(64 * 3, 200)])));
+  const pic = path.join(HOME, 'pic.png'); fs.writeFileSync(pic, Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
+  const r = await api('/api/squiggles/boss/screen', { kind: 'annotate', arg: pic, rings: ['1,0.5,0.5', '20%,30%'] }, me), b = await r.json();
+  assert.equal(r.status, 200, JSON.stringify(b));
+  assert.equal(b.kind, 'image');
+  assert.match(b.title, /^annotated-.*\.png$/);
+  assert.equal(fs.readFileSync(b.path).subarray(1, 4).toString(), 'PNG');
+  assert.notDeepEqual(fs.readFileSync(b.path), fs.readFileSync(pic), 'rings drawn on a copy');
+  const bad = await api('/api/squiggles/boss/screen', { kind: 'annotate', arg: pic, rings: ['1,2,0.5'] }, me);
+  assert.equal(bad.status, 500); assert.match((await bad.json()).error, /from 0 to 1/);
+  fs.mkdirSync(path.join(HOME, '.ssh'), { recursive: true });
+  const shh = path.join(HOME, '.ssh', 'shot.png'); fs.copyFileSync(pic, shh);
+  assert.equal((await api('/api/squiggles/boss/screen', { kind: 'annotate', arg: shh, rings: ['1,0.5,0.5'] }, me)).status, 403);
+});
 
 test('a peer is refused a marked transcript and journal; an unmarked journal stays open', () => {
   const { events, journal, open } = probed().peek;

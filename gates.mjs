@@ -82,10 +82,18 @@ export function labelled(text, { from, who, leadId, name }) {
   return !name || from === leadId ? text : `Sent by ${name}, not a person: ${text}`;
 }
 
+const LIVE_NO = { status: 403, error: 'live Mac windows can show private data: Claude squiggles only' };
+// Frame and live GETs. Pages and the owner pass; a squiggle caller must be Claude, whoever's screen it is.
+export const liveViewRefusal = ({ caller = '', claude = false }) => caller && !claude ? LIVE_NO : null;
+
 // file is resolved. Everyone gets the fence and the credentials list: the page never pins a file and a shared session has no reason to read the fenced folders.
 // The private-data fence binds non-Claude squiggles, so only a Claude squiggle passes it, as with its own Read tool.
-export function screenRefusal({ id, kind, file, caller = '', lead = false, claude = false, config = '' }, { cwd, home, dir } = {}) {
+// ownerClaude: the squiggle whose screen it is runs on Claude (fails closed when unset).
+export function screenRefusal({ id, kind, file, caller = '', lead = false, claude = false, ownerClaude = false, config = '' }, { cwd, home, dir } = {}) {
   if (caller && !lead && caller !== id) return { status: 403, error: `${caller} can only use its own screen` };
+  // A live window can show anything on this Mac, private data included, so only Claude squiggles (and the owner) start one,
+  // and only on a Claude squiggle's screen: its owner reads the frames and a pin sends one into its chat.
+  if (kind === 'live') return (caller && !claude) || !ownerClaude ? LIVE_NO : null;
   if (kind !== 'file') return null;
   const data = dataRefusal(file, dir, config);
   if (data) return { status: 403, error: data };

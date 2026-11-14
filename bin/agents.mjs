@@ -3,6 +3,7 @@
 import { loadConfig } from '../config.mjs';
 import { callWithUnlock } from './unlock.mjs';
 import { createRequire } from 'node:module';
+import { macHelper } from '../mac-helper.mjs';
 const base = `http://127.0.0.1:${loadConfig().port}/api`;
 const steps = (l, w) => (l || []).map((x, i) => `\n    ${w} ${i + 1} (${x.who || 'untagged'}${x.done ? ', done' : x.who && x.who !== 'owner' ? ', waiting' : ''}): ${x.t}${x.more ? `\n      more: ${x.more.replace(/\n/g, '\n      ')}` : ''}`).join('');
 // Merged tasks whose after-merge steps aren't all ticked, each with its owner.
@@ -59,6 +60,9 @@ const cmds = {
   // tell <id> "<text>" [--image <path>]: the image goes to the squiggle as an image block and shows in its chat.
   tell: async () => {
     const i = a.indexOf('--image'), img = i >= 0 ? a.splice(i, 2)[1] : '';
+    // --pin x,y, repeatable: marks spots on the picture on that squiggle's shared screen, which goes with the message.
+    const pins = []; for (let j; (j = a.indexOf('--pin')) >= 0;) pins.push(a.splice(j, 2)[1]);
+    if (pins.length) { const { parsePin } = await import('../pins.mjs'); return call(`/squiggles/${a[0]}/send`, { text: a[1] || '', pins: pins.map((p, n) => parsePin(p, n + 1)) }); }
     if (!img) return call(`/squiggles/${a[0]}/send`, { text: a[1] });
     const { readFileSync } = await import('node:fs'), { resolve, extname } = await import('node:path');
     const type = { '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.gif': 'gif', '.webp': 'webp' }[extname(img).toLowerCase()];
@@ -269,12 +273,43 @@ const cmds = {
     const r = await call('/call', { op: 'join', url: a[0], ...(until ? { until } : {}) });
     return `joining as ${r.name} (pid ${r.pid})${r.ends ? `; leaves at ${r.ends.slice(11)} + 5 min` : ''}; call status to follow it, call leave to hang up`;
   },
-  // screen diff <task> | url <url> | file <path> | off [--as <id>]: pin it on the shared screen beside your 1:1; a .mp4/.mov/.webm file plays as video
+  // screen diff <task> | url <url> | file <path> | annotate <picture> --ring n,x,y... | off [--as <id>]: pin it on the shared screen beside your 1:1; a .mp4/.mov/.webm file plays as video
+  // screen status | allow | windows [app] | capture <windowId|app> [out.png] [--json]: this Mac's windows via ScreenCaptureKit, local (no server).
+  // Only `allow` shows the macOS prompt; captures land in the data folder's runs/screens/ (kept 24 h) unless given a path.
+  // screen window <windowId|app> [--as <id>]: capture one window and pin it on the shared screen. The whole display only by name: --display.
+  // --live 2m: keep it live, refreshed every 3 s while the page shows it, up to 10m.
   screen: async () => {
+    if (['status', 'allow', 'windows', 'capture', 'window'].includes(a[0])) {
+      const json = a.includes('--json'), r = a.filter((x) => x !== '--json'), run = macHelper('screen-reader', 'ScreenReader', 'the screen reader');
+      if (r[0] === 'status' || r[0] === 'allow') { const v = JSON.parse(await run([r[0]])); return json ? v : `screen recording: ${v.status}`; }
+      if (r[0] === 'windows') { const v = JSON.parse(await run(['windows', ...(r[1] ? ['--app', r.slice(1).join(' ')] : [])])); return json ? v : v.map((w) => `${w.id}  ${w.app}${w.title ? `  ${w.title}` : ''}  ${w.width}x${w.height}${w.active ? '  (front)' : ''}`).join('\n') || 'no windows'; }
+      const { mkdirSync } = await import('node:fs'), { resolve } = await import('node:path'), { dataDir } = await import('../config.mjs'), dir = `${dataDir()}/runs/screens/`;
+      const into = () => (mkdirSync(dir, { recursive: true }), `${dir}${new Date().toISOString().replace(/[:.]/g, '-')}.png`);
+      if (r[0] === 'window') {
+        const i = r.indexOf('--as'), as = i >= 0 ? r.splice(i, 2)[1] : process.env.AGENTS_ID, l = r.indexOf('--live'), live = l >= 0 ? r.splice(l, 2)[1] : '', display = r.includes('--display'), target = display ? '--display' : r.slice(1).join(' ');
+        if (!as) throw new Error('screen window needs --as <id> outside a squiggle');
+        if (!target) throw new Error('screen window <windowId|app>: name one window (screen windows lists them); the whole display only with --display');
+        if (live) { // the server captures while the page watches, a frame each 3 s, until the time is up
+          const { liveMs } = await import('../live.mjs'), ms = liveMs(live);
+          const p = await call(`/squiggles/${as}/screen`, { kind: 'live', arg: target, ms, by: process.env.AGENTS_ID || 'owner' });
+          return json ? p : `live on ${as}'s screen for ${live}: ${p.title}`;
+        }
+        const v = JSON.parse(await run(['capture', target, into()]));
+        const t = display ? 'Whole display' : `${v.app}${v.title ? `: ${v.title}` : ''}`;
+        const p = await call(`/squiggles/${as}/screen`, { kind: 'file', arg: v.path, title: t, by: process.env.AGENTS_ID || 'owner' });
+        return json ? { ...v, title: p.title } : `on ${as}'s screen: ${p.title} (${v.width}x${v.height})\n${v.path}`;
+      }
+      if (!r[1]) throw new Error('screen capture <windowId|app> [out.png]');
+      const last = r.length > 2 && /\.png$/i.test(r[r.length - 1]) ? r.pop() : '', target = r.slice(1).join(' ');
+      const v = JSON.parse(await run(['capture', target, last ? resolve(last) : into()]));
+      return json ? v : `${v.path}  (${v.app}${v.title ? `: ${v.title}` : ''}, ${v.width}x${v.height})`;
+    }
     const i = a.indexOf('--as'), as = i >= 0 ? a.splice(i, 2)[1] : process.env.AGENTS_ID;
     if (!as) throw new Error('screen needs --as <id> outside a squiggle');
-    const arg = a.slice(1).join(' '), r = await call(`/squiggles/${as}/screen`, { kind: a[0], arg: a[0] === 'file' && !/^[~/]/.test(arg) ? `${process.cwd()}/${arg}` : arg, by: process.env.AGENTS_ID || 'owner' });
-    return r.kind === 'off' ? 'screen closed' : `on ${as}'s screen: ${r.title}`;
+    const rings = []; for (let j; (j = a.indexOf('--ring')) >= 0;) rings.push(a.splice(j, 2)[1]);
+    if (a[0] === 'annotate') (await import('../annotate.mjs')).checkRings(rings);
+    const arg = a.slice(1).join(' '), r = await call(`/squiggles/${as}/screen`, { kind: a[0], arg: (a[0] === 'file' || a[0] === 'annotate') && !/^[~/]/.test(arg) ? `${process.cwd()}/${arg}` : arg, by: process.env.AGENTS_ID || 'owner', ...(rings.length && { rings }) });
+    return r.kind === 'off' ? 'screen closed' : `on ${as}'s screen: ${r.title}${r.path ? `\n${r.path}` : ''}`;
   },
   // restart [now|later|status]: plain restart counts down 10s on the owner's open page; now skips that.
   // restart [now|later|force|status]: refused when no server code or config changed since start; force skips that.
@@ -412,37 +447,12 @@ const cmds = {
   // Dates YYYY-MM-DD, today or tomorrow; to is inclusive. Only `allow` shows the macOS prompt.
   // --notes adds location and notes, which the invite's sender wrote: fenced and line-prefixed as untrusted data.
   calendar: async () => {
-    const { execFileSync } = await import('node:child_process'), fs = await import('node:fs'), os = await import('node:os'), dir = new URL('.', import.meta.url).pathname;
-    // Its own .app, started by `open`: LaunchServices makes the app the responsible process, so one Allow covers
-    // your terminal and the server's squiggles alike (a bare binary's grant went to whichever app launched it).
-    const src = dir + 'calendar-reader.swift', plist = dir + 'calendar-reader.plist', app = dir + 'CalendarReader.app', exe = app + '/Contents/MacOS/calendar-reader';
-    if (!fs.existsSync(exe) || fs.statSync(exe).mtimeMs < Math.max(fs.statSync(src).mtimeMs, fs.statSync(plist).mtimeMs)) {
-      fs.mkdirSync(app + '/Contents/MacOS', { recursive: true });
-      fs.writeFileSync(app + '/Contents/Info.plist', fs.readFileSync(plist, 'utf8').replace('</dict>', '<key>CFBundleExecutable</key><string>calendar-reader</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/>\n</dict>'));
-      execFileSync('swiftc', ['-O', src, '-o', exe], { stdio: 'inherit' });
-      execFileSync('codesign', ['--force', '--sign', '-', app], { stdio: 'inherit' });
-      execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-f', app]); // else the first open after a rebuild fails
-    }
-    const run = (argv) => {
-      const t = fs.mkdtempSync(os.tmpdir() + '/calreader-'), o = t + '/out', e = t + '/err';
-      try {
-        let failed; try { execFileSync('open', ['-W', '-n', ...(argv[0] === 'allow' ? [] : ['-g']), '-a', app, '--stdout', o, '--stderr', e, '--args', ...argv], { stdio: 'ignore', timeout: argv[0] === 'allow' ? 330000 : 60000 }); } catch (x) { failed = x; } // -W passes on the reader's exit code
-        const errText = () => (fs.existsSync(e) ? fs.readFileSync(e, 'utf8').trim() : '');
-        const answer = () => { try { const v = fs.readFileSync(o, 'utf8'); JSON.parse(v); return v; } catch { return ''; } };
-        // A reader that exits before open finds its pid makes open say "Unable to block on application", sometimes failing,
-        // though the answer is written (or about to be): wait for it rather than trusting open's exit code.
-        for (const until = Date.now() + (argv[0] === 'allow' ? 330000 : 10000); !answer() && !errText() && Date.now() < until;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-        const err = errText();
-        if (err) { let m = err; try { m = JSON.parse(err).error; } catch {} throw new Error(m); }
-        const v = answer(); if (v) return v;
-        throw failed || new Error('the calendar reader gave no answer');
-      } finally { fs.rmSync(t, { recursive: true, force: true }); }
-    };
+    const run = macHelper('calendar-reader', 'CalendarReader', 'the calendar reader');
     const json = a.includes('--json'), notes = a.includes('--notes'), r = a.filter((x) => x !== '--json' && x !== '--notes'), day = (x) => x === 'today' || x === 'tomorrow' || /^\d{4}-\d{2}-\d{2}$/.test(x);
     const iso = (x) => { if (x !== 'today' && x !== 'tomorrow') return x; const d = new Date(); if (x === 'tomorrow') d.setDate(d.getDate() + 1); return d.toLocaleDateString('sv'); };
     const sub = ['status', 'allow', 'list'].includes(r[0]) ? r[0] : 'events', dates = r.filter(day).map(iso), cal = sub === 'events' && r.find((x) => !day(x));
     const argv = sub === 'list' ? ['calendars'] : sub !== 'events' ? [sub] : ['events', ...(dates[0] ? ['--from', dates[0]] : []), ...(dates[1] ? ['--to', dates[1]] : []), ...(cal ? ['--calendar', cal] : []), ...(notes ? ['--notes'] : [])];
-    const v = JSON.parse(run(argv));
+    const v = JSON.parse(await run(argv));
     if (json || sub === 'status' || sub === 'allow') return sub === 'status' || sub === 'allow' ? (json ? v : `calendar access: ${v.status}`) : v;
     if (sub === 'list') { const { oneLine } = await import('../calendar.mjs'); return v.map((c) => oneLine(`${c.title}  (${c.source}, ${c.type})`)).join('\n') || 'no calendars'; }
     return (await import('../calendar.mjs')).eventsText(v);
@@ -461,7 +471,7 @@ if (!cmds[cmd]) {
     'stuck',
     'usage [days]',
     'wake <id> [why]',
-    'tell <id> <text> [--image <path>]',
+    'tell <id> <text> [--image <path>] [--pin x,y]...',
     'stop <id>',
     'clear <id>',
     'remove <id>',
@@ -500,6 +510,11 @@ if (!cmds[cmd]) {
     'inbox',
     'needs',
     'screen diff <task>|url <url>|file <path>|off [--as <id>]',
+    'screen annotate <picture> --ring n,x,y [--ring ...]',
+    'screen status|allow',
+    'screen windows [app]',
+    'screen capture <windowId|app> [out.png]',
+    'screen window <windowId|app>|--display [--live 2m] [--as <id>]',
     'share on|off|status',
     'share cloudflare on|off|status',
     'defaults [model|effort|every <value>]',
