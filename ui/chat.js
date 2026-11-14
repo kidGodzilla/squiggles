@@ -78,6 +78,7 @@ function menuItems(id) {
     { k: 'read', label: 'Mark as read', off: true },
     inList && { k: star ? 'unstar' : 'star', label: star ? 'Unstar' : 'Star' },
     { k: r.muted ? 'unmute' : 'mute', label: r.muted ? 'Unmute' : 'Mute' },
+    id.startsWith('ch:') && inList && { k: 'add', label: 'Add people…' },
     id.startsWith('goal:') && goalOf(id) && { k: 'goal', label: 'Open goal' },
     id === 'lead' && { k: 'leadchat', label: 'Open Lead chat' },
     dm && S.sq[id.slice(3)] && { k: 'one', label: 'Open 1:1' },
@@ -98,7 +99,7 @@ function openMenu(id, x, y) {
   m.style.left = `${Math.max(8, Math.min(x, innerWidth - w - 8))}px`; m.style.top = `${Math.max(8, Math.min(y, innerHeight - h - 8))}px`;
   const live = () => [...m.querySelectorAll('[role=menuitem]:not([aria-disabled])')];
   live()[0]?.focus();
-  m.onclick = (e) => { const b = e.target.closest('[data-k]'); if (!b || b.hasAttribute('aria-disabled')) return; closeMenu(!['goal', 'leadchat', 'one'].includes(b.dataset.k)); menuDo(b.dataset.k, id); };
+  m.onclick = (e) => { const b = e.target.closest('[data-k]'); if (!b || b.hasAttribute('aria-disabled')) return; closeMenu(!['goal', 'leadchat', 'one', 'add'].includes(b.dataset.k)); menuDo(b.dataset.k, id); };
   m.onkeydown = (e) => {
     e.stopPropagation(); // the room's single-key shortcuts (c, m, 1-9) stay out of an open menu
     const all = live(), i = all.indexOf(document.activeElement);
@@ -116,6 +117,7 @@ async function menuDo(k, id) {
   if (k === 'copy') { try { await navigator.clipboard.writeText(chatLink(id)); toast('Link copied.'); } catch { toast("Couldn't copy the link."); } return; }
   if (k === 'goal') { B.gq = goalOf(id)?.title || ''; $('#gq').value = B.gq; return setView('goals'); }
   if (k === 'leadchat') return setView('lead');
+  if (k === 'add') return addOpen(id);
   if (k === 'one') return setView('one', id.slice(3));
   const starred = (C.list.starred || []).some((x) => x.id === id), was = C.ch === id;
   const r = await listOp(k, id); if (!r || r.error) return toast(r?.error || "Couldn't reach the room.");
@@ -134,7 +136,24 @@ async function menuDo(k, id) {
 const slug = (s) => String(s || '').toLowerCase().replace(/^#/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 40);
 const nameNo = (x) => { x = x.replace(/-+$/, ''); if (!x) return 'Give it a name'; const used = ['team', 'lead', 'new', 'browse', ...(B.goals?.active || []).map((g) => g.id), ...allRows().filter((r) => r.id.startsWith('ch:') || r.id.startsWith('goal:')).flatMap((r) => [r.id.split(':')[1], r.name.replace(/^#/, '')])]; return used.includes(x) ? `#${x} is taken` : ''; };
 // People first, then squiggles, A-Z; not you.
-const pickable = () => [...(B.humans || []).filter((h) => h.id !== me().id).map((h) => ({ id: h.id, name: h.name || h.id, human: 1 })), ...Object.entries(S.sq).map(([id, q]) => ({ id, name: q.name || id, human: 0 }))].sort((a, b) => (b.human - a.human) || a.name.localeCompare(b.name));
+const pickable = () => [...(B.humans || []).filter((h) => h.id !== me().id).map((h) => ({ id: h.id, name: h.name || h.id, human: 1 })), ...Object.entries(S.sq).map(([id, q]) => ({ id, name: q.name || id, human: 0, role: q.role || '' }))].sort((a, b) => (b.human - a.human) || a.name.localeCompare(b.name));
+// The step-2 picker, shared with Add people: chips in one search field over people then squiggles, A-Z.
+// st: { picked, q }; inCh: ids already in the channel, shown "In channel" and not pickable; invite: the owner's last row.
+function pickHtml(st, inCh = [], invite = false) {
+  const q = st.q.trim().toLowerCase(), all = pickable(), nm = (id) => esc(all.find((p) => p.id === id)?.name || id);
+  const list = all.filter((p) => !q || p.name.toLowerCase().includes(q) || p.id.includes(q));
+  const row = (p) => { const inside = inCh.includes(p.id); return `<li role="option" tabindex="-1" data-pick="${esc(p.id)}" data-kind="${p.human ? 'person' : 'squiggle'}" aria-selected="${st.picked.includes(p.id)}"${inside ? ' aria-disabled="true"' : ''}><span>${esc(p.name)}</span><span class="cmk8">${inside ? 'In channel' : p.human ? 'Person' : esc(p.role || 'Squiggle')}</span></li>`; };
+  return `<div class="cmbd"><div class="cmchips">${st.picked.map((id) => `<button type="button" class="cmchip" data-un="${esc(id)}" aria-label="Remove ${nm(id)}">${nm(id)}<span aria-hidden="true">×</span></button>`).join('')}<input id="cmkQ" autocomplete="off" placeholder="${st.picked.length ? '' : 'Add people or squiggles'}" aria-label="Search people and squiggles" value="${esc(st.q)}"></div>
+      <ul class="cmlist" role="listbox" aria-multiselectable="true" aria-label="People and squiggles">${list.map(row).join('') || `<li class="cmnone">No one called '${esc(st.q.trim())}'.</li>`}${invite ? '<li role="option" tabindex="-1" class="cminv" data-invite="1"><span>Invite someone new to the room…</span></li>' : ''}</ul></div>`;
+}
+// Arrows walk the list from the search field, Enter or Space picks, Enter in the field takes the first match, Backspace drops the last chip.
+function pickKeys(e, d, st, toggle) {
+  const q = d.querySelector('#cmkQ'), opts = [...d.querySelectorAll('[data-pick]:not([aria-disabled]), [data-invite]')], i = opts.indexOf(document.activeElement), pk = (o) => (o.dataset.invite ? o.click() : toggle(o.dataset.pick));
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = e.key === 'ArrowDown' ? i + 1 : i - 1; (n < 0 ? q : opts[Math.min(n, opts.length - 1)])?.focus(); }
+  else if ((e.key === 'Enter' || e.key === ' ') && i >= 0) { e.preventDefault(); pk(opts[i]); }
+  else if (e.key === 'Enter' && e.target === q && st.q.trim() && opts[0] && !opts[0].dataset.invite) { e.preventDefault(); toggle(opts[0].dataset.pick); }
+  else if (e.key === 'Backspace' && e.target === q && !q.value && st.picked.length) { e.preventDefault(); toggle(st.picked.at(-1)); }
+}
 function makeOpen(name = '') {
   closeMenu(); $('#cmake')?.remove();
   const d = document.createElement('dialog'); d.id = 'cmake'; d.setAttribute('aria-labelledby', 'cmkT');
@@ -147,10 +166,8 @@ function makeOpen(name = '') {
       <div class="cmpriv"><div><span id="cmkL">Private</span><p id="cmkH">${st.priv ? 'Only people added can see it.' : 'Anyone in the room can find and join it.'}</p></div><button type="button" role="switch" class="cmsw" aria-checked="${st.priv}" aria-labelledby="cmkL" aria-describedby="cmkH" data-a="priv"><span></span></button></div></div>
       <footer><button type="button" class="btn" data-a="x">Cancel</button><button type="submit" class="btn primary" data-a="next"${no ? ' disabled' : ''}>Next</button></footer></form>`;
     else {
-      const q = st.q.trim().toLowerCase(), list = pickable().filter((p) => !q || p.name.toLowerCase().includes(q) || p.id.includes(q));
       d.innerHTML = `<form method="dialog" class="cmk2"><header><h2 id="cmkT">Add people to #${esc(shown)}</h2><button type="button" class="x" data-a="x" aria-label="Close">×</button></header>
-      <div class="cmbd"><div class="cmchips">${st.picked.map((id) => `<button type="button" class="cmchip" data-un="${esc(id)}" aria-label="Remove ${esc(pickable().find((p) => p.id === id)?.name || id)}">${esc(pickable().find((p) => p.id === id)?.name || id)}<span aria-hidden="true">×</span></button>`).join('')}<input id="cmkQ" autocomplete="off" placeholder="${st.picked.length ? '' : 'Add people or squiggles'}" aria-label="Search people and squiggles" value="${esc(st.q)}"></div>
-      <ul class="cmlist" role="listbox" aria-multiselectable="true" aria-label="People and squiggles">${list.map((p) => `<li role="option" tabindex="-1" data-pick="${esc(p.id)}" aria-selected="${st.picked.includes(p.id)}"><span>${esc(p.name)}</span><span class="cmk8">${p.human ? 'Person' : 'Squiggle'}</span></li>`).join('') || `<li class="cmnone">No one called '${esc(st.q.trim())}'.</li>`}</ul></div>
+      ${pickHtml(st)}
       <footer><button type="button" class="btn" data-a="back">Back</button><span class="cmgap"></span><button type="button" class="cmskip" data-a="skip">Skip for now</button><button type="submit" class="btn primary" data-a="make">Create</button></footer></form>`;
     }
   };
@@ -181,17 +198,48 @@ function makeOpen(name = '') {
   d.onsubmit = (e) => { e.preventDefault(); if (st.step === 1) { if (nameNo(st.name)) return; st.name = st.name.replace(/-+$/, ''); st.step = 2; paint(); focusQ(); } else make(true); };
   d.onkeydown = (e) => {
     e.stopPropagation(); // the room's single-key shortcuts stay out of the dialog
-    if (st.step !== 2) return;
-    const q = d.querySelector('#cmkQ'), opts = [...d.querySelectorAll('[data-pick]')], i = opts.indexOf(document.activeElement);
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = e.key === 'ArrowDown' ? i + 1 : i - 1; (n < 0 ? q : opts[Math.min(n, opts.length - 1)])?.focus(); }
-    else if ((e.key === 'Enter' || e.key === ' ') && i >= 0) { e.preventDefault(); toggle(opts[i].dataset.pick); }
-    else if (e.key === 'Enter' && e.target === q && st.q.trim() && opts[0]) { e.preventDefault(); toggle(opts[0].dataset.pick); }
-    else if (e.key === 'Backspace' && e.target === q && !q.value && st.picked.length) { e.preventDefault(); toggle(st.picked.at(-1)); }
+    if (st.step === 2) pickKeys(e, d, st, toggle);
   };
   d.onclose = () => { d.remove(); $('#cjump')?.focus({ preventScroll: true }); };
   paint(); document.body.appendChild(d); d.showModal(); focusName();
 }
 window.chatMake = makeOpen;
+// ---------- add people ----------
+// From the row menu, the header's person+ and /invite. POST /api/chat/channel {op:'add'}, the CLI's channels add.
+// The server adds them straight away and writes the "Sam added Tess" row. The owner's last row opens Settings > People,
+// where a new person gets the passkey invite: chat doesn't grow a second invite flow.
+function addOpen(ch, pre = []) {
+  closeMenu(); $('#cmake')?.remove(); const r = chRow(ch); if (!r) return;
+  const inCh = r.in || [], back = document.activeElement;
+  const d = document.createElement('dialog'); d.id = 'cmake'; d.setAttribute('aria-labelledby', 'cmkT');
+  const st = { picked: pre.filter((x) => pickable().some((p) => p.id === x) && !inCh.includes(x)), q: '' };
+  const paint = () => {
+    const n = st.picked.length;
+    d.innerHTML = `<form method="dialog" class="cmk2"><header><h2 id="cmkT">Add people to ${esc(r.name)}</h2><button type="button" class="x" data-a="x" aria-label="Close">×</button></header>
+      ${pickHtml(st, inCh, me().id === 'owner')}
+      <footer><button type="button" class="btn" data-a="x">Cancel</button><span class="cmgap"></span><button type="submit" class="btn primary" data-a="add"${n ? '' : ' disabled'}>${n ? `Add ${n}` : 'Add'}</button></footer></form>`;
+  };
+  const focusQ = () => { const i = d.querySelector('#cmkQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); };
+  const toggle = (id) => { if (inCh.includes(id)) return; st.picked = st.picked.includes(id) ? st.picked.filter((x) => x !== id) : [...st.picked, id]; st.q = ''; paint(); focusQ(); };
+  d.oninput = (e) => { if (e.target.id === 'cmkQ') { st.q = e.target.value; paint(); focusQ(); } };
+  d.onclick = (e) => {
+    if (e.target === d) return d.close();
+    if (e.target.closest('[data-invite]')) { d.close(); B.stab = 'people'; return setView('settings'); }
+    const p = e.target.closest('[data-pick]'); if (p) return toggle(p.dataset.pick);
+    const u = e.target.closest('[data-un]'); if (u) return toggle(u.dataset.un);
+    if (e.target.closest('[data-a=x]')) d.close();
+  };
+  d.onsubmit = async (e) => {
+    e.preventDefault(); const b = d.querySelector('[data-a=add]'); if (b.disabled || !st.picked.length) return; b.disabled = true;
+    const out = await api('/chat/channel', { op: 'add', ch, members: st.picked, human: me().id });
+    if (!out || out.error) { b.disabled = false; return toast(out?.error || "Couldn't reach the room."); }
+    d.close(); await loadChannels(); if (C.ch === ch) loadStream(ch); // the "added Ada" row
+  };
+  d.onkeydown = (e) => { e.stopPropagation(); pickKeys(e, d, st, toggle); };
+  d.onclose = () => { d.remove(); (back?.isConnected ? back : $('#cta'))?.focus({ preventScroll: true }); };
+  paint(); document.body.appendChild(d); d.showModal(); focusQ();
+}
+window.chatAdd = addOpen;
 async function loadChannels() {
   const r = await api(`/chat/channels?human=${encodeURIComponent(me().id)}`); if (!r || r.error) return;
   C.list = r; paintList(); paintHead(); paintJoin();
@@ -209,6 +257,7 @@ function paintHead() {
   let short = '';
   if (id === 'team') { sub = 'Everyone. Only people you @name wake up.'; short = 'Only @named people wake up'; }
   else if (id.startsWith('goal:')) { const g = goalOf(id), o = (g?.owner && S.sq[g.owner]?.name) || 'the lead'; sub = [`Goes to ${o} unless you @name someone`, g?.due && `due ${new Date(g.due + 'T12:00').toLocaleDateString([], { day: 'numeric', month: 'short' })}`].filter(Boolean).join(' · '); short = `Posts go to ${o}`; btn = 'Open goal'; }
+  else if (id.startsWith('ch:')) { const r = chRow(id), n = r?.members || 0; sub = [r?.private && 'Private', r?.purpose, `${n} ${n === 1 ? 'member' : 'members'}`].filter(Boolean).join(' · '); short = r?.purpose && sub.length > 40 ? `${n} ${n === 1 ? 'member' : 'members'}` : ''; }
   else {
     const sid = id === 'lead' ? leadId() : id.slice(3), s = S.sq[sid];
     // The 1:1 header's words: Paused, status word or Here, then the note while not idle.
@@ -216,6 +265,7 @@ function paintHead() {
     else sub = 'Person';
   }
   $('#csub').innerHTML = short ? `<span class="sw">${esc(sub)}</span><span class="sn">${esc(short)}</span>` : esc(sub); $('#copen').hidden = !btn; $('#copen').textContent = btn;
+  $('#cadd').hidden = !(id.startsWith('ch:') && !unjoined(id)); // person+: custom channels you're in
 }
 // Groups: same sender within 5 minutes on the same day. Runs of 3+ Done/Idle status rows fold into one line.
 // A squiggle's own stream (its DM, or #lead) reads like its 1:1: the same chatline.js rules fold "Handled."
@@ -378,13 +428,19 @@ function askLead(p) {
 }
 function send0() {
   const ta = $('#cta'), text = ta.value.trim(), f = $('#ccomp'); if ((!text && !f._imgs.length) || !C.ch) return;
+  const inv = text.match(/^\/invite(?:\s+(.*))?$/i);
+  if (inv && !f._imgs.length) { // /invite [@a @b]: the Add people picker with those picked
+    if (!C.ch.startsWith('ch:') || unjoined(C.ch)) return toast(C.ch.startsWith('ch:') ? 'Join the channel to add people.' : 'Only channels people made take /invite.');
+    ta.value = ''; C.size(); draftSet(dkey(C.ch), ''); paintMirror(ta);
+    return addOpen(C.ch, (inv[1] || '').split(/[\s,]+/).map((x) => x.replace(/^@/, '').toLowerCase()).filter(Boolean));
+  }
   const images = takeImages(f);
   ta.value = ''; C.size(); draftSet(dkey(C.ch), ''); paintMirror(ta); hideAsk(); chatSend(C.ch, text, images);
 }
 
 function chatBuild() {
   $('#chatView').innerHTML = `<aside class="csb" aria-label="Channels"><div class="cjw"><input id="cjump" type="search" placeholder="Jump to…" aria-label="Jump to a channel or person" autocomplete="off"><kbd aria-hidden="true">⌘K</kbd></div><nav id="clist"></nav></aside>
-  <section class="cmain" aria-labelledby="cname"><header class="cvhead"><button type="button" class="cvback" aria-label="All channels" title="All channels"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button><div class="cht"><h2 id="cname"></h2><div id="csub"></div></div><button type="button" id="copen" class="btn" hidden></button></header>
+  <section class="cmain" aria-labelledby="cname"><header class="cvhead"><button type="button" class="cvback" aria-label="All channels" title="All channels"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button><div class="cht"><h2 id="cname"></h2><div id="csub"></div></div><button type="button" id="cadd" class="btn" hidden aria-label="Add people" title="Add people"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><path d="M1.5 13.5c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4M12.5 5v5M10 7.5h5"/></svg></button><button type="button" id="copen" class="btn" hidden></button></header>
   <div id="cstream" role="log" aria-live="polite" aria-labelledby="cname" tabindex="-1"></div><button type="button" id="cnew" hidden></button>
   <button type="button" class="waitbar" id="cwait" hidden></button><div class="act" id="cact" aria-live="polite"></div>
   <form id="ccomp" autocomplete="off"><div id="cjoin" hidden><span></span><button type="button" class="btn primary">Join</button></div><div id="cask" role="alert" hidden></div><div class="cbox"><textarea id="cta" rows="1" aria-label="Message"></textarea><button type="button" class="mic" title="Dictate">Dictate</button><button type="submit" class="csend" aria-label="Send" title="Send (Enter)"><svg viewBox="0 0 16 16"><path d="M2.5 8h10M8.5 4l4 4-4 4"/></svg></button></div></form></section>`;
@@ -398,6 +454,7 @@ function chatBuild() {
     else if (e.key === 'Escape') { $('#cjump').value = ''; paintList(); ta.focus(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); $('#clist [data-ch]')?.focus(); }
   };
+  $('#cadd').onclick = () => addOpen(C.ch);
   $('#copen').onclick = () => { const id = C.ch; if (id.startsWith('goal:')) { B.gq = goalOf(id)?.title || ''; $('#gq').value = B.gq; setView('goals'); } else if (id === 'lead') setView('lead'); else if (S.sq[id.slice(3)]) setView('one', id.slice(3)); };
   v.querySelector('.cvback').onclick = () => { v.classList.remove('open'); $('#cjump').focus({ preventScroll: true }); };
   st.onscroll = () => { C.stuck = atBottom(st); if (C.stuck) { C.fresh = 0; $('#cnew').hidden = true; } };

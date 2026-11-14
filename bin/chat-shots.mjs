@@ -194,12 +194,12 @@ try {
   ok(await ev(`(async () => {
     const d = document.querySelector('#cmake'); B.humans.push({ id: 'thomas', name: 'Thomas' }); d.querySelector('[data-a=next]').click(); B.humans.pop(); await new Promise((r) => setTimeout(r, 100));
     if (d.querySelector('#cmkT').textContent !== 'Add people to #maps-launch') return d.querySelector('#cmkT').textContent;
-    const kinds = [...d.querySelectorAll('[data-pick] .cmk8')].map((x) => x.textContent).join(); if (!/^Person(,Person)*(,Squiggle)+$/.test(kinds) || !d.querySelector('[data-pick=ada]')) return 'order ' + kinds;
+    const kinds = [...d.querySelectorAll('[data-pick]')].map((x) => x.dataset.kind).join(); if (!/^person(,person)*(,squiggle)+$/.test(kinds) || d.querySelector('[data-pick=thomas] .cmk8').textContent !== 'Person' || !d.querySelector('[data-pick=iris] .cmk8').textContent || !d.querySelector('[data-pick=ada]')) return 'order ' + kinds;
     const q = d.querySelector('#cmkQ'); q.value = 'ir'; q.dispatchEvent(new Event('input', { bubbles: true }));
     d.querySelector('#cmkQ').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     if ([...d.querySelectorAll('.cmchip')].map((x) => x.firstChild.textContent).join() !== 'Iris') return 'chips';
     return true;
-  })()`) === true, 'step 2 lists people, then squiggles; typing and Enter adds Iris as a chip');
+  })()`) === true, 'step 2 lists people, then squiggles with their roles; typing and Enter adds Iris as a chip');
   await pause(200); await shot('1440-people');
   ok(await ev(`(async () => {
     document.querySelector('#cmake [data-a=make]').click();
@@ -208,6 +208,37 @@ try {
     const rows = [...document.querySelectorAll('#cstream .croom')].map((x) => x.textContent);
     return (C.ch === 'ch:maps-launch' && !document.querySelector('#cmake') && !!document.querySelector('#clist [data-ch="ch:maps-launch"]') && rows.some((t) => t.includes('created #maps-launch')) && rows.some((t) => t.includes('added Iris'))) || (C.ch + ' ' + rows.join('|'));
   })()`) === true, 'Create opens #maps-launch, in your list, with "created" and "added Iris" rows');
+  // Add people: header person+, row menu and /invite open one picker; In channel rows can't be picked; Add N.
+  ok(await ev(`(async () => {
+    const w = async (f) => { for (let i = 0; i < 40; i++) { if (f()) return true; await new Promise((x) => setTimeout(x, 100)); } return false; };
+    const sub = document.querySelector('#csub').textContent; if (sub !== 'Launch week · 2 members') return 'sub: ' + sub;
+    const b = document.querySelector('#cadd'); if (b.hidden || b.getAttribute('aria-label') !== 'Add people') return 'no person+';
+    b.click(); const d = document.querySelector('#cmake'); if (!d?.open || d.querySelector('#cmkT').textContent !== 'Add people to #maps-launch' || document.activeElement.id !== 'cmkQ') return 'no dialog';
+    const iris = d.querySelector('[data-pick=iris]'); if (iris.querySelector('.cmk8').textContent !== 'In channel' || !iris.hasAttribute('aria-disabled')) return 'iris row';
+    iris.click(); if (d.querySelector('.cmchip')) return 'picked a member';
+    const add = () => d.querySelector('[data-a=add]'); if (!add().disabled || add().textContent !== 'Add') return 'add on: ' + add().textContent;
+    if (d.querySelector('.cmlist li:last-child')?.textContent !== 'Invite someone new to the room…') return 'no invite row';
+    d.querySelector('[data-pick=ada]').click(); if (add().disabled || add().textContent !== 'Add 1') return 'add 1: ' + add().textContent;
+    return true;
+  })()`) === true, 'person+ opens Add people: Iris reads In channel and can\'t be picked, Add stays off until Ada makes it Add 1, the owner gets the invite row');
+  await pause(200); await shot('1440-add');
+  ok(await ev(`(async () => {
+    const w = async (f) => { for (let i = 0; i < 40; i++) { if (f()) return true; await new Promise((x) => setTimeout(x, 100)); } return false; };
+    document.querySelector('#cmake [data-a=add]').click();
+    const done = await w(() => !document.querySelector('#cmake') && [...document.querySelectorAll('#cstream .croom')].some((x) => x.textContent.includes('added Ada')) && document.querySelector('#csub').textContent.endsWith('3 members'));
+    return done || [...document.querySelectorAll('#cstream .croom')].map((x) => x.textContent).join('|') + ' ' + document.querySelector('#csub').textContent;
+  })()`) === true, 'Add 1 adds Ada straight away: "added Ada" row, header says 3 members');
+  ok(await ev(`(async () => {
+    const r = document.querySelector('#clist .crow[data-ch="ch:maps-launch"]'); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 200 }));
+    const it = document.querySelector('#cmenu [data-k=add]'); if (it?.textContent !== 'Add people…') return 'menu: ' + document.querySelector('#cmenu')?.textContent;
+    it.click(); const d = document.querySelector('#cmake'); if (!d?.open || d.querySelector('[data-pick=ada] .cmk8').textContent !== 'In channel') return 'menu dialog';
+    d.querySelector('[data-a=x]').click(); await new Promise((x) => setTimeout(x, 100));
+    const t = document.querySelector('#cta'); t.value = '/invite @bo'; t.dispatchEvent(new Event('input')); document.querySelector('#ccomp').requestSubmit(); await new Promise((x) => setTimeout(x, 100));
+    const e = document.querySelector('#cmake'), chips = [...(e?.querySelectorAll('.cmchip') || [])].map((x) => x.firstChild.textContent).join();
+    if (!e?.open || chips !== 'Bo' || e.querySelector('[data-a=add]').textContent !== 'Add 1' || t.value) return 'invite: ' + chips + ' ' + t.value;
+    e.querySelector('[data-a=x]').click(); await new Promise((x) => setTimeout(x, 100));
+    return !document.querySelector('#cmake') && !document.querySelector('#cstream .cm .ctext')?.textContent.includes('/invite');
+  })()`) === true, 'the row menu\'s Add people… and /invite @bo open the same picker, /invite with Bo already picked and nothing posted');
   ok(await ev(`(async () => {
     const j = document.querySelector('#cjump'); j.value = 'Launch Notes'; j.dispatchEvent(new Event('input'));
     const mk = document.querySelector('#clist .cmk'); if (mk?.textContent !== 'Create #launch-notes') return 'jump: ' + mk?.textContent;

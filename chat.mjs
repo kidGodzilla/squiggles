@@ -33,7 +33,7 @@ export function channels({ goals = [], squiggles = [], humans = [], rooms = [] }
   const goalCh = [...goals].sort((a, b) => due(a).localeCompare(due(b)) || byName({ name: a.title }, { name: b.title }))
     .map((g) => ({ id: `goal:${g.id}`, name: `#${cut(g.title || g.id)}`, goal: g.id, owner: g.owner || null }));
   const roomCh = rooms.filter((r) => !r.archived).sort((a, b) => a.name.localeCompare(b.name))
-    .map((r) => ({ id: `ch:${r.slug}`, name: `#${cut(r.name)}`, purpose: r.purpose || '', by: r.by, members: r.members.length, ...(r.private && { private: true }) }));
+    .map((r) => ({ id: `ch:${r.slug}`, name: `#${cut(r.name)}`, purpose: r.purpose || '', by: r.by, members: r.members.length, in: r.members, ...(r.private && { private: true }) }));
   const owner = humans.find((h) => h.id === 'owner') || { id: 'owner', name: 'You' };
   const people = humans.filter((h) => h.id !== 'owner').sort(byName);
   const sq = squiggles.filter((s) => !s.lead).sort(byName);
