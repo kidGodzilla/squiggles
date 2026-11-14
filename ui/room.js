@@ -255,9 +255,12 @@ function setFocus(id) {
 function thought(id, em) { const t = tileOf(id); if (!t) return; const el = t.querySelector('.thought'); el.textContent = em; el.classList.remove('go'); void el.offsetWidth; el.classList.add('go'); }
 function pop(id) { const t = tileOf(id); if (t) { t.classList.remove('pop'); void t.offsetWidth; t.classList.add('pop'); } }
 function oops(id) { const t = tileOf(id); if (t) { t.classList.remove('oops'); void t.offsetWidth; t.classList.add('oops'); } }
-function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
+function toast(msg) { if ([...document.querySelectorAll('.toast')].some((x) => x.textContent === msg)) return; const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
   // Over an open sheet or dialog the room's corner is covered (or hidden): toasts go to a layer above it. Off the Room view too.
-  const c = document.querySelector('.overlay.on') || !$('#toasts').offsetParent ? $('#otoasts') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'otoasts' })) : $('#toasts'); c.appendChild(t); while (c.children.length > 3) c.firstChild.remove(); setTimeout(() => t.remove(), 3500); }
+  const c = document.querySelector('.overlay.on') || !$('#toasts').offsetParent ? $('#otoasts') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'otoasts' })) : $('#toasts'); c.appendChild(t); while (c.children.length > 3) c.firstChild.remove(); t._tm = setTimeout(() => t.remove(), 3500); return t; }
+// A toast with one action, e.g. Chat's 'Left #x.' + Undo for 6s.
+function actToast(msg, label, fn, ms = 6000) { const t = toast(msg); if (!t) return; clearTimeout(t._tm); t._tm = setTimeout(() => t.remove(), ms);
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = () => { t.remove(); fn(); }; t.append(b); t.classList.add('act'); t.style.animationDuration = `${ms / 1000}s`; }
 
 // =====================================================================
 //  the shared screen, rebuilt from tool calls (adapted from agent-standup's presentation mode, MIT)

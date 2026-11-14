@@ -21,6 +21,19 @@
 .crow .cn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .crow .cw8 { flex: none; font-size: 13px; color: var(--dim); font-weight: 400 }
 .crow.bad .cw8 { color: var(--red) }
+.crow.mute, .crow.mute .cw8 { color: var(--dim) }
+.cli { position: relative }
+.cmore { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: none; width: 26px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: var(--panel2); color: var(--dim); font-size: 15px; line-height: 1; cursor: pointer }
+.cli:hover .cmore, .cli:focus-within .cmore, .cmore[aria-expanded=true] { display: block }
+.cmore:hover { color: var(--text); background: color-mix(in srgb, var(--panel2) 70%, var(--line)) }
+#cmenu { position: fixed; z-index: 90; width: 240px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--sh-lg, 0 8px 24px rgba(0,0,0,.18)); animation: cmenu 120ms var(--ease, ease) }
+#cmenu [role=menuitem] { display: block; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--text); font-size: 14px; text-align: left; cursor: pointer }
+#cmenu [role=menuitem]:is(:hover, :focus) { background: var(--panel2); outline: none }
+#cmenu [role=menuitem]:focus-visible { box-shadow: inset 0 0 0 2px var(--accent, currentColor) }
+#cmenu [aria-disabled] { color: var(--dim); opacity: .6; cursor: default; background: none !important }
+#cmenu .danger { color: var(--red) }
+#cmenu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0 }
+@keyframes cmenu { from { opacity: 0; transform: translateY(-2px) } }
 .cnone { margin: 6px 10px; font-size: 13px; color: var(--dim); line-height: 1.4 }
 
 .cmain { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; position: relative }

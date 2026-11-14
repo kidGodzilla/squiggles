@@ -60,7 +60,71 @@ function paintList() {
 }
 function rowHtml(r) {
   const word = r.status && r.status !== 'idle' ? r.status : r.kind === 'squiggle' ? r.status : '';
-  return `<li><button type="button" class="crow${r.id === C.ch ? ' on' : ''}${word === 'blocked' ? ' bad' : ''}" data-ch="${esc(r.id)}"${r.id === C.ch ? ' aria-current="true"' : ''}><span class="cn">${esc(r.name)}</span>${word ? `<span class="cw8">${esc(word)}</span>` : ''}${unjoined(r.id) ? '<span class="cw8">Not joined</span>' : ''}</button></li>`;
+  return `<li class="cli"><button type="button" class="crow${r.id === C.ch ? ' on' : ''}${word === 'blocked' ? ' bad' : ''}${r.muted ? ' mute' : ''}" data-ch="${esc(r.id)}"${r.id === C.ch ? ' aria-current="true"' : ''}><span class="cn">${esc(r.name)}</span>${word ? `<span class="cw8">${esc(word)}</span>` : ''}${unjoined(r.id) ? '<span class="cw8">Not joined</span>' : ''}${r.muted ? '<span class="cw8">Muted</span>' : ''}</button><button type="button" class="cmore" data-more="${esc(r.id)}" title="More" aria-label="More for ${esc(r.name)}" aria-haspopup="menu" tabindex="-1">⋯</button></li>`;
+}
+
+// ---------- row menus ----------
+// Right-click, Shift-F10 / the menu key on a focused row, or the row's ⋯. Items follow the row type; every one is a
+// /api/chat/list op the CLI has too (channels star|mute|leave|close ...). Mark as read waits on unread.
+const listOp = (op, ch) => api('/chat/list', { op, ch, human: me().id });
+const chatLink = (id) => `${location.origin}${location.pathname}?view=chat&ch=${encodeURIComponent(id)}`;
+function menuItems(id) {
+  const r = chRow(id); if (!r) return [];
+  const dm = id.startsWith('dm:'), inList = !(C.list.more?.channels || []).concat(C.list.more?.dms || []).some((x) => x.id === id);
+  const star = (C.list.starred || []).some((x) => x.id === id);
+  return [
+    { k: 'read', label: 'Mark as read', off: true },
+    inList && { k: star ? 'unstar' : 'star', label: star ? 'Unstar' : 'Star' },
+    { k: r.muted ? 'unmute' : 'mute', label: r.muted ? 'Unmute' : 'Mute' },
+    id.startsWith('goal:') && goalOf(id) && { k: 'goal', label: 'Open goal' },
+    id === 'lead' && { k: 'leadchat', label: 'Open Lead chat' },
+    dm && S.sq[id.slice(3)] && { k: 'one', label: 'Open 1:1' },
+    { k: 'copy', label: 'Copy link' },
+    inList ? { k: dm ? 'close' : 'leave', label: dm ? 'Close conversation' : 'Leave channel', sep: true } : !dm && { k: 'join', label: 'Join channel', sep: true },
+  ].filter(Boolean);
+}
+function closeMenu(back) {
+  const m = $('#cmenu'); if (!m) return; const id = m.dataset.ch; m.remove(); document.removeEventListener('pointerdown', C.mout, true);
+  if (back) $(`#clist .crow[data-ch="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+}
+function openMenu(id, x, y) {
+  closeMenu(); const items = menuItems(id); if (!items.length) return;
+  const m = document.createElement('div'); m.id = 'cmenu'; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', `More for ${chName(id)}`); m.dataset.ch = id;
+  m.innerHTML = items.map((it) => `${it.sep ? '<hr role="separator">' : ''}<button type="button" role="menuitem" tabindex="-1" data-k="${it.k}"${it.off ? ' aria-disabled="true"' : ''}${it.k === 'leave' || it.k === 'close' ? ' class="danger"' : ''}>${esc(it.label)}</button>`).join('');
+  document.body.appendChild(m);
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = `${Math.max(8, Math.min(x, innerWidth - w - 8))}px`; m.style.top = `${Math.max(8, Math.min(y, innerHeight - h - 8))}px`;
+  const live = () => [...m.querySelectorAll('[role=menuitem]:not([aria-disabled])')];
+  live()[0]?.focus();
+  m.onclick = (e) => { const b = e.target.closest('[data-k]'); if (!b || b.hasAttribute('aria-disabled')) return; closeMenu(!['goal', 'leadchat', 'one'].includes(b.dataset.k)); menuDo(b.dataset.k, id); };
+  m.onkeydown = (e) => {
+    e.stopPropagation(); // the room's single-key shortcuts (c, m, 1-9) stay out of an open menu
+    const all = live(), i = all.indexOf(document.activeElement);
+    if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closeMenu(true); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus(); }
+    else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); all[e.key === 'Home' ? 0 : all.length - 1]?.focus(); }
+    else if (e.key.length === 1 && /\S/.test(e.key)) { const l = e.key.toLowerCase(), n = [...all.slice(i + 1), ...all.slice(0, i + 1)].find((b) => b.textContent.toLowerCase().startsWith(l)); n?.focus(); }
+  };
+  C.mout = (e) => { if (!m.contains(e.target)) closeMenu(!e.target.closest('[data-ch], input, textarea, button')); };
+  document.addEventListener('pointerdown', C.mout, true);
+}
+const menuAt = (el, id) => { const r = el.getBoundingClientRect(); openMenu(id, el.classList.contains('cmore') ? r.left : r.left + 24, r.bottom + 4); };
+async function menuDo(k, id) {
+  const name = chName(id);
+  if (k === 'copy') { try { await navigator.clipboard.writeText(chatLink(id)); toast('Link copied.'); } catch { toast("Couldn't copy the link."); } return; }
+  if (k === 'goal') { B.gq = goalOf(id)?.title || ''; $('#gq').value = B.gq; return setView('goals'); }
+  if (k === 'leadchat') return setView('lead');
+  if (k === 'one') return setView('one', id.slice(3));
+  const starred = (C.list.starred || []).some((x) => x.id === id), was = C.ch === id;
+  const r = await listOp(k, id); if (!r || r.error) return toast(r?.error || "Couldn't reach the room.");
+  await loadChannels();
+  if (k !== 'leave' && k !== 'close') return;
+  if (was) chatOpen('team');
+  actToast(k === 'leave' ? `Left ${name}.` : 'Closed.', 'Undo', async () => {
+    const u = await listOp(k === 'leave' ? 'join' : 'open', id); if (!u || u.error) return toast(u?.error || "Couldn't reach the room.");
+    if (starred) await listOp('star', id);
+    await loadChannels(); if (was) chatOpen(id);
+  });
 }
 async function loadChannels() {
   const r = await api(`/chat/channels?human=${encodeURIComponent(me().id)}`); if (!r || r.error) return;
@@ -258,7 +322,9 @@ function chatBuild() {
   <button type="button" class="waitbar" id="cwait" hidden></button><div class="act" id="cact" aria-live="polite"></div>
   <form id="ccomp" autocomplete="off"><div id="cjoin" hidden><span></span><button type="button" class="btn primary">Join</button></div><div id="cask" role="alert" hidden></div><div class="cbox"><textarea id="cta" rows="1" aria-label="Message"></textarea><button type="button" class="mic" title="Dictate">Dictate</button><button type="submit" class="csend" aria-label="Send" title="Send (Enter)"><svg viewBox="0 0 16 16"><path d="M2.5 8h10M8.5 4l4 4-4 4"/></svg></button></div></form></section>`;
   const v = $('#chatView'), ta = $('#cta'), st = $('#cstream');
-  $('#clist').onclick = (e) => { const r = e.target.closest('[data-ch]'); if (r) return chatOpen(r.dataset.ch); const h = e.target.closest('.csh'); if (h) { const k = h.parentNode.dataset.sec; C.fold[k] = !C.fold[k]; cset(CK.fold, C.fold); paintList(); } };
+  $('#clist').oncontextmenu = (e) => { const r = e.target.closest('.cli'); if (!r) return; e.preventDefault(); openMenu(r.querySelector('[data-ch]').dataset.ch, e.clientX, e.clientY); };
+  $('#clist').onkeydown = (e) => { const r = e.target.closest('.crow'); if (r && ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu')) { e.preventDefault(); menuAt(r, r.dataset.ch); } };
+  $('#clist').onclick = (e) => { const mo = e.target.closest('[data-more]'); if (mo) return menuAt(mo, mo.dataset.more); const r = e.target.closest('[data-ch]'); if (r) return chatOpen(r.dataset.ch); const h = e.target.closest('.csh'); if (h) { const k = h.parentNode.dataset.sec; C.fold[k] = !C.fold[k]; cset(CK.fold, C.fold); paintList(); } };
   $('#cjump').oninput = paintList;
   $('#cjump').onkeydown = (e) => {
     if (e.key === 'Enter') { const r = $('#clist [data-ch]'); if (r) { e.preventDefault(); chatOpen(r.dataset.ch); } }

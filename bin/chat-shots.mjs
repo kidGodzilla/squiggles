@@ -130,6 +130,50 @@ try {
     await fetch('/api/chat/list', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'leave', ch: 'goal:site', human: 'owner' }) }); await loadChannels();
     return joined && !document.querySelector('#cjoin').hidden;
   })()`), 'Join hides the bar and lists the channel; leaving brings the preview back');
+  // Row menus: right-click, Shift-F10 and ⋯ open one menu; items follow the row type; Esc returns focus to the row.
+  const L = (op, ch) => `await fetch('/api/chat/list', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: '${op}', ch: '${ch}', human: 'owner' }) });`;
+  ok(await ev(`(async () => {
+    const row = document.querySelector('#clist .crow[data-ch="team"]'), b = row.getBoundingClientRect();
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 30, clientY: b.top + 10 }));
+    const m = document.querySelector('#cmenu'), r = m?.getBoundingClientRect(), items = [...m.querySelectorAll('[role=menuitem]')].map((x) => x.textContent + (x.hasAttribute('aria-disabled') ? '(off)' : ''));
+    return JSON.stringify(items) === JSON.stringify(['Mark as read(off)', 'Star', 'Mute', 'Copy link', 'Leave channel']) && Math.round(r.width) === 240 && r.right <= innerWidth - 8 && document.activeElement.textContent === 'Star';
+  })()`), 'right-click on #team opens a 240px menu: Mark as read (off until unread), Star, Mute, Copy link, Leave channel');
+  await pause(200); await shot('1440-menu');
+  ok(await ev(`(async () => {
+    ${L('open', 'dm:ada')} await loadChannels();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); document.querySelector('#cmenu [role=menuitem]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    if (document.querySelector('#cmenu')) return 'menu still open';
+    const row = document.querySelector('#clist .crow[data-ch="dm:ada"]'); row.focus();
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
+    const m = document.querySelector('#cmenu'), items = [...m.querySelectorAll('[role=menuitem]')].map((x) => x.textContent);
+    if (JSON.stringify(items) !== JSON.stringify(['Mark as read', 'Star', 'Mute', 'Open 1:1', 'Copy link', 'Close conversation'])) return items.join();
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); if (document.activeElement.textContent !== 'Mute') return 'arrow';
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); if (document.activeElement.textContent !== 'Copy link') return 'letter';
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return !document.querySelector('#cmenu') && document.activeElement === document.querySelector('#clist .crow[data-ch="dm:ada"]');
+  })()`) === true, 'Shift-F10 on a squiggle DM: Open 1:1 and Close conversation; arrows and letters move; Esc closes back to the row');
+  ok(await ev(`(async () => {
+    const more = document.querySelector('#clist [data-more="dm:ada"]'); more.click();
+    [...document.querySelectorAll('#cmenu [role=menuitem]')].find((x) => x.textContent === 'Mute').click(); await new Promise((r) => setTimeout(r, 600));
+    const row = document.querySelector('#clist .crow[data-ch="dm:ada"]'), dim = row.classList.contains('mute') && row.textContent.includes('Muted') && !!row.closest('[data-sec="dms"]');
+    document.querySelector('#clist [data-more="dm:ada"]').click(); const un = [...document.querySelectorAll('#cmenu [role=menuitem]')].find((x) => x.textContent === 'Unmute');
+    un?.click(); await new Promise((r) => setTimeout(r, 600));
+    return dim && !!un && !document.querySelector('#clist .crow[data-ch="dm:ada"]').classList.contains('mute');
+  })()`), 'the ⋯ menu mutes a row in place (dimmed, says Muted) and then offers Unmute');
+  ok(await ev(`(async () => {
+    ${L('join', 'goal:site')} ${L('star', 'goal:site')} await loadChannels(); chatOpen('goal:site');
+    document.querySelector('#clist [data-more="goal:site"]').click();
+    const items = [...document.querySelectorAll('#cmenu [role=menuitem]')].map((x) => x.textContent);
+    if (!items.includes('Unstar') || !items.includes('Open goal')) return items.join();
+    [...document.querySelectorAll('#cmenu [role=menuitem]')].find((x) => x.textContent === 'Leave channel').click(); await new Promise((r) => setTimeout(r, 600));
+    const t = [...document.querySelectorAll('.toast')].pop();
+    if (C.ch !== 'team' || document.querySelector('#clist [data-ch="goal:site"]') || !t?.textContent.startsWith('Left #Website')) return 'left: ' + C.ch + ' ' + t?.textContent;
+    t.querySelector('button').click();
+    for (let i = 0; i < 30 && !(C.ch === 'goal:site' && document.querySelector('#clist [data-sec="starred"] [data-ch="goal:site"]')); i++) await new Promise((r) => setTimeout(r, 100));
+    const back = C.ch === 'goal:site' && !!document.querySelector('#clist [data-sec="starred"] [data-ch="goal:site"]');
+    ${L('leave', 'goal:site')} ${L('close', 'dm:ada')} await loadChannels();
+    return back && chatLink('goal:site').endsWith('?view=chat&ch=goal%3Asite');
+  })()`) === true, 'Leave channel moves to #team with a Left #name. Undo toast; Undo rejoins, restars and reopens');
   // The empty composer is one line, before and after focus (the mention mirror is laid on top, not above).
   await ev("chatOpen('goal:site'), true"); await pause(600);
   const box = async () => ev("(() => { const t = document.querySelector('#cta'), b = t.closest('.cbox'); return { ta: Math.round(t.getBoundingClientRect().height), box: Math.round(b.getBoundingClientRect().height) } })()");

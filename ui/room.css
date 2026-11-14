@@ -230,6 +230,7 @@ main { flex: 1; display: flex; min-height: 0 }
 #toasts { position: absolute; left: 14px; bottom: 14px; z-index: 70; display: flex; flex-direction: column; gap: 6px; pointer-events: none }
 #otoasts { position: fixed; left: 50%; bottom: calc(var(--tabh, env(safe-area-inset-bottom)) + 14px); /* --tabh already holds the safe area */ transform: translateX(-50%); z-index: 70; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; max-width: calc(100vw - 24px) }
 .toast { background: rgba(27,29,39,.94); border: 1px solid var(--line); border-radius: 99px; padding: 5px 13px; font-size: 12.5px; animation: toast 3.4s ease forwards }
+.toast.act { display: flex; align-items: center; gap: 10px; pointer-events: auto } .toast.act button { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--accent, inherit); text-decoration: underline; cursor: pointer }
 @keyframes toast { 0% { opacity: 0; transform: translateY(6px) } 10%, 80% { opacity: 1; transform: none } 100% { opacity: 0 } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important } }
 
