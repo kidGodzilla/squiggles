@@ -25,7 +25,8 @@ function whoIs(f) {
   if (f.kind === 'terminal') return { name: 'Terminal', face: '<span class="hface csys" aria-hidden="true">T</span>' };
   const s = S.sq[f.id]; return s ? { name: s.name, face: avatarSVG(P(f.id), undefined, `cv${f.id}_`) } : { name: f.id, face: `<span class="hface csys">${esc([...f.id][0]?.toUpperCase() || '?')}</span>` };
 }
-const chRow = (id) => (C.list ? [...C.list.needs, ...C.list.channels, ...C.list.dms].find((x) => x.id === id) : null);
+const allRows = () => (C.list ? [...C.list.needs, ...(C.list.starred || []), ...C.list.channels, ...C.list.dms, ...(C.list.more?.channels || []), ...(C.list.more?.dms || [])] : []);
+const chRow = (id) => allRows().find((x) => x.id === id) || null;
 const chName = (id) => chRow(id)?.name || (id === 'team' ? '#team' : id === 'lead' ? '#lead' : id.startsWith('dm:') ? S.sq[id.slice(3)]?.name || id.slice(3) : '#' + id.slice(5));
 // The time stays with the note's last word, so a wrapped status row never leaves it alone on a line.
 const tailKeep = (html, time) => { const i = html.lastIndexOf(' '); return i < 0 ? `<span class="nw">${html} ${time}</span>` : `${html.slice(0, i + 1)}<span class="nw">${html.slice(i + 1)} ${time}</span>`; };
@@ -42,15 +43,16 @@ function emptyLine(id) {
 }
 
 // ---------- sidebar ----------
-const SECTIONS = [['needs', 'Needs you'], ['channels', 'Channels'], ['dms', 'Direct messages']];
+// Starred shows once you star something; rows you haven't joined or opened only come up while Jump to has a query.
+const SECTIONS = [['needs', 'Needs you'], ['starred', 'Starred'], ['channels', 'Channels'], ['dms', 'Direct messages']];
 function paintList() {
   const el = $('#clist'); if (!el || !C.list) return;
   const q = $('#cjump').value.trim().toLowerCase(), hit = (r) => !q || r.name.toLowerCase().replace(/^#/, '').includes(q.replace(/^[#@]/, ''));
   let any = false;
   el.innerHTML = SECTIONS.map(([k, label]) => {
-    const rows = (C.list[k] || []).filter(hit); if (!rows.length && (k === 'needs' || q)) return '';
+    const rows = [...(C.list[k] || []), ...(q ? C.list.more?.[k] || [] : [])].filter(hit); if (!rows.length && (k === 'needs' || k === 'starred' || q)) return '';
     any ||= rows.length > 0;
-    const shut = !q && C.fold[k], none = k === 'channels' && !q && !C.list.channels.some((r) => r.goal) ? '<p class="cnone">Goal channels appear when a goal is active.</p>' : '';
+    const shut = !q && C.fold[k], none = k === 'channels' && !q && !C.list.channels.some((r) => r.goal) ? `<p class="cnone">${C.list.more?.channels?.length ? 'Find other goal channels with Jump to.' : 'Goal channels appear when a goal is active.'}</p>` : '';
     return `<section class="csec" data-sec="${k}"><button type="button" class="csh" aria-expanded="${!shut}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>${label}</button>${shut ? '' : `<ul role="list">${rows.map(rowHtml).join('')}</ul>${none}`}</section>`;
   }).join('') + (q && !any ? `<p class="cnone">No channel or person called '${esc($('#cjump').value.trim())}'.</p>` : '');
 }
@@ -59,7 +61,7 @@ function rowHtml(r) {
   return `<li><button type="button" class="crow${r.id === C.ch ? ' on' : ''}${word === 'blocked' ? ' bad' : ''}" data-ch="${esc(r.id)}"${r.id === C.ch ? ' aria-current="true"' : ''}><span class="cn">${esc(r.name)}</span>${word ? `<span class="cw8">${esc(word)}</span>` : ''}</button></li>`;
 }
 async function loadChannels() {
-  const r = await api('/chat/channels'); if (!r || r.error) return;
+  const r = await api(`/chat/channels?human=${encodeURIComponent(me().id)}`); if (!r || r.error) return;
   C.list = r; paintList(); paintHead();
   if (C.ch) $('#cta').placeholder = placeholder(C.ch); // names come with the list: '#site' becomes '#Website relaunch'
 }
@@ -77,7 +79,7 @@ function paintHead() {
   else if (id.startsWith('goal:')) { const g = goalOf(id), o = (g?.owner && S.sq[g.owner]?.name) || 'the lead'; sub = [`Goes to ${o} unless you @name someone`, g?.due && `due ${new Date(g.due + 'T12:00').toLocaleDateString([], { day: 'numeric', month: 'short' })}`].filter(Boolean).join(' · '); short = `Posts go to ${o}`; btn = 'Open goal'; }
   else {
     const sid = id === 'lead' ? leadId() : id.slice(3), s = S.sq[sid];
-    // The 1:1 header's words (t5725): Paused, status word or Here, then the note while not idle.
+    // The 1:1 header's words: Paused, status word or Here, then the note while not idle.
     if (s) { const st = s.status || 'idle'; sub = (s.paused ? 'Paused' : statusWord(s, st) || 'Here') + (s.note && st !== 'idle' ? ` · ${s.note}` : ''); short = sub.length > 40 ? (s.paused ? 'Paused' : statusWord(s, st) || 'Here') : ''; btn = 'Open 1:1'; }
     else sub = 'Person';
   }
@@ -149,7 +151,7 @@ function msgHtml(m, head) {
   const text = sys ? `<details class="csysd"><summary>${esc(String(m.text).split('\n')[0].slice(0, 140))}</summary>${body(m.text)}</details>` : body(m.text);
   const imgs = (m.imgs || []).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img class="cimg" src="${esc(u)}" alt="Image" loading="lazy"></a>`).join('');
   const state = m.pending ? (m.failed ? ' failed' : ' pending') : '';
-  // Reactions ride the 1:1's key (squiggle id + event time), so a reaction shows in both views (t5725).
+  // Reactions ride the 1:1's key (squiggle id + event time), so a reaction shows in both views.
   const sid = agentOf(C.ch), rx = sid && !m.pending && !sys && (m.from.kind === 'human' || m.from.id === sid) ? ` data-ts="${t}"` : '';
   const foot = m.failed ? `<div class="cfail">Not sent. <button type="button" class="cretry" data-p="${m.pid}">Retry</button></div>` : m.to ? `<div class="cto">To ${esc(m.to)}</div>` : '';
   const time = timeHtml(t);
@@ -171,7 +173,7 @@ function paintStream(keep) {
   if (!keep) { const s = C.scroll[id]; el.scrollTop = s == null ? el.scrollHeight : s === -1 ? el.scrollHeight : s; }
   else if (stick) el.scrollTop = el.scrollHeight;
   else { el.scrollTop = el.scrollHeight - before; const n = (msgs?.length || 0) - oldN; if (n > 0) newPill(n); }
-  // An image that loads late grows the stream: re-pin if the reader was at the bottom (the 1:1 does the same, t5725).
+  // An image that loads late grows the stream: re-pin if the reader was at the bottom (the 1:1 does the same).
   C.stuck = atBottom(el);
   for (const i of el.querySelectorAll('img')) if (!i.complete) i.addEventListener('load', () => { if (C.stuck) el.scrollTop = el.scrollHeight; }, { once: true });
 }
@@ -197,7 +199,7 @@ function chatOpen(id, nav) {
   const changed = C.ch !== id; C.ch = id; cset(CK.ch, id); C.fresh = 0; $('#cnew').hidden = true;
   $('#chatView').classList.add('open');
   if (changed) { const ta = $('#cta'); ta.value = draftGet(dkey(id)); ta.placeholder = placeholder(id); C.size(); hideAsk(); C.shown = ''; paintStream(false); }
-  // Jump to is a way in, not a filter that sticks: opening a conversation (and coming back to Chat) empties it (t5742).
+  // Jump to is a way in, not a filter that sticks: opening a conversation (and coming back to Chat) empties it.
   $('#cjump').value = '';
   paintList(); paintHead(); paintChatLive(); loadStream(id);
   if (nav !== 'none' && B.view === 'chat') syncUrl();
@@ -206,7 +208,7 @@ function chatOpen(id, nav) {
 function chatShow() { if (!$('#chatView .csb')) chatBuild(); loadChannels(); chatOpen(C.want || C.ch); C.want = ''; }
 
 // ---------- composer ----------
-// The box is the 1:1's (room.js): growTa sizing, keepDraft's store, wireAttach images, wireMic dictation (t5724).
+// The box is the 1:1's (room.js): growTa sizing, keepDraft's store, wireAttach images, wireMic dictation.
 // A squiggle's DM keeps its draft under the squiggle's id, the 1:1's key, so the two share it.
 const dkey = (ch) => agentOf(ch) || ch;
 function saveDraft() { if (C.ch) draftSet(dkey(C.ch), $('#cta').value); }
@@ -285,7 +287,7 @@ window.onChatEv = (id, ev) => {
   if (ev.k === 'tool') $('#cact').textContent = `${S.sq[id].name} is ${ACT[ev.kind](ev)}…`;
   else if (ev.k === 'state' && ev.status !== 'working') $('#cact').textContent = '';
 };
-// Waiting bar and activity line for a squiggle's channel, the same as its 1:1 (t5725).
+// Waiting bar and activity line for a squiggle's channel, the same as its 1:1.
 function paintChatLive() {
   const bar = $('#cwait'), act = $('#cact'); if (!bar || typeof waitBarHtml !== 'function') return; // review.js loads later; its first paintApprovals repaints this
   const sid = agentOf(C.ch), html = sid ? waitBarHtml(sid) : '';

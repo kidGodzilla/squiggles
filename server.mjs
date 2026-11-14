@@ -40,6 +40,7 @@ import { fenced as cursorFenced, HOOKS as CURSOR_HOOKS } from './cursor/install.
 import { createMeetings, local, markPast, meetingNotes, parseWhen } from './meetings.mjs';
 import { createInbox } from './inbox.mjs';
 import { createHumans } from './humans.mjs';
+import { createChatLists, seedList, shapeFor, LIST_OPS } from './chat-lists.mjs';
 import { channels as chatChannels, streamFor as chatStream, route as chatRoute, channelId as chatId } from './chat.mjs';
 import { dataDir, loadConfig, providerFor, tempWorkspace, CODEX_MODELS } from './config.mjs';
 import { migrate } from './migrate.mjs';
@@ -218,6 +219,9 @@ const unstale = (id, text) => {
   return r.text;
 };
 const files = createFiles({ root: DATA, extra: Object.fromEntries(Object.entries(CONFIG.fileSources || {}).map(([k, v]) => [k, tilde(v)])), tasks: () => { try { return board.view(); } catch { return []; } } });
+// Each person's Chat sidebar: first read seeds from their last 14 days of posts.
+const chatLists = createChatLists(DATA, (h) => seedList(h, { squiggles: listSquiggles().map((x) => ({ id: x.id, lead: !!x.lead })), events: (id) => tailEvents(id, 5000) }));
+function chatListsChanged() { const line = `data: ${JSON.stringify({ id: '*board', ev: { k: 'chatlists' } })}\n\n`; for (const res of clients) res.write(line); }
 // Awake squiggles: while one with awake: true is working, caffeinate keeps the display on and the Mac from idle sleep or locking.
 // -w ties it to this server, so a crash can't leave the Mac awake for good.
 function keepAwake(id, on) {
@@ -1784,8 +1788,16 @@ const server = http.createServer(async (req, res) => {
       const c = await callerSquiggle(req), lead = !!(c && loadSquiggle(c)?.lead), all = listSquiggles().map(view);
       const visible = (id) => !peerRefusal({ owner: id, closed: all.find((x) => x.id === id)?.private === true, caller: c, lead });
       const seen = all.filter((x) => visible(x.id)), goals = board.goals().active || [], ctx = { goals, squiggles: seen, humans: humans.all() };
+      const listOf = async (h) => (await whoSent(req, h)).human || 'owner'; // whose sidebar
       try {
-        if (url.pathname === '/api/chat/channels' && req.method === 'GET') return json(res, chatChannels(ctx));
+        if (url.pathname === '/api/chat/channels' && req.method === 'GET') {
+          const all2 = chatChannels(ctx);
+          return json(res, url.searchParams.get('all') ? all2 : shapeFor(all2, chatLists.get(await listOf(url.searchParams.get('human')))));
+        }
+        if (url.pathname === '/api/chat/list' && req.method === 'POST') {
+          const b = await body(req, res); if (!LIST_OPS.includes(b.op)) return json(res, { error: `op is one of ${LIST_OPS.join(', ')}` }, 400);
+          const l = chatLists.op(await listOf(b.human), b.op, chatId(b.ch, goals)); chatListsChanged(); return json(res, l);
+        }
         if (url.pathname === '/api/chat/read' && req.method === 'GET') {
           const ch = chatId(url.searchParams.get('ch'), goals), n = Math.min(Number(url.searchParams.get('n')) || 200, 1000);
           return json(res, { ch, messages: chatStream(ch, { ...ctx, squiggles: all, tasks: board.view(), visible, n, events: (id) => tailEvents(id, 400) }) });
@@ -1796,9 +1808,10 @@ const server = http.createServer(async (req, res) => {
           const r = chatRoute(ch, text, { ...ctx, toLead: b.toLead === true });
           if (r.ask) return json(res, { ask: r.ask, error: 'No one named. Send to Lead? (post again with toLead, or @name someone)' }, 409);
           const w = await whoSent(req, b.human);
-          // Images (t5724) are saved once and go to everyone the post wakes, as the 1:1's do.
+          // Images are saved once and go to everyone the post wakes, as the 1:1's do.
           const images = imgs.map(saveImage);
           for (const id of r.to.filter((x) => x !== c)) send(id, text, w.from, { human: w.human, ch, images });
+          if (w.from === 'owner' && chatLists.touch(w.human || 'owner', ch).changed) chatListsChanged();
           return json(res, { ch, to: r.to.filter((x) => x !== c) });
         }
       } catch (e) { return json(res, { error: e.message }, 400); }
@@ -2014,7 +2027,9 @@ const server = http.createServer(async (req, res) => {
             let line; try { line = pinsLine(b.pins, sc.title); } catch (e) { return json(res, { error: e.message }, 400); }
             text = text.trim() ? `${text}\n${line}` : line; images = [sc.live ? `data:image/png;base64,${liveFeeds.get(id)?.png()?.toString('base64') || ''}` : sc.url, ...images].slice(0, 8); // the frame that was pinned
           }
-          send(id, text, w.from, { human: w.human, images: images.map(saveImage) }); relayMentions(id, b.text || '', w.from, w.human); return json(res, 'ok');
+          send(id, text, w.from, { human: w.human, images: images.map(saveImage) });
+          if (w.from === 'owner' && chatLists.touch(w.human || 'owner', s.lead ? 'lead' : `dm:${id}`).changed) chatListsChanged(); // a 1:1 message opens the DM in Chat
+          relayMentions(id, b.text || '', w.from, w.human); return json(res, 'ok');
         }
         case 'wake': { const w = await whoSent(req); return json(res, wake(id, b.why || 'asked', askerOf(w.from, w.human, id))); }
         case 'stop': stop(id); return json(res, 'ok');

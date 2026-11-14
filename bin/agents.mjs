@@ -85,10 +85,21 @@ const cmds = {
   tail: async () => (await call(`/squiggles/${a[0]}/events?n=${a[1] || 60}`)).map(brief).filter(Boolean).join('\n'),
   journal: () => call(`/squiggles/${a[0]}/journal`),
   // Chat view: channels lists the sidebar; read <channel> [n] prints it; post <channel> "<text>" [--lead] wakes who it routes to.
+  // channels [join|leave|star|unstar|mute|unmute|open|close <channel>] [--all] [--human <id>]: your list unless --human.
   channels: async () => {
-    const c = await call('/chat/channels'), dm = (x) => `  ${x.name}${x.status ? `  ${x.status}` : ''}  (${x.id.replace(/^dm:/, '@')})`;
+    const hi = a.indexOf('--human'), human = hi >= 0 ? a.splice(hi, 2)[1] : '', all = a.includes('--all'), [op, ch] = a.filter((x) => x !== '--all');
+    if (op) {
+      if (!ch) throw new Error('usage: channels join|leave|star|unstar|mute|unmute|open|close <#team|#lead|#goal|@id>');
+      const l = await call('/chat/list', { op, ch, ...(human && { human }) });
+      return `${op} ${ch}: ${l.joined.length} channels, ${l.dms.length} direct messages, ${l.starred.length} starred, ${l.muted.length} muted`;
+    }
+    const c = await call(`/chat/channels?${new URLSearchParams({ ...(human && { human }), ...(all && { all: '1' }) })}`);
+    const mute = (x) => (x.muted ? '  muted' : ''), dm = (x) => `  ${x.name}${x.status ? `  ${x.status}` : ''}  (${x.id.replace(/^dm:/, '@')})${mute(x)}`;
+    const chan = (x) => `  ${x.name}${x.goal ? `  (#${x.goal})` : ''}${mute(x)}`, row = (x) => (x.id.startsWith('dm:') ? dm(x) : chan(x));
     return [c.needs.length && ['Needs you', ...c.needs.map((x) => `  ${x.name}  ${x.status}${x.note ? `: ${x.note}` : ''}`)],
-      ['Channels', ...c.channels.map((x) => `  ${x.name}${x.goal ? `  (#${x.goal})` : ''}`)], ['Direct messages', ...c.dms.map(dm)]].filter(Boolean).flat().join('\n');
+      c.starred?.length && ['Starred', ...c.starred.map(row)],
+      ['Channels', ...c.channels.map(chan)], ['Direct messages', ...c.dms.map(dm)],
+      c.more && (c.more.channels.length || c.more.dms.length) && [`More (not in the sidebar): ${[...c.more.channels.map((x) => x.goal ? `#${x.goal}` : x.name), ...c.more.dms.map((x) => x.id.replace(/^dm:/, '@'))].join(', ')}`]].filter(Boolean).flat().join('\n');
   },
   read: async () => {
     if (!a[0]) throw new Error('usage: read <#team|#lead|#goal|@id> [n]');
@@ -572,7 +583,7 @@ if (!cmds[cmd]) {
     'tail <id> [n]',
     'journal <id>',
     'private <id> on|off',
-    'channels',
+    'channels [join|leave|star|unstar|mute|unmute|open|close <channel>] [--all] [--human <id>]',
     'read <#team|#lead|#goal|@id> [n]',
     'post <#team|#lead|#goal|@id> "<text>" [--lead] [--image <path>]',
     'charter <id> [new text]',

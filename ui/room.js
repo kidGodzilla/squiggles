@@ -571,7 +571,7 @@ function saveWin(cw) {
 // A chat with a draft waiting: the 1:1 (or the floating chat), the text in the box, not sent. An unsent draft already there wins.
 function discuss(id, text, office = true) {
   if (!S.sq[id]) return;
-  if (B.view === 'chat' && window.chatDiscuss) return chatDiscuss(id, text); // Chat open: the item lands in that squiggle's DM (t5724)
+  if (B.view === 'chat' && window.chatDiscuss) return chatDiscuss(id, text); // Chat open: the item lands in that squiggle's DM
   if (office) oneOnOne(id); else openChat(id);
   const ta = document.querySelector(`#cw-${id} textarea`); if (!ta) return;
   if (text && !ta.value.trim()) { ta.value = text; ta.dispatchEvent(new Event('input')); }
@@ -755,7 +755,7 @@ function wireChat(cw, id) {
   });
   wireMic(cw.querySelector('.mic'), ta, autosize);
 }
-// Dictate into a chat box, the 1:1's or Chat's (t5724). onText runs after each heard phrase (resize, save the draft).
+// Dictate into a chat box, the 1:1's or Chat's. onText runs after each heard phrase (resize, save the draft).
 function wireMic(mic, ta, onText) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { mic.style.display = 'none'; return; }

@@ -89,7 +89,7 @@ try {
   const head = await ev("(() => { const e = { k: 'state', status: 'blocked', note: 'needs the docs URL from Sam' }; apply('iris', e, true); onChatEv('iris', e); return document.querySelector('#csub').textContent })()"); ok(head === 'Blocked · needs the docs URL from Sam', `DM header says the status word and note, as the 1:1 does: ${head}`);
   ok(await ev("(() => { PICK.list.push({ id: 'p9', by: 'iris', question: 'Which footer?', options: [{ label: 'A' }] }); paintApprovals(); const b = document.querySelector('#cwait'); const shown = !b.hidden && b.textContent === '1 waiting for you: 1 pickReview' && b.offsetHeight > 0; chatOpen('dm:ada'); const other = document.querySelector('#cwait').hidden; chatOpen('lead'); const lead = !document.querySelector('#cwait').hidden; chatOpen('team'); const team = document.querySelector('#cwait').hidden; PICK.list.pop(); paintApprovals(); return shown && other && lead && team })()"), 'waiting bar: own picks in a DM, everything in #lead, none in #team');
   await ev("chatOpen('dm:iris'), true"); await pause(500);
-  ok(await ev("(() => { onChatEv('iris', { k: 'tool', kind: 'read', file: 'ui/chat.js' }); const a = document.querySelector('#cact').textContent; onChatEv('ada', { k: 'tool', kind: 'read', file: 'x.js' }); const b = document.querySelector('#cact').textContent; onChatEv('iris', { k: 'state', status: 'idle' }); return a === 'Iris is reading chat.js…' && b === a && document.querySelector('#cact').textContent === '' })()"), 'activity line shows what the channel\'s squiggle is doing, clears when it stops (t5725)');
+  ok(await ev("(() => { onChatEv('iris', { k: 'tool', kind: 'read', file: 'ui/chat.js' }); const a = document.querySelector('#cact').textContent; onChatEv('ada', { k: 'tool', kind: 'read', file: 'x.js' }); const b = document.querySelector('#cact').textContent; onChatEv('iris', { k: 'state', status: 'idle' }); return a === 'Iris is reading chat.js…' && b === a && document.querySelector('#cact').textContent === '' })()"), 'activity line shows what the channel\'s squiggle is doing, clears when it stops');
   ok(await ev("(() => { const d = [...document.querySelectorAll('#cstream .cb[data-ts]')].pop(); if (!d) return 'no line'; rxUpdate({ chat: 'iris', ts: +d.dataset.ts, list: [{ by: 'owner', emoji: '👍' }] }); const chip = !!document.querySelector(`#cstream .cb[data-ts=\"${d.dataset.ts}\"] .rxchip`); rxUpdate({ chat: 'iris', ts: +d.dataset.ts, list: [] }); return chip && !document.querySelector('#cstream .rxchip') })()") === true, 'reactions show on DM lines and clear, as in the 1:1');
   // The box is the 1:1's: one draft store, attach tray, dictate, c and Esc, Discuss prefill.
   ok(await ev("(() => { const ta = document.querySelector('#cta'); ta.value = 'half a thought'; ta.dispatchEvent(new Event('input')); chatOpen('dm:ada'); const away = document.querySelector('#cta').value === ''; chatOpen('dm:iris'); const back = document.querySelector('#cta').value === 'half a thought'; const shared = draftGet('iris') === 'half a thought'; ta.value = ''; ta.dispatchEvent(new Event('input')); return away && back && shared && draftGet('iris') === '' })()"), 'Chat drafts live in the 1:1 store: kept per DM, shared with that squiggle\'s 1:1');
@@ -98,12 +98,24 @@ try {
   ok(await ev("(() => { discuss('ada', 'About the footer pick'); const ok1 = C.ch === 'dm:ada' && document.querySelector('#cta').value === 'About the footer pick' && B.view === 'chat'; const ta = document.querySelector('#cta'); ta.value = ''; ta.dispatchEvent(new Event('input')); chatOpen('dm:iris'); return ok1 })()"), 'Discuss while in Chat puts the item in that squiggle\'s DM box');
   await shot('1440-composer');
   ok(await ev(`(async () => {
-    const j = document.querySelector('#cjump'), q = () => document.querySelector('#cjump').value;
-    j.value = 'ad'; j.dispatchEvent(new Event('input')); document.querySelector('#clist [data-ch]').click(); const a = q() === '' && document.querySelectorAll('#clist [data-ch]').length > 2;
+    const j = document.querySelector('#cjump'), q = () => document.querySelector('#cjump').value, n0 = document.querySelectorAll('#clist [data-ch]').length;
+    j.value = 'ad'; j.dispatchEvent(new Event('input')); document.querySelector('#clist [data-ch]').click(); const a = q() === '' && document.querySelectorAll('#clist [data-ch]').length === n0;
     j.value = 'iri'; j.dispatchEvent(new Event('input')); setView('tasks'); setView('chat'); await new Promise((r) => setTimeout(r, 300));
-    return a && q() === '' && document.querySelectorAll('#clist [data-ch]').length > 2;
+    return a && q() === '' && document.querySelectorAll('#clist [data-ch]').length === n0;
   })()`), 'Jump to empties when a conversation opens and when you come back to Chat');
-  // The empty composer is one line, before and after focus (the mention mirror is laid on top, not above: t5721).
+  // Per-person lists: the owner's seed is #team and #lead (Thomas posted in #site); the rest only under Jump to; a star adds Starred.
+  ok(await ev(`(async () => {
+    const rows = (k) => [...document.querySelectorAll('#clist [data-sec="' + k + '"] [data-ch]')].map((e) => e.dataset.ch).join(',');
+    const before = rows('channels') === 'team,lead' && rows('dms') === '' && !document.querySelector('[data-sec="starred"]');
+    const j = document.querySelector('#cjump'); j.value = 'web'; j.dispatchEvent(new Event('input')); const found = rows('channels') === 'goal:site';
+    j.value = ''; j.dispatchEvent(new Event('input'));
+    await fetch('/api/chat/list', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'star', ch: 'lead', human: 'owner' }) }); await loadChannels();
+    const star = rows('starred') === 'lead' && rows('channels') === 'team';
+    await fetch('/api/chat/list', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'unstar', ch: 'lead', human: 'owner' }) }); await loadChannels();
+    return before && found && star && rows('channels') === 'team,lead';
+  })()`), 'sidebar shows only joined channels and open DMs; Jump to finds the rest; Starred shows once something is starred');
+  await shot('1440-sidebar');
+  // The empty composer is one line, before and after focus (the mention mirror is laid on top, not above).
   await ev("chatOpen('goal:site'), true"); await pause(600);
   const box = async () => ev("(() => { const t = document.querySelector('#cta'), b = t.closest('.cbox'); return { ta: Math.round(t.getBoundingClientRect().height), box: Math.round(b.getBoundingClientRect().height) } })()");
   const b0 = await box(); await ev("document.querySelector('#cta').focus(), document.querySelector('#cta').dispatchEvent(new Event('input')), true"); await pause(200); const b1 = await box();

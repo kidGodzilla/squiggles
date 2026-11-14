@@ -1,4 +1,4 @@
-// t5710 end to end: the Chat routes and CLI (channels, read, post) in a temp room with a stub `claude`.
+// End to end: the Chat routes and CLI (channels, read, post) in a temp room with a stub `claude`.
 // HOME and SQUIGGLES_HOME are the temp room: nothing here touches the live room.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -79,11 +79,11 @@ const cli = (...args) => { try { return execFileSync(process.execPath, [path.joi
 const get = (p) => fetch(base + p, { headers: PAGE }).then((r) => r.json());
 
 test('channels: #team, #lead, goals by due date, DMs A-Z by name with status words', async () => {
-  const c = await get('/api/chat/channels');
+  const c = await get('/api/chat/channels?all=1'); // every channel; the owner's own list is the lists test below
   assert.deepEqual(c.channels.map((x) => x.id), ['team', 'lead', 'goal:g1', 'goal:g0']);
   assert.deepEqual(c.dms.map((x) => x.id), ['dm:owner', 'dm:bob', 'dm:hid', 'dm:iris']);
   assert.ok(c.dms.filter((x) => x.kind === 'squiggle').every((x) => x.status === 'off'), 'paused fixtures read off');
-  const out = cli('channels');
+  const out = cli('channels', '--all');
   assert.match(out, /Channels\n  #team\n  #lead\n  #Goal one  \(#g1\)/); assert.match(out, /Bob  off  \(@bob\)/);
 });
 
@@ -111,7 +111,7 @@ test('read: a goal channel holds its posts and the replies; #team; a DM', async 
   assert.match(cli('read', '#g1', '1'), /^\S+ \S+  bob: IDLE: nothing new\n?$/);
 });
 
-test('post --image: the picture goes with the post and shows in the channel, as in the 1:1 (t5724)', async () => {
+test('post --image: the picture goes with the post and shows in the channel, as in the 1:1', async () => {
   const png = path.join(room, 'dot.png');
   fs.writeFileSync(png, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64'));
   assert.match(cli('post', '@iris', 'see this', '--image', png), /posted in dm:iris, woke iris/);
@@ -120,4 +120,27 @@ test('post --image: the picture goes with the post and shows in the channel, as 
   const m = (await get('/api/chat/read?ch=dm:iris')).messages.find((x) => x.text === 'see this');
   assert.match(m.imgs[0], /^\/files\/chat-.*\.png$/);
   assert.match(cli('post', '@iris', '--image', path.join(room, 'x.txt')), /--image must be png/);
+});
+
+test('lists: the owner sees what they joined; join, star, mute, open, close and leave from the CLI; a page post joins', async () => {
+  const c = await get('/api/chat/channels');
+  assert.deepEqual([c.channels.map((x) => x.id), c.dms.map((x) => x.id), c.starred], [['team', 'lead'], [], []]);
+  assert.deepEqual(c.more.channels.map((x) => x.id), ['goal:g1', 'goal:g0']);
+  assert.match(cli('channels', 'join', '#g1'), /join #g1: 3 channels/);
+  assert.match(cli('channels', 'star', '#g1'), /1 starred/);
+  assert.match(cli('channels', 'mute', '#team'), /1 muted/);
+  assert.match(cli('channels', 'open', '@iris'), /1 direct messages/);
+  let out = cli('channels');
+  assert.match(out, /Starred\n  #Goal one  \(#g1\)\nChannels\n  #team  muted\n  #lead\nDirect messages\n  Iris  off  \(@iris\)\nMore \(not in the sidebar\): #g0, @owner, @bob, @hid/);
+  assert.match(cli('channels', 'open', '#team'), /open is for direct messages/);
+  cli('channels', 'leave', '#g1'); cli('channels', 'close', '@iris');
+  out = cli('channels'); assert.ok(!/Starred|Iris/.test(out), out);
+  // A page with a session cookie is the owner; the CLI above was the terminal, which never changes their list.
+  const set = await api('/api/passcode', { op: 'set', code: 'demo-code-not-real' }, PAGE); PAGE.cookie = (set.headers.get('set-cookie') || '').split(';')[0];
+  const r = await api('/api/chat/post', { ch: 'goal:g0', text: 'joining by posting', human: 'owner' }, PAGE);
+  assert.equal(r.status, 200);
+  assert.deepEqual((await get('/api/chat/channels')).channels.map((x) => x.id), ['team', 'lead', 'goal:g0']);
+  await api('/api/squiggles/bob/send', { text: 'a 1:1 note', from: 'owner', human: 'owner' }, PAGE);
+  assert.deepEqual((await get('/api/chat/channels')).dms.map((x) => x.id), ['dm:bob']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(DATA, 'chat-lists.json'), 'utf8')).owner.muted, ['team']);
 });
