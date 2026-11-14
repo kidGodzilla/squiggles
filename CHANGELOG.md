@@ -5,6 +5,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 ## 0.1.2 (unreleased)
 
 ### Security
+- The shared screen refuses a hard-linked file outside the files and research folders. A hard link to a backup or an SSH key used to pass the name and path checks.
 - With private rules on, non-Claude squiggles can't capture this Mac's screen. That covers the screen capture commands, the helper app by name or glob, and `screencapture`. With a private folder or machine, `runs/screens` is private too.
 - Only Claude squiggles, and only on a Claude squiggle's screen, can start a live window. Only pages and Claude squiggles can read its frames.
 - In a repo holding a private folder, git history checks read aliases, `GIT_DIR` and `GIT_WORK_TREE`, and flags from xargs or a substitution. Subcommands not on a reviewed list, such as `range-diff`, `worktree add` and `clone`, are refused.
