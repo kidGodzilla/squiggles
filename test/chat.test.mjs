@@ -131,3 +131,12 @@ test('a post tagged for another channel mid-turn stays in its own channel (Dex, 
   assert.ok(read('goal:chat').includes('first channel request'));
   assert.ok(read('dm:builder').includes('second channel request')); // a DM is the whole history
 });
+
+test('a squiggle stream starts at its last clear, like the 1:1 (t5725)', () => {
+  const squiggles = [{ id: 'ux', name: 'Iris' }, { id: 'boss', name: 'Lead', lead: true }];
+  const ev = { ux: [{ k: 'say', text: 'old', ts: 1 }, { k: 'cleared', ts: 2 }, { k: 'say', text: 'mid', ts: 3 }, { k: 'cleared', ts: 4 }, { k: 'say', text: 'new', ts: 5 }],
+    boss: [{ k: 'say', text: 'kept', ts: 1 }] };
+  const events = (id) => ev[id] || [];
+  assert.deepEqual(streamFor('dm:ux', { events, squiggles }).map((m) => [m.kind, m.text]), [['cleared', 'Chat cleared. It still remembers everything.'], ['msg', 'new']]);
+  assert.deepEqual(streamFor('lead', { events, squiggles }).map((m) => m.text), ['kept']);
+});

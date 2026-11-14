@@ -91,6 +91,12 @@
 
 #ccomp { flex: none; padding: 0 20px 16px }
 /* The 1:1's waiting bar and activity line, set to the composer's edges (t5725). */
+/* Reactions (t5725): chips under the line; the add button floats at the line's right on hover, as in Slack. */
+.cm { position: relative } .cm:hover .rxadd { opacity: 1 }
+.cb > .rxrow:not(:has(.rxchip)) { height: 0; margin: 0 } .cb > .rxrow:not(:has(.rxchip)) .rxadd { position: absolute; top: 2px; right: 20px }
+@media (pointer: coarse) { .cb.rxshow .rxadd { display: block } .cb.rxshow > .rxrow { height: auto; margin-top: 4px } .cb.rxshow > .rxrow .rxadd { position: static } }
+/* A support reply draft is a full card at its time in the squiggle's DM, Approve and all (t5725). */
+.cm.cwdraft { display: block; padding: 4px 20px } .cm.cwdraft .ask { max-width: 720px; margin: 0 }
 #cwait { margin: 0 20px 6px } #cwait[hidden] { display: none } #cact { flex: none; padding: 0 22px 6px }
 #cask { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-size: 14px }
 #cask[hidden] { display: none }

@@ -112,6 +112,7 @@ function streamHtml(msgs) {
     const m = msgs[i], t = tsOf(m.ts);
     if (dayKey(t) !== day) { day = dayKey(t); out.push(`<div class="cday" role="separator"><span>${dayName(t)}</span></div>`); prev = null; }
     if (m.fold) { out.push(foldHtml(m)); prev = null; continue; }
+    if (m.kind === 'cleared') { out.push(`<p class="cempty ccleared">${esc(m.text)}</p>`); prev = null; continue; }
     if (quiet(m)) {
       let j = i; while (j + 1 < msgs.length && quiet(msgs[j + 1]) && dayKey(tsOf(msgs[j + 1].ts)) === day) j++;
       if (j - i >= 2) { out.push(`<div class="cfold"><button type="button" class="cmore">Show ${j - i + 1} status lines</button><div hidden>${msgs.slice(i, j + 1).map(statusHtml).join('')}</div></div>`); i = j; prev = null; continue; }
@@ -148,10 +149,12 @@ function msgHtml(m, head) {
   const text = sys ? `<details class="csysd"><summary>${esc(String(m.text).split('\n')[0].slice(0, 140))}</summary>${body(m.text)}</details>` : body(m.text);
   const imgs = (m.imgs || []).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img class="cimg" src="${esc(u)}" alt="Image" loading="lazy"></a>`).join('');
   const state = m.pending ? (m.failed ? ' failed' : ' pending') : '';
+  // Reactions ride the 1:1's key (squiggle id + event time), so a reaction shows in both views (t5725).
+  const sid = agentOf(C.ch), rx = sid && !m.pending && !sys && (m.from.kind === 'human' || m.from.id === sid) ? ` data-ts="${t}"` : '';
   const foot = m.failed ? `<div class="cfail">Not sent. <button type="button" class="cretry" data-p="${m.pid}">Retry</button></div>` : m.to ? `<div class="cto">To ${esc(m.to)}</div>` : '';
   const time = timeHtml(t);
   const from = m.ch && m.ch !== C.ch && C.ch?.startsWith('dm:') ? `<span class="cin">in ${esc(chName(m.ch))}</span>` : '';
-  return `<div class="cm${head ? ' head' : ''}${sys ? ' sys' : ''}${state}"${m.pid ? ` data-p="${m.pid}"` : ''}>${head ? `<span class="cav">${w.face}</span>` : `<span class="cav">${time}</span>`}<div class="cb">${head ? `<div class="cmeta"><b>${esc(w.name)}</b>${time}${from}</div>` : ''}<div class="ctext">${text}</div>${imgs}${foot}</div></div>`;
+  return `<div class="cm${head ? ' head' : ''}${sys ? ' sys' : ''}${state}"${m.pid ? ` data-p="${m.pid}"` : ''}>${head ? `<span class="cav">${w.face}</span>` : `<span class="cav">${time}</span>`}<div class="cb"${rx}>${head ? `<div class="cmeta"><b>${esc(w.name)}</b>${time}${from}</div>` : ''}<div class="ctext">${text}</div>${imgs}${foot}</div></div>`;
 }
 const skeleton = () => [0, 1, 2].map((i) => `<div class="cm head cskel"><span class="cav"></span><div class="cb"><i style="width:${[22, 30, 18][i]}%"></i><i style="width:${[78, 54, 66][i]}%"></i>${i === 1 ? '<i style="width:40%"></i>' : ''}</div></div>`).join('');
 const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -163,7 +166,7 @@ function paintStream(keep) {
   const stick = !keep || atBottom(el), before = el.scrollHeight - el.scrollTop, oldN = Number(el.dataset.n || 0);
   // Folded status runs a reader opened stay open across a refresh.
   const open = new Set([...el.querySelectorAll('.cfold.open')].map((f) => f.querySelector('.cstn')?.textContent));
-  el.innerHTML = html; C.shown = html; linkTasks(el); el.dataset.n = msgs?.length || 0; el.setAttribute('aria-busy', String(!msgs));
+  el.innerHTML = html; C.shown = html; linkTasks(el); paintChatRx(el); el.dataset.n = msgs?.length || 0; el.setAttribute('aria-busy', String(!msgs));
   el.querySelectorAll('.cfold').forEach((f) => { if (open.has(f.querySelector('.cstn')?.textContent)) { f.classList.add('open'); f.querySelector('div').hidden = false; f.querySelector('.cmore').textContent = f.dataset.t || 'Hide status lines'; } });
   if (!keep) { const s = C.scroll[id]; el.scrollTop = s == null ? el.scrollHeight : s === -1 ? el.scrollHeight : s; }
   else if (stick) el.scrollTop = el.scrollHeight;
@@ -279,4 +282,7 @@ function paintChatLive() {
   act.dataset.ch = sid || '';
 }
 window.paintChatLive = paintChatLive;
+// The 1:1's reaction row (room.js paintRx) under each reactable line; rxUpdate calls chatRx when one changes.
+function paintChatRx(el) { const sid = agentOf(C.ch); if (sid) for (const d of el.querySelectorAll('.cb[data-ts]')) paintRx(d, sid); }
+window.chatRx = (chat, ts) => { if (B.view !== 'chat' || agentOf(C.ch) !== chat) return; const d = $(`#cstream .cb[data-ts="${+ts}"]`); if (d) paintRx(d, chat); };
 window.onChatBoard = () => { if (B.view === 'chat') { listSoon(); linkTasks($('#cstream')); } };

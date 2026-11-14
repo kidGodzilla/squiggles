@@ -542,6 +542,7 @@ function rxPower(on) { S.rxOn = on; document.body.classList.toggle('rxoff', !on)
 function rxUpdate({ chat, ts, list }) {
   const key = `${chat}:${ts}`; if (list.length) S.rx[key] = list; else delete S.rx[key];
   const d = document.querySelector(`#cw-${CSS.escape(chat)} .m:is(.you,.lead)[data-ts="${+ts}"]`); if (d) paintRx(d, chat);
+  window.chatRx?.(chat, ts);
 }
 // A chat stays pinned to its newest message unless the user scrolls up. Hidden windows (lock screen, another tab,
 // minimized) can't scroll, so the pin is re-applied whenever the list becomes visible or changes size.
