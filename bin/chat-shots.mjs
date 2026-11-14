@@ -125,7 +125,8 @@ try {
   })()`), 'an unjoined channel opens as a preview with a Join bar; Jump says Not joined');
   await shot('1440-preview');
   ok(await ev(`(async () => {
-    document.querySelector('#cjoin button').click(); await new Promise((r) => setTimeout(r, 600));
+    document.querySelector('#cjoin button').click();
+    for (let i = 0; i < 30 && !document.querySelector('#clist [data-sec="channels"] [data-ch="goal:site"]'); i++) await new Promise((r) => setTimeout(r, 100));
     const joined = document.querySelector('#cjoin').hidden && !!document.querySelector('#clist [data-sec="channels"] [data-ch="goal:site"]') && !document.querySelector('#clist [data-ch="goal:site"]').textContent.includes('Not joined');
     await fetch('/api/chat/list', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'leave', ch: 'goal:site', human: 'owner' }) }); await loadChannels();
     return joined && !document.querySelector('#cjoin').hidden;
@@ -165,15 +166,16 @@ try {
     document.querySelector('#clist [data-more="goal:site"]').click();
     const items = [...document.querySelectorAll('#cmenu [role=menuitem]')].map((x) => x.textContent);
     if (!items.includes('Unstar') || !items.includes('Open goal')) return items.join();
-    [...document.querySelectorAll('#cmenu [role=menuitem]')].find((x) => x.textContent === 'Leave channel').click(); await new Promise((r) => setTimeout(r, 600));
+    [...document.querySelectorAll('#cmenu [role=menuitem]')].find((x) => x.textContent === 'Leave channel').click();
+    for (let i = 0; i < 30 && C.ch !== 'team'; i++) await new Promise((r) => setTimeout(r, 100));
     const t = [...document.querySelectorAll('.toast')].pop();
     if (C.ch !== 'team' || document.querySelector('#clist [data-ch="goal:site"]') || !t?.textContent.startsWith('Left #Website')) return 'left: ' + C.ch + ' ' + t?.textContent;
     t.querySelector('button').click();
     for (let i = 0; i < 30 && !(C.ch === 'goal:site' && document.querySelector('#clist [data-sec="starred"] [data-ch="goal:site"]')); i++) await new Promise((r) => setTimeout(r, 100));
     const back = C.ch === 'goal:site' && !!document.querySelector('#clist [data-sec="starred"] [data-ch="goal:site"]');
     ${L('leave', 'goal:site')} ${L('close', 'dm:ada')} await loadChannels();
-    return back && chatLink('goal:site').endsWith('?view=chat&ch=goal%3Asite');
-  })()`) === true, 'Leave channel moves to #team with a Left #name. Undo toast; Undo rejoins, restars and reopens');
+    return back ? chatLink('goal:site').endsWith('?view=chat&ch=goal%3Asite') || 'link' : 'undo: ' + C.ch;
+  })()`).then((r) => r === true || console.log('  got', r)) === true, 'Leave channel moves to #team with a Left #name. Undo toast; Undo rejoins, restars and reopens');
   // Create channel: + on the Channels heading and Jump's last result open a two-step dialog; a taken name keeps Next off.
   ok(await ev(`(async () => {
     const w = (f) => new Promise(async (r) => { for (let i = 0; i < 40; i++) { if (f()) return r(true); await new Promise((x) => setTimeout(x, 100)); } r(false); });
@@ -239,6 +241,37 @@ try {
     e.querySelector('[data-a=x]').click(); await new Promise((x) => setTimeout(x, 100));
     return !document.querySelector('#cmake') && !document.querySelector('#cstream .cm .ctext')?.textContent.includes('/invite');
   })()`) === true, 'the row menu\'s Add people… and /invite @bo open the same picker, /invite with Bo already picked and nothing posted');
+  // Browse channels: the Channels heading's menu opens it in the stream; filters and search narrow; Join moves a row to Joined and into the sidebar.
+  ok(await ev(`(async () => {
+    await api('/chat/channel', { op: 'create', name: 'old-notes', purpose: 'Last year', human: 'owner' }); await api('/chat/channel', { op: 'archive', ch: 'ch:old-notes', human: 'owner' });
+    await listOp('leave', 'ch:maps-launch'); await loadChannels();
+    const h = document.querySelector('#clist [data-sec=channels] > .csh'); h.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 140 }));
+    const items = [...document.querySelectorAll('#cmenu [role=menuitem]')].map((x) => x.textContent).join('|'); if (items !== 'Create channel…|Browse channels') return 'menu: ' + items;
+    document.querySelector('#cmenu [data-k=browse]').click();
+    const w = async (f) => { for (let i = 0; i < 40; i++) { if (f()) return true; await new Promise((x) => setTimeout(x, 100)); } return false; };
+    const rows = () => [...document.querySelectorAll('#cstream .cbrr')].map((r) => r.querySelector('.cn').textContent + ':' + (r.querySelector('[data-join]') ? 'Join' : r.querySelector('.cbrj').textContent));
+    if (!await w(() => rows().length)) return 'no rows';
+    if (C.ch !== 'browse' || document.querySelector('#cname').textContent !== 'Browse channels' || getComputedStyle(document.querySelector('#ccomp')).display !== 'none') return 'not in the stream: ' + C.ch;
+    const all = rows(); if (!all.includes('#team:Joined') || !all.includes('#maps-launch:Join') || all.some((x) => x.startsWith('#old-notes'))) return 'all: ' + all.join();
+    if (!document.querySelector('#cstream .cbrr .cbrm')?.textContent.match(/^\\d+ members?$/)) return 'no member count';
+    document.querySelector('#cstream [data-f=archived]').click(); if (rows().join() !== '#old-notes:Archived') return 'archived: ' + rows().join();
+    document.querySelector('#cstream [data-f=all]').click();
+    const q = document.querySelector('#cbrQ'); q.value = 'maps'; q.dispatchEvent(new Event('input')); if (rows().join() !== '#maps-launch:Join') return 'search: ' + rows().join();
+    if (document.activeElement !== q && document.querySelector('#cbrQ') !== q) return 'search box rebuilt';
+    return true;
+  })()`) === true, 'the Channels heading menu is Create channel… and Browse channels; Browse fills the stream with #team Joined, #maps-launch Join, a member count; Archived shows only #old-notes; search narrows to #maps-launch');
+  await pause(200); await shot('1440-browse');
+  ok(await ev(`(async () => {
+    const w = async (f) => { for (let i = 0; i < 40; i++) { if (f()) return true; await new Promise((x) => setTimeout(x, 100)); } return false; };
+    document.querySelector('#cstream [data-join="ch:maps-launch"]').click();
+    if (!await w(() => document.querySelector('#cstream .cbrr .cbrj')?.textContent === 'Joined' && document.querySelector('#clist .crow[data-ch="ch:maps-launch"]') && !unjoined('ch:maps-launch'))) return 'join: ' + document.querySelector('#cstream .cbrr')?.textContent;
+    document.querySelector('#cbrQ').value = ''; document.querySelector('#cbrQ').dispatchEvent(new Event('input'));
+    document.querySelector('#cstream [data-f=archived]').click(); document.querySelector('#cstream [data-open="ch:old-notes"]').click();
+    if (!await w(() => C.ch === 'ch:old-notes' && !document.querySelector('#cjoin').hidden)) return 'archived open: ' + C.ch;
+    const bar = document.querySelector('#cjoin span').textContent, read = document.querySelector('#ccomp .cbox').hidden && document.querySelector('#cjoin button').hidden;
+    chatOpen('ch:maps-launch'); await new Promise((x) => setTimeout(x, 200));
+    return (bar === "#old-notes is archived. It's read-only." && read && !document.querySelector('#ccomp .cbox').hidden && getComputedStyle(document.querySelector('#ccomp')).display !== 'none') || bar;
+  })()`) === true, 'Join on a Browse row makes it Joined and puts it in the sidebar; an archived row opens read-only, and the composer is back in a live channel');
   ok(await ev(`(async () => {
     const j = document.querySelector('#cjump'); j.value = 'Launch Notes'; j.dispatchEvent(new Event('input'));
     const mk = document.querySelector('#clist .cmk'); if (mk?.textContent !== 'Create #launch-notes') return 'jump: ' + mk?.textContent;

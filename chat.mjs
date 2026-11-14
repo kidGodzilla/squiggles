@@ -31,7 +31,7 @@ export function channels({ goals = [], squiggles = [], humans = [], rooms = [] }
   const lead = squiggles.find((s) => s.lead);
   const due = (g) => g.due || '9999';
   const goalCh = [...goals].sort((a, b) => due(a).localeCompare(due(b)) || byName({ name: a.title }, { name: b.title }))
-    .map((g) => ({ id: `goal:${g.id}`, name: `#${cut(g.title || g.id)}`, goal: g.id, owner: g.owner || null }));
+    .map((g) => ({ id: `goal:${g.id}`, name: `#${cut(g.title || g.id)}`, goal: g.id, owner: g.owner || null, ...(g.due && { due: g.due }) }));
   const roomCh = rooms.filter((r) => !r.archived).sort((a, b) => a.name.localeCompare(b.name))
     .map((r) => ({ id: `ch:${r.slug}`, name: `#${cut(r.name)}`, purpose: r.purpose || '', by: r.by, members: r.members.length, in: r.members, ...(r.private && { private: true }) }));
   const owner = humans.find((h) => h.id === 'owner') || { id: 'owner', name: 'You' };
@@ -44,6 +44,16 @@ export function channels({ goals = [], squiggles = [], humans = [], rooms = [] }
     dms: [owner, ...people].map((h) => ({ id: `dm:${h.id}`, name: h.name || h.id, kind: 'human' }))
       .concat(sq.map((s) => ({ id: `dm:${s.id}`, name: s.name || s.id, kind: 'squiggle', status: statusWord(s) }))),
   };
+}
+
+// Browse channels: every channel the caller can see, joined or not, then archived ones.
+// rooms is chatRooms.list(who), so private channels they're not in never arrive; joined is their list's joined ids.
+export function browse(all, joined = [], rooms = []) {
+  const row = (r) => ({ id: r.id, name: r.name, kind: r.goal ? 'goal' : 'channel', ...(r.purpose && { purpose: r.purpose }), ...(r.goal && { owner: r.owner, due: r.due || null }),
+    ...(r.members != null && { members: r.members }), ...(r.private && { private: true }), joined: ['team', 'lead'].includes(r.id) || joined.includes(r.id) });
+  const gone = rooms.filter((r) => r.archived).sort((a, b) => a.name.localeCompare(b.name))
+    .map((r) => ({ id: `ch:${r.slug}`, name: `#${cut(r.name)}`, kind: 'channel', ...(r.purpose && { purpose: r.purpose }), members: r.members.length, ...(r.private && { private: true }), joined: joined.includes(`ch:${r.slug}`), archived: true }));
+  return [...all.channels.map(row), ...gone];
 }
 
 // One event as a channel message, or null for what a channel doesn't show (tools, logs, state).

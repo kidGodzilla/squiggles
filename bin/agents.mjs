@@ -86,7 +86,7 @@ const cmds = {
   journal: () => call(`/squiggles/${a[0]}/journal`),
   // Chat view: channels lists the sidebar; read <channel> [n] prints it; post <channel> "<text>" [--lead] wakes who it routes to.
   // channels [join|leave|star|unstar|mute|unmute|open|close <channel>] [--all] [--human <id>]: your list unless --human.
-  // channels create <name> [--purpose "<text>"] [--private] [--add a,b]; channels add <#ch> <id>...; remove <#ch> <id>; purpose|rename <#ch> "<text>"; archive <#ch>
+  // channels create <name> [--purpose "<text>"] [--private] [--add a,b]; channels add <#ch> <id>...; remove <#ch> <id>; purpose|rename <#ch> "<text>"; archive <#ch>; channels browse [goals|channels|archived] [words]
   channels: async () => {
     const hi = a.indexOf('--human'), human = hi >= 0 ? a.splice(hi, 2)[1] : '';
     const opt = (k) => { const i = a.indexOf(`--${k}`); return i >= 0 ? a.splice(i, 2)[1] : undefined; };
@@ -103,6 +103,12 @@ const cmds = {
       if (!ch || (op !== 'archive' && !rest.length)) throw new Error(`usage: channels ${op} <#channel>${op === 'archive' ? '' : op === 'add' ? ' <id>...' : op === 'remove' ? ' <id>' : ' "<text>"'}`);
       r = await call('/chat/channel', { op, ch, ...(op === 'add' ? { members: rest } : op === 'remove' ? { id: rest[0] } : { value: rest.join(' ') }), ...h });
       return op === 'add' ? `added ${r.added.join(', ') || 'no one new'} to #${r.name}` : `${op} #${r.name}: done, ${r.members.length} in it`;
+    }
+    if (a[0] === 'browse') { // channels browse [goals|channels|archived] [words]: every channel you can see, joined or not
+      const f = ['goals', 'channels', 'archived'].includes(a[1]) ? a[1] : '', q = a.slice(f ? 2 : 1).join(' ').toLowerCase().replace(/^#/, '');
+      const r = await call(`/chat/browse?${new URLSearchParams({ ...(human && { human }) })}`);
+      const rows = r.channels.filter((x) => (f === 'archived' ? x.archived : !x.archived && (!f || x.kind === f.slice(0, -1))) && (!q || `${x.name} ${x.purpose || ''}`.toLowerCase().includes(q)));
+      return rows.map((x) => `  ${x.name}  ${x.joined ? 'joined' : 'not joined'}${x.archived ? ', archived' : ''}${x.private ? ', private' : ''}${x.members != null ? `, ${x.members} in it` : ''}${x.purpose ? `  ${x.purpose}` : x.owner ? `  ${x.owner}${x.due ? `, due ${x.due}` : ''}` : ''}`).join('\n') || 'no channels match';
     }
     const all = a.includes('--all'), [op, ch] = a.filter((x) => x !== '--all');
     if (op) {
@@ -601,6 +607,7 @@ if (!cmds[cmd]) {
     'journal <id>',
     'private <id> on|off',
     'channels [join|leave|star|unstar|mute|unmute|open|close <channel>] [--all] [--human <id>]',
+    'channels browse [goals|channels|archived] [words] [--human <id>]',
     'read <#team|#lead|#goal|@id> [n]',
     'post <#team|#lead|#goal|@id> "<text>" [--lead] [--image <path>]',
     'charter <id> [new text]',

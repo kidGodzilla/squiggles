@@ -41,7 +41,7 @@ import { createMeetings, local, markPast, meetingNotes, parseWhen } from './meet
 import { createInbox } from './inbox.mjs';
 import { createHumans } from './humans.mjs';
 import { createChatLists, seedList, shapeFor, LIST_OPS } from './chat-lists.mjs';
-import { channels as chatChannels, streamFor as chatStream, route as chatRoute, channelId as chatId } from './chat.mjs';
+import { channels as chatChannels, browse as chatBrowse, streamFor as chatStream, route as chatRoute, channelId as chatId } from './chat.mjs';
 import { dataDir, loadConfig, providerFor, tempWorkspace, CODEX_MODELS } from './config.mjs';
 import { migrate } from './migrate.mjs';
 import { createChatRooms } from './chat-rooms.mjs';
@@ -1809,6 +1809,10 @@ const server = http.createServer(async (req, res) => {
         if (url.pathname === '/api/chat/channels' && req.method === 'GET') {
           const h = url.searchParams.get('human'), who = await actor(h), all2 = chatChannels({ ...ctx, rooms: roomsFor(who) });
           return json(res, url.searchParams.get('all') ? all2 : shapeFor(all2, chatLists.get(await listOf(h))));
+        }
+        if (url.pathname === '/api/chat/browse' && req.method === 'GET') { // Browse channels
+          const h = url.searchParams.get('human'), rooms = roomsFor(await actor(h));
+          return json(res, { channels: chatBrowse(chatChannels({ ...ctx, rooms }), chatLists.get(await listOf(h)).joined, rooms) });
         }
         if (url.pathname === '/api/chat/list' && req.method === 'POST') {
           const b = await body(req, res); if (!LIST_OPS.includes(b.op)) return json(res, { error: `op is one of ${LIST_OPS.join(', ')}` }, 400);

@@ -29,7 +29,8 @@ const allRows = () => (C.list ? [...C.list.needs, ...(C.list.starred || []), ...
 const chRow = (id) => allRows().find((x) => x.id === id) || null;
 // A channel you can see but haven't joined: it opens as a preview with a Join bar; posting joins.
 const unjoined = (id) => !!C.list?.more?.channels?.some((x) => x.id === id);
-const chName = (id) => chRow(id)?.name || (id === 'team' ? '#team' : id === 'lead' ? '#lead' : id.startsWith('dm:') ? S.sq[id.slice(3)]?.name || id.slice(3) : '#' + id.slice(5));
+const gone = (id) => !!C.br?.rows?.some((x) => x.id === id && x.archived); // archived: read-only, opened from Browse
+const chName = (id) => chRow(id)?.name || C.br?.rows?.find((x) => x.id === id)?.name || (id === 'browse' ? 'Browse channels' : id === 'team' ? '#team' : id === 'lead' ? '#lead' : id.startsWith('dm:') ? S.sq[id.slice(3)]?.name || id.slice(3) : '#' + id.slice(5));
 // The time stays with the note's last word, so a wrapped status row never leaves it alone on a line.
 const tailKeep = (html, time) => { const i = html.lastIndexOf(' '); return i < 0 ? `<span class="nw">${html} ${time}</span>` : `${html.slice(0, i + 1)}<span class="nw">${html.slice(i + 1)} ${time}</span>`; };
 const goalOf = (id) => (id.startsWith('goal:') ? (B.goals?.active || []).find((g) => g.id === id.slice(5)) : null);
@@ -54,7 +55,7 @@ function paintList() {
   el.innerHTML = SECTIONS.map(([k, label]) => {
     const rows = [...(C.list[k] || []), ...(q ? C.list.more?.[k] || [] : [])].filter(hit); if (!rows.length && (k === 'needs' || k === 'starred' || q)) return '';
     any ||= rows.length > 0;
-    const shut = !q && C.fold[k], none = k === 'channels' && !q && !C.list.channels.some((r) => r.goal) ? `<p class="cnone">${C.list.more?.channels?.length ? 'Find other goal channels with Jump to.' : 'Goal channels appear when a goal is active.'}</p>` : '';
+    const shut = !q && C.fold[k], none = k === 'channels' && !q && !C.list.channels.some((r) => r.goal) ? (C.list.more?.channels?.length ? '<button type="button" class="cmk" data-browse="1">Browse channels</button>' : '<p class="cnone">Goal channels appear when a goal is active.</p>') : '';
     const add = k === 'channels' ? '<button type="button" class="cadd" data-make="" title="Create channel" aria-label="Create channel"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>' : '';
     return `<section class="csec" data-sec="${k}"><button type="button" class="csh" aria-expanded="${!shut}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>${label}</button>${add}${shut ? '' : `<ul role="list">${rows.map(rowHtml).join('')}</ul>${none}`}</section>`;
   }).join('') + (q && !any ? `<p class="cnone">No channel or person called '${esc($('#cjump').value.trim())}'.</p>` : '')
@@ -71,6 +72,7 @@ function rowHtml(r) {
 const listOp = (op, ch) => api('/chat/list', { op, ch, human: me().id });
 const chatLink = (id) => `${location.origin}${location.pathname}?view=chat&ch=${encodeURIComponent(id)}`;
 function menuItems(id) {
+  if (id === 'h:channels') return [{ k: 'make', label: 'Create channel…' }, { k: 'browse', label: 'Browse channels' }]; // the heading's menu (spec section 3)
   const r = chRow(id); if (!r) return [];
   const dm = id.startsWith('dm:'), inList = !(C.list.more?.channels || []).concat(C.list.more?.dms || []).some((x) => x.id === id);
   const star = (C.list.starred || []).some((x) => x.id === id);
@@ -92,14 +94,14 @@ function closeMenu(back) {
 }
 function openMenu(id, x, y) {
   closeMenu(); const items = menuItems(id); if (!items.length) return;
-  const m = document.createElement('div'); m.id = 'cmenu'; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', `More for ${chName(id)}`); m.dataset.ch = id;
+  const m = document.createElement('div'); m.id = 'cmenu'; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', id === 'h:channels' ? 'Channels' : `More for ${chName(id)}`); m.dataset.ch = id;
   m.innerHTML = items.map((it) => `${it.sep ? '<hr role="separator">' : ''}<button type="button" role="menuitem" tabindex="-1" data-k="${it.k}"${it.off ? ' aria-disabled="true"' : ''}${it.k === 'leave' || it.k === 'close' ? ' class="danger"' : ''}>${esc(it.label)}</button>`).join('');
   document.body.appendChild(m);
   const w = m.offsetWidth, h = m.offsetHeight;
   m.style.left = `${Math.max(8, Math.min(x, innerWidth - w - 8))}px`; m.style.top = `${Math.max(8, Math.min(y, innerHeight - h - 8))}px`;
   const live = () => [...m.querySelectorAll('[role=menuitem]:not([aria-disabled])')];
   live()[0]?.focus();
-  m.onclick = (e) => { const b = e.target.closest('[data-k]'); if (!b || b.hasAttribute('aria-disabled')) return; closeMenu(!['goal', 'leadchat', 'one', 'add'].includes(b.dataset.k)); menuDo(b.dataset.k, id); };
+  m.onclick = (e) => { const b = e.target.closest('[data-k]'); if (!b || b.hasAttribute('aria-disabled')) return; closeMenu(!['goal', 'leadchat', 'one', 'add', 'make', 'browse'].includes(b.dataset.k)); menuDo(b.dataset.k, id); };
   m.onkeydown = (e) => {
     e.stopPropagation(); // the room's single-key shortcuts (c, m, 1-9) stay out of an open menu
     const all = live(), i = all.indexOf(document.activeElement);
@@ -118,6 +120,8 @@ async function menuDo(k, id) {
   if (k === 'goal') { B.gq = goalOf(id)?.title || ''; $('#gq').value = B.gq; return setView('goals'); }
   if (k === 'leadchat') return setView('lead');
   if (k === 'add') return addOpen(id);
+  if (k === 'make') return makeOpen('');
+  if (k === 'browse') return chatOpen('browse');
   if (k === 'one') return setView('one', id.slice(3));
   const starred = (C.list.starred || []).some((x) => x.id === id), was = C.ch === id;
   const r = await listOp(k, id); if (!r || r.error) return toast(r?.error || "Couldn't reach the room.");
@@ -255,7 +259,8 @@ function paintHead() {
   let sub = '', btn = '';
   // Two lengths: the short one shows under 760px, so a phone header never truncates.
   let short = '';
-  if (id === 'team') { sub = 'Everyone. Only people you @name wake up.'; short = 'Only @named people wake up'; }
+  if (id === 'browse') sub = 'Every channel you can see. Join one to keep it in your list.';
+  else if (id === 'team') { sub = 'Everyone. Only people you @name wake up.'; short = 'Only @named people wake up'; }
   else if (id.startsWith('goal:')) { const g = goalOf(id), o = (g?.owner && S.sq[g.owner]?.name) || 'the lead'; sub = [`Goes to ${o} unless you @name someone`, g?.due && `due ${new Date(g.due + 'T12:00').toLocaleDateString([], { day: 'numeric', month: 'short' })}`].filter(Boolean).join(' · '); short = `Posts go to ${o}`; btn = 'Open goal'; }
   else if (id.startsWith('ch:')) { const r = chRow(id), n = r?.members || 0; sub = [r?.private && 'Private', r?.purpose, `${n} ${n === 1 ? 'member' : 'members'}`].filter(Boolean).join(' · '); short = r?.purpose && sub.length > 40 ? `${n} ${n === 1 ? 'member' : 'members'}` : ''; }
   else {
@@ -345,6 +350,7 @@ function msgHtml(m, head) {
 const skeleton = () => [0, 1, 2].map((i) => `<div class="cm head cskel"><span class="cav"></span><div class="cb"><i style="width:${[22, 30, 18][i]}%"></i><i style="width:${[78, 54, 66][i]}%"></i>${i === 1 ? '<i style="width:40%"></i>' : ''}</div></div>`).join('');
 const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 function paintStream(keep) {
+  if (C.ch === 'browse') return; // the stream area holds Browse
   const el = $('#cstream'), id = C.ch, c = C.cache.get(id);
   const msgs = c ? [...c, ...csends.of(id).map(asMsg)] : null;
   const html = msgs ? streamHtml(msgs) : skeleton();
@@ -363,6 +369,7 @@ function paintStream(keep) {
 }
 function newPill(n) { C.fresh += n; const b = $('#cnew'); b.textContent = `${C.fresh} new message${C.fresh === 1 ? '' : 's'} ↓`; b.hidden = false; }
 async function loadStream(id = C.ch) {
+  if (id === 'browse') return;
   const seq = ++C.seq, r = await api(`/chat/read?ch=${encodeURIComponent(id)}&n=200`);
   if (seq !== C.seq && id === C.ch) return; // a newer read for this channel is on its way
   if (!r || r.error) { if (id === C.ch && !C.cache.has(id)) { $('#cstream').innerHTML = `<p class="cempty">${esc(r?.error ? `Couldn't open ${chName(id)}: ${r.error}` : `Couldn't reach the room. It retries when the room is back.`)}</p>`; C.shown = ''; } return; }
@@ -373,9 +380,46 @@ async function loadStream(id = C.ch) {
 }
 const streamSoon = () => { clearTimeout(C.rt); C.rt = setTimeout(() => loadStream(), 150); };
 
+// ---------- browse channels ----------
+// In the stream area, not a modal: search, All/Goals/Channels/Archived, rows with purpose (or owner and due), members, Join or Joined.
+// GET /api/chat/browse, the CLI's channels browse. A row opens the channel: a preview with a Join bar if you're not in it.
+const BR_F = [['all', 'All'], ['goal', 'Goals'], ['channel', 'Channels'], ['archived', 'Archived']];
+async function loadBrowse() {
+  C.br ||= { q: '', f: 'all', rows: null }; if (!C.br.rows) paintBrowse(true);
+  const r = await api(`/chat/browse?human=${encodeURIComponent(me().id)}`);
+  if (!r || r.error) { if (!C.br.rows) $('#cstream').innerHTML = `<p class="cempty">${esc(r?.error ? `Couldn't list channels: ${r.error}` : "Couldn't reach the room. It retries when the room is back.")}</p>`; return; }
+  C.br.rows = r.channels; if (C.ch === 'browse') paintBrowse(true);
+}
+function browseRows() {
+  const { q, f, rows } = C.br, w = q.trim().toLowerCase().replace(/^#/, '');
+  return (rows || []).filter((x) => (f === 'archived' ? x.archived : !x.archived && (f === 'all' || x.kind === f)) && (!w || `${x.name} ${x.purpose || ''}`.toLowerCase().includes(w)));
+}
+function browseRow(x) {
+  const g = x.kind === 'goal' && goalOf(x.id), o = x.owner && (S.sq[x.owner]?.name || x.owner);
+  const dim = x.purpose || (x.kind === 'goal' ? [o && `${o}'s goal`, x.due && `due ${new Date(x.due + 'T12:00').toLocaleDateString([], { day: 'numeric', month: 'short' })}`].filter(Boolean).join(' · ') || g?.title || '' : x.id === 'team' ? 'Everyone in the room' : x.id === 'lead' ? `Talk to ${S.sq[leadId()]?.name || 'the lead'}` : '');
+  const end = x.archived ? '<span class="cbrj">Archived</span>' : x.joined ? '<span class="cbrj"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3 3 7-7"/></svg>Joined</span>' : `<button type="button" class="btn" data-join="${esc(x.id)}" aria-label="Join ${esc(x.name)}">Join</button>`;
+  return `<li class="cbrr"><button type="button" class="cbro" data-open="${esc(x.id)}"><span class="cn">${esc(x.name)}${x.private ? ' <span class="cbrp">Private</span>' : ''}</span>${dim ? `<span class="cbrd">${esc(dim)}</span>` : ''}</button>${x.members != null ? `<span class="cbrm">${x.members} ${x.members === 1 ? 'member' : 'members'}</span>` : ''}${end}</li>`;
+}
+function paintBrowse(all) {
+  const el = $('#cstream'), { q, f, rows } = C.br;
+  const list = rows ? browseRows().map(browseRow).join('') || `<li class="cnone">${q.trim() ? `No channel called '${esc(q.trim())}'.` : f === 'archived' ? 'No archived channels.' : 'No channels here.'}</li>` : '<li class="cnone">Loading…</li>';
+  if (!all && el.querySelector('.cbr')) { el.querySelector('.cbrl').innerHTML = list; return; }
+  el.innerHTML = `<div class="cbr"><input id="cbrQ" type="search" placeholder="Search channels" aria-label="Search channels" autocomplete="off" value="${esc(q)}">
+    <div class="cbrf" role="group" aria-label="Show">${BR_F.map(([k, l]) => `<button type="button" class="btn" data-f="${k}" aria-pressed="${f === k}">${l}</button>`).join('')}</div>
+    <ul class="cbrl" role="list">${list}</ul></div>`;
+  C.shown = ''; el.setAttribute('aria-busy', String(!rows));
+  const i = $('#cbrQ'); i.oninput = () => { C.br.q = i.value; paintBrowse(false); };
+}
+async function browseClick(e) {
+  const fb = e.target.closest('[data-f]'); if (fb) { C.br.f = fb.dataset.f; paintBrowse(true); return $(`#cstream [data-f="${fb.dataset.f}"]`)?.focus(); }
+  const j = e.target.closest('[data-join]');
+  if (j) { j.disabled = true; const r = await listOp('join', j.dataset.join); if (!r || r.error) { j.disabled = false; return toast(r?.error || "Couldn't reach the room."); } await Promise.all([loadChannels(), loadBrowse()]); return; }
+  const o = e.target.closest('[data-open]'); if (o) chatOpen(o.dataset.open);
+}
+
 function chatOpen(id, nav) {
   id = String(id || '');
-  if (id && !id.includes(':') && !['team', 'lead'].includes(id)) id = (B.goals?.active || []).some((g) => g.id === id.replace(/^#/, '')) ? `goal:${id.replace(/^#/, '')}` : `dm:${id.replace(/^@/, '').toLowerCase()}`;
+  if (id && !id.includes(':') && !['team', 'lead', 'browse'].includes(id)) id = (B.goals?.active || []).some((g) => g.id === id.replace(/^#/, '')) ? `goal:${id.replace(/^#/, '')}` : `dm:${id.replace(/^@/, '').toLowerCase()}`;
   id ||= C.ch || cget(CK.ch, '') || 'team';
   if (!$('#chatView .csb')) chatBuild();
   const el = $('#cstream');
@@ -385,7 +429,7 @@ function chatOpen(id, nav) {
   if (changed) { const ta = $('#cta'); ta.value = draftGet(dkey(id)); ta.placeholder = placeholder(id); C.size(); hideAsk(); C.shown = ''; paintStream(false); }
   // Jump to is a way in, not a filter that sticks: opening a conversation (and coming back to Chat) empties it.
   $('#cjump').value = '';
-  paintList(); paintHead(); paintJoin(); paintChatLive(); loadStream(id);
+  paintList(); paintHead(); paintJoin(); paintChatLive(); if (id === 'browse') loadBrowse(); else loadStream(id);
   if (nav !== 'none' && B.view === 'chat') syncUrl();
   if (matchMedia('(pointer: fine)').matches && changed) $('#cta').focus({ preventScroll: true });
 }
@@ -397,8 +441,9 @@ function chatShow() { if (!$('#chatView .csb')) chatBuild(); loadChannels(); cha
 const dkey = (ch) => agentOf(ch) || ch;
 function saveDraft() { if (C.ch) draftSet(dkey(C.ch), $('#cta').value); }
 function paintJoin() {
-  const b = $('#cjoin'); if (!b) return; const show = !!C.ch && unjoined(C.ch);
-  b.hidden = !show; if (show) b.querySelector('span').textContent = `You're not in ${chName(C.ch)}.`;
+  const b = $('#cjoin'); if (!b) return; const old = gone(C.ch), show = !!C.ch && (unjoined(C.ch) || old);
+  $('#ccomp').classList.toggle('cbrowse', C.ch === 'browse'); $('#ccomp .cbox').hidden = old; b.querySelector('button').hidden = old;
+  b.hidden = !show; if (show) b.querySelector('span').textContent = old ? `${chName(C.ch)} is archived. It's read-only.` : `You're not in ${chName(C.ch)}.`;
 }
 async function joinCh() {
   const id = C.ch, r = await api('/chat/list', { op: 'join', ch: id, human: me().id });
@@ -445,9 +490,9 @@ function chatBuild() {
   <button type="button" class="waitbar" id="cwait" hidden></button><div class="act" id="cact" aria-live="polite"></div>
   <form id="ccomp" autocomplete="off"><div id="cjoin" hidden><span></span><button type="button" class="btn primary">Join</button></div><div id="cask" role="alert" hidden></div><div class="cbox"><textarea id="cta" rows="1" aria-label="Message"></textarea><button type="button" class="mic" title="Dictate">Dictate</button><button type="submit" class="csend" aria-label="Send" title="Send (Enter)"><svg viewBox="0 0 16 16"><path d="M2.5 8h10M8.5 4l4 4-4 4"/></svg></button></div></form></section>`;
   const v = $('#chatView'), ta = $('#cta'), st = $('#cstream');
-  $('#clist').oncontextmenu = (e) => { const r = e.target.closest('.cli'); if (!r) return; e.preventDefault(); openMenu(r.querySelector('[data-ch]').dataset.ch, e.clientX, e.clientY); };
-  $('#clist').onkeydown = (e) => { const r = e.target.closest('.crow'); if (r && ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu')) { e.preventDefault(); menuAt(r, r.dataset.ch); } };
-  $('#clist').onclick = (e) => { const mk = e.target.closest('[data-make]'); if (mk) return makeOpen(mk.dataset.make); const mo = e.target.closest('[data-more]'); if (mo) return menuAt(mo, mo.dataset.more); const r = e.target.closest('[data-ch]'); if (r) return chatOpen(r.dataset.ch); const h = e.target.closest('.csh'); if (h) { const k = h.parentNode.dataset.sec; C.fold[k] = !C.fold[k]; cset(CK.fold, C.fold); paintList(); } };
+  $('#clist').oncontextmenu = (e) => { if (e.target.closest('[data-sec=channels] > .csh, [data-sec=channels] > .cadd')) { e.preventDefault(); return openMenu('h:channels', e.clientX, e.clientY); } const r = e.target.closest('.cli'); if (!r) return; e.preventDefault(); openMenu(r.querySelector('[data-ch]').dataset.ch, e.clientX, e.clientY); };
+  $('#clist').onkeydown = (e) => { if (e.target.matches('[data-sec=channels] > .csh') && ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu')) { e.preventDefault(); return menuAt(e.target, 'h:channels'); } const r = e.target.closest('.crow'); if (r && ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu')) { e.preventDefault(); menuAt(r, r.dataset.ch); } };
+  $('#clist').onclick = (e) => { const mk = e.target.closest('[data-make]'); if (mk) return makeOpen(mk.dataset.make); if (e.target.closest('[data-browse]')) return chatOpen('browse'); const mo = e.target.closest('[data-more]'); if (mo) return menuAt(mo, mo.dataset.more); const r = e.target.closest('[data-ch]'); if (r) return chatOpen(r.dataset.ch); const h = e.target.closest('.csh'); if (h) { const k = h.parentNode.dataset.sec; C.fold[k] = !C.fold[k]; cset(CK.fold, C.fold); paintList(); } };
   $('#cjump').oninput = paintList;
   $('#cjump').onkeydown = (e) => {
     if (e.key === 'Enter') { const r = $('#clist [data-ch]'), mk = $('#clist .cmk'); if (r) { e.preventDefault(); chatOpen(r.dataset.ch); } else if (mk) { e.preventDefault(); makeOpen(mk.dataset.make); } }
@@ -459,6 +504,7 @@ function chatBuild() {
   v.querySelector('.cvback').onclick = () => { v.classList.remove('open'); $('#cjump').focus({ preventScroll: true }); };
   st.onscroll = () => { C.stuck = atBottom(st); if (C.stuck) { C.fresh = 0; $('#cnew').hidden = true; } };
   st.onclick = (e) => {
+    if (C.ch === 'browse') return browseClick(e);
     const f = e.target.closest('.cmore'); if (f) { const box = f.nextElementSibling, open = box.hidden; box.hidden = !open; f.parentNode.classList.toggle('open', open); f.textContent = open ? (f.parentNode.dataset.t ? f.parentNode.dataset.t : 'Hide status lines') : f.parentNode.dataset.t || `Show ${box.children.length} status lines`; return; }
     const r = e.target.closest('.cretry'); if (r) { const p = csends.of(C.ch).find((x) => x.pid === r.dataset.p); if (p) csends.go(p); }
   };

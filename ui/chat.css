@@ -204,3 +204,24 @@ html[data-theme=clean] #cmake::backdrop { background: rgba(0,0,0,.4) }
 :is(.chatv, #cmake) .btn.primary { background: var(--accent); color: var(--on-accent, #0d1020); border-color: transparent; font-weight: 600 }
 :is(.chatv, #cmake) .btn.primary:disabled { opacity: .45; cursor: default }
 #cmake .btn { height: 36px; font: 500 14px var(--sans); cursor: pointer }
+/* Browse channels: in the stream area; the composer hides while it's open. */
+#ccomp.cbrowse { display: none }
+#cstream > .cbr { width: 100%; max-width: 760px; box-sizing: border-box; margin: 0 auto auto; padding: 16px 20px 24px }
+#cbrQ { width: 100%; height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: 14px var(--sans); outline: 0 }
+.cbrf { display: flex; gap: 6px; margin: 12px 0 8px; flex-wrap: wrap }
+.cbrf .btn { height: 28px; padding: 0 12px; font-size: 13px }
+.cbrf .btn[aria-pressed="true"] { background: var(--panel2); color: var(--text, inherit); border-color: var(--accent) }
+.cbrl { list-style: none; margin: 0; padding: 0 }
+.cbrr { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); min-height: 56px }
+.cbro { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 8px 6px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 6px }
+.cbro:is(:hover, :focus-visible) { background: var(--panel2) }
+.cbro .cn { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.cbrp { font-size: 12px; font-weight: 400; color: var(--dim) }
+.cbrd { font-size: 13px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.cbrm { flex: none; font-size: 13px; color: var(--dim) }
+.cbrj { flex: none; display: inline-flex; align-items: center; gap: 4px; min-width: 64px; font-size: 13px; color: var(--dim) }
+.cbrj svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8 }
+.cbrr .btn[data-join] { flex: none; min-width: 64px; height: 30px }
+.cbrl .cnone { margin: 16px 6px }
+@media (max-width: 760px) { #cstream > .cbr { padding: 12px 12px 20px } .cbrr { gap: 8px } }
+@media (pointer: coarse) { .cbrf .btn, .cbrr .btn[data-join], #cbrQ { min-height: 44px } }
