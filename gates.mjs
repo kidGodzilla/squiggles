@@ -15,17 +15,20 @@ const within = (f, d) => f === d || f.startsWith(d.endsWith(path.sep) ? d : d + 
 const sameFile = (a, b) => { try { const x = fs.statSync(a), y = fs.statSync(b); return x.dev === y.dev && x.ino === y.ino; } catch { return false; } };
 // The data folder's own files (config, people, board, the passcode hash) and backups/ (copies of them) stay off the screen.
 // Its folders keep their own rules: journals and transcripts go through the peer gate, files/ and research/ show.
-// A hard link elsewhere to one of its top-level files is that file, so it's matched by device and inode.
+// A hard link has no target to check: it could be a backup, a key or a secret under any name, so only files/ and research/ show one.
+const HARD = 'A hard-linked file shows only from the files or research folder: name and path checks can\'t see where its other links point';
+function hardLinked(file, dir) {
+  try { const st = fs.statSync(file); if (!st.isFile() || st.nlink < 2) return false; } catch { return false; }
+  return !(dir && ['files', 'research'].some((s) => within(folded(file), folded(path.join(dir, s)))));
+}
+
 function dataRefusal(file, dir, config) {
   const f = folded(file);
   if (config && (f === folded(config) || sameFile(file, config))) return 'room.json stays off the screen';
-  if (!dir) return '';
-  const d = folded(dir), rel = within(f, d) ? f.slice(d.length).replace(/^[\\/]+/, '') : null;
+  const d = dir ? folded(dir) : '', rel = d && within(f, d) ? f.slice(d.length).replace(/^[\\/]+/, '') : null;
   if (rel !== null && (rel === '' || rel === 'backups' || rel.startsWith(`backups${path.sep}`) || !rel.includes(path.sep)))
     return 'The data folder\'s own files stay off the screen';
-  let top = [];
-  try { if (fs.statSync(file).nlink > 1) top = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(dir, e.name)); } catch {}
-  return top.some((t) => sameFile(file, t)) ? 'That file is a link into the data folder, which stays off the screen' : '';
+  return hardLinked(file, dir) ? HARD : '';
 }
 
 export function sender({ caller = '', page = false, human, people = [] } = {}) {
