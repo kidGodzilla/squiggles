@@ -5,6 +5,8 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 ## 0.1.2 (unreleased)
 
 ### Security
+- With private rules on, non-Claude squiggles can't capture this Mac's screen. That covers the screen capture commands, the helper app by name or glob, and `screencapture`. With a private folder or machine, `runs/screens` is private too.
+- Only Claude squiggles, and only on a Claude squiggle's screen, can start a live window. Only pages and Claude squiggles can read its frames.
 - In a repo holding a private folder, git history checks read aliases, `GIT_DIR` and `GIT_WORK_TREE`, and flags from xargs or a substitution. Subcommands not on a reviewed list, such as `range-diff`, `worktree add` and `clone`, are refused.
 - The publish check also refuses `git push` reached through a shell function, a subcommand or program built by substitution, or an alias already in git config or written into a config file.
 - A private squiggle's live events and reactions reach only it and the lead. A reaction must land on a real message, and names a person only from their unlocked page. Wrong passcodes from scripts with browser headers count against the scripts' limit, not the page's.
@@ -101,6 +103,10 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - The private-data fence refuses a script fed in by xargs (`xargs sh`, `xargs -I{} sh -c '{} box'`), reads xargs flags clustered ahead of the mark (`-0I{}`), and stays fast on a long run of `function` words, so a slow check can't fail open.
 
 ### Added
+- `screen status|allow|windows|capture` reads this Mac's windows through a small ScreenCaptureKit helper app. Only `allow` shows the macOS prompt. A locked Mac says so instead of returning a blank picture. Captures go after 24 h.
+- `screen window <app>|--display` pins one window's picture on the shared screen. The whole display is shared only when named. `--live 2m` keeps the window live, with a new frame every 3 s while the page shows it, for up to 10 minutes.
+- `screen annotate <picture> --ring n,x,y` draws numbered blue rings on a copy and shows it on the shared screen.
+- `tell --pin x,y` marks spots on the picture on a squiggle's shared screen. The pins and the picture go to the squiggle together.
 - Squiggles sharing a checkout commit only their own work: a pre-commit check refuses staged lines that were already uncommitted when the turn started, or that another squiggle wrote during it, with Edit, Write or Bash (sed, heredocs, scripts). When two squiggles' Bash calls overlap in one checkout, neither is credited. Installed only in repos with no hooks of their own.
 - Stuck work: `stuck`, the Tasks tab's Stuck filter and the lead's wakes list what stopped moving, oldest first: blocked, waiting, doing or review notes with no status change, week-old todos a person asked for, steps around a review that sit, parents whose parts all finished, and notes whose owner is paused.
 - Burn mode (Settings, Room, or `burn on|off`): Claude squiggles that wake hourly or more often start again as soon as a turn ends, skipping the stagger, the quiet skip and the pre-check. Turns at once still applies. The page or the lead turns it on.
