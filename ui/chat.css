@@ -90,6 +90,8 @@
 @keyframes cin { from { opacity: 0; transform: translate(-50%, 6px) } }
 
 #ccomp { flex: none; padding: 0 20px 16px }
+/* The 1:1's waiting bar and activity line, set to the composer's edges (t5725). */
+#cwait { margin: 0 20px 6px } #cwait[hidden] { display: none } #cact { flex: none; padding: 0 22px 6px }
 #cask { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-size: 14px }
 #cask[hidden] { display: none }
 #cask span { margin-right: 4px }
@@ -112,7 +114,7 @@
   .chatv:not(.open) .cmain { display: none }
   .cvback { display: grid; place-items: center; width: 44px; height: 44px; margin-left: -12px; background: none; border: 0 }
   .cvhead { padding: 0 12px } .cm { padding: 2px 12px } .cst { padding-left: 58px; padding-right: 12px } .cfold > .cmore { margin-left: 58px }
-  #ccomp { padding: 0 12px calc(10px + env(safe-area-inset-bottom)) }
+  #ccomp { padding: 0 12px calc(10px + env(safe-area-inset-bottom)) } #cwait { margin: 0 12px 6px } #cact { padding: 0 14px 6px }
   #csub .sw { display: none } #csub .sn { display: inline }
 }
 @media (prefers-reduced-motion: reduce) { .chatv *, .chatv *::before { transition: none !important; animation: none !important } }

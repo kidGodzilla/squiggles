@@ -7,14 +7,20 @@ function rvWaiting(id) {
   const lead = S.sq[id]?.lead, mine = (x) => lead || x.by === id;
   return { picks: PICK.list.filter(mine).length, asks: ASK.list.filter(mine).length, watches: RV.watches.filter(mine).length };
 }
-function paintWaitBar(cw) {
-  const { picks, asks, watches } = rvWaiting(cw.dataset.id), n = picks + asks + watches;
-  let el = cw.querySelector(':scope > .waitbar');
-  if (!n) return el?.remove();
-  if (!el) { el = document.createElement('button'); el.type = 'button'; el.className = 'waitbar'; cw.querySelector(':scope > .act')?.before(el); }
+// One bar for the 1:1 and Chat: the markup comes from here, each view only places it.
+function waitBarHtml(id) {
+  const { picks, asks, watches } = rvWaiting(id), n = picks + asks + watches;
+  if (!n) return '';
   const parts = [picks && `${picks} pick${picks > 1 ? 's' : ''}`, asks && `${asks} ask${asks > 1 ? 's' : ''}`, watches && `${watches} watch${watches > 1 ? 'es' : ''}`].filter(Boolean).join(', ');
-  const html = `<span>${n} waiting for you: ${parts}</span><b>Review</b>`;
-  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+  return `<span>${n} waiting for you: ${parts}</span><b>Review</b>`;
+}
+function setWaitBar(el, html) { if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } }
+function paintWaitBar(cw) {
+  const html = waitBarHtml(cw.dataset.id);
+  let el = cw.querySelector(':scope > .waitbar');
+  if (!html) return el?.remove();
+  if (!el) { el = document.createElement('button'); el.type = 'button'; el.className = 'waitbar'; cw.querySelector(':scope > .act')?.before(el); }
+  setWaitBar(el, html);
 }
 const watchEvery = (w) => `every ${Math.round(w.every / 6e4)} min${w.timeout ? `, up to ${Math.round(w.timeout / 6e4) || 1} min a run` : ''}`;
 function watchCard(w) {
@@ -47,7 +53,7 @@ function paintReview() {
   const n = al.length + p.length + a.length + wa.length;
   document.querySelectorAll('[data-view="merge"]').forEach((b) => { b.innerHTML = `Review${n ? ` <b class="tn">${n}</b>` : ''}`; });
 }
-function paintApprovals() { paintReview(); document.querySelectorAll('.cw').forEach(paintWaitBar); }
+function paintApprovals() { paintReview(); document.querySelectorAll('.cw').forEach(paintWaitBar); window.paintChatLive?.(); }
 async function loadBlocked() {
   const l = await api('/needs').catch(() => null); if (!Array.isArray(l)) return;
   RV.blocked = l.filter((n) => n.kind === 'blocked'); RV.alerts = l.filter((n) => n.kind === 'alert'); RV.watches = l.filter((n) => n.kind === 'watch'); paintApprovals();

@@ -77,7 +77,8 @@ function paintHead() {
   else if (id.startsWith('goal:')) { const g = goalOf(id), o = (g?.owner && S.sq[g.owner]?.name) || 'the lead'; sub = [`Goes to ${o} unless you @name someone`, g?.due && `due ${new Date(g.due + 'T12:00').toLocaleDateString([], { day: 'numeric', month: 'short' })}`].filter(Boolean).join(' · '); short = `Posts go to ${o}`; btn = 'Open goal'; }
   else {
     const sid = id === 'lead' ? leadId() : id.slice(3), s = S.sq[sid];
-    if (s) { sub = s.status === 'working' ? `${s.name} is working…` : [s.lead ? 'Lead' : s.role, chRow(id)?.status || s.status].filter(Boolean).join(' · '); btn = 'Open 1:1'; }
+    // The 1:1 header's words (t5725): Paused, status word or Here, then the note while not idle.
+    if (s) { const st = s.status || 'idle'; sub = (s.paused ? 'Paused' : statusWord(s, st) || 'Here') + (s.note && st !== 'idle' ? ` · ${s.note}` : ''); short = sub.length > 40 ? (s.paused ? 'Paused' : statusWord(s, st) || 'Here') : ''; btn = 'Open 1:1'; }
     else sub = 'Person';
   }
   $('#csub').innerHTML = short ? `<span class="sw">${esc(sub)}</span><span class="sn">${esc(short)}</span>` : esc(sub); $('#copen').hidden = !btn; $('#copen').textContent = btn;
@@ -167,6 +168,9 @@ function paintStream(keep) {
   if (!keep) { const s = C.scroll[id]; el.scrollTop = s == null ? el.scrollHeight : s === -1 ? el.scrollHeight : s; }
   else if (stick) el.scrollTop = el.scrollHeight;
   else { el.scrollTop = el.scrollHeight - before; const n = (msgs?.length || 0) - oldN; if (n > 0) newPill(n); }
+  // An image that loads late grows the stream: re-pin if the reader was at the bottom (the 1:1 does the same, t5725).
+  C.stuck = atBottom(el);
+  for (const i of el.querySelectorAll('img')) if (!i.complete) i.addEventListener('load', () => { if (C.stuck) el.scrollTop = el.scrollHeight; }, { once: true });
 }
 function newPill(n) { C.fresh += n; const b = $('#cnew'); b.textContent = `${C.fresh} new message${C.fresh === 1 ? '' : 's'} ↓`; b.hidden = false; }
 async function loadStream(id = C.ch) {
@@ -190,7 +194,7 @@ function chatOpen(id, nav) {
   const changed = C.ch !== id; C.ch = id; cset(CK.ch, id); C.fresh = 0; $('#cnew').hidden = true;
   $('#chatView').classList.add('open');
   if (changed) { const ta = $('#cta'); ta.value = C.drafts[id] || ''; ta.placeholder = placeholder(id); grow(ta); hideAsk(); C.shown = ''; paintStream(false); }
-  paintList(); paintHead(); loadStream(id);
+  paintList(); paintHead(); paintChatLive(); loadStream(id);
   if (nav !== 'none' && B.view === 'chat') syncUrl();
   if (matchMedia('(pointer: fine)').matches && changed) $('#cta').focus({ preventScroll: true });
 }
@@ -225,6 +229,7 @@ function chatBuild() {
   $('#chatView').innerHTML = `<aside class="csb" aria-label="Channels"><div class="cjw"><input id="cjump" type="search" placeholder="Jump to…" aria-label="Jump to a channel or person" autocomplete="off"><kbd aria-hidden="true">⌘K</kbd></div><nav id="clist"></nav></aside>
   <section class="cmain" aria-labelledby="cname"><header class="cvhead"><button type="button" class="cvback" aria-label="All channels" title="All channels"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button><div class="cht"><h2 id="cname"></h2><div id="csub"></div></div><button type="button" id="copen" class="btn" hidden></button></header>
   <div id="cstream" role="log" aria-live="polite" aria-labelledby="cname" tabindex="-1"></div><button type="button" id="cnew" hidden></button>
+  <button type="button" class="waitbar" id="cwait" hidden></button><div class="act" id="cact" aria-live="polite"></div>
   <form id="ccomp" autocomplete="off"><div id="cask" role="alert" hidden></div><div class="cbox"><textarea id="cta" rows="1" aria-label="Message"></textarea><button type="submit" class="csend" aria-label="Send" title="Send (Enter)"><svg viewBox="0 0 16 16"><path d="M2.5 8h10M8.5 4l4 4-4 4"/></svg></button></div></form></section>`;
   const v = $('#chatView'), ta = $('#cta'), st = $('#cstream');
   $('#clist').onclick = (e) => { const r = e.target.closest('[data-ch]'); if (r) return chatOpen(r.dataset.ch); const h = e.target.closest('.csh'); if (h) { const k = h.parentNode.dataset.sec; C.fold[k] = !C.fold[k]; cset(CK.fold, C.fold); paintList(); } };
@@ -236,7 +241,7 @@ function chatBuild() {
   };
   $('#copen').onclick = () => { const id = C.ch; if (id.startsWith('goal:')) { B.gq = goalOf(id)?.title || ''; $('#gq').value = B.gq; setView('goals'); } else if (id === 'lead') setView('lead'); else if (S.sq[id.slice(3)]) setView('one', id.slice(3)); };
   v.querySelector('.cvback').onclick = () => { v.classList.remove('open'); $('#cjump').focus({ preventScroll: true }); };
-  st.onscroll = () => { if (atBottom(st)) { C.fresh = 0; $('#cnew').hidden = true; } };
+  st.onscroll = () => { C.stuck = atBottom(st); if (C.stuck) { C.fresh = 0; $('#cnew').hidden = true; } };
   st.onclick = (e) => {
     const f = e.target.closest('.cmore'); if (f) { const box = f.nextElementSibling, open = box.hidden; box.hidden = !open; f.parentNode.classList.toggle('open', open); f.textContent = open ? (f.parentNode.dataset.t ? f.parentNode.dataset.t : 'Hide status lines') : f.parentNode.dataset.t || `Show ${box.children.length} status lines`; return; }
     const r = e.target.closest('.cretry'); if (r) { const p = C.pending.find((x) => x.pid === r.dataset.p); if (p) post(p); }
@@ -259,6 +264,19 @@ window.addEventListener('keydown', (e) => {
 window.onChatEv = (id, ev) => {
   if (B.view !== 'chat' || !C.ch) return;
   if (['user', 'say', 'end'].includes(ev.k)) streamSoon(); // other channels refresh when opened
-  if (ev.k === 'end' || ev.k === 'status') { listSoon(); paintHead(); }
+  if (ev.k === 'end' || ev.k === 'status' || ev.k === 'state') { listSoon(); paintHead(); }
+  if (agentOf(C.ch) !== id) return;
+  // The 1:1's activity line (room.js setAct): what the squiggle is doing right now, cleared when it stops.
+  if (ev.k === 'tool') $('#cact').textContent = `${S.sq[id].name} is ${ACT[ev.kind](ev)}…`;
+  else if (ev.k === 'state' && ev.status !== 'working') $('#cact').textContent = '';
 };
+// Waiting bar and activity line for a squiggle's channel, the same as its 1:1 (t5725).
+function paintChatLive() {
+  const bar = $('#cwait'), act = $('#cact'); if (!bar || typeof waitBarHtml !== 'function') return; // review.js loads later; its first paintApprovals repaints this
+  const sid = agentOf(C.ch), html = sid ? waitBarHtml(sid) : '';
+  bar.hidden = !html; setWaitBar(bar, html);
+  if (!sid) act.textContent = ''; else if (act.dataset.ch !== sid) act.textContent = document.querySelector(`#cw-${CSS.escape(sid)} .act`)?.textContent || '';
+  act.dataset.ch = sid || '';
+}
+window.paintChatLive = paintChatLive;
 window.onChatBoard = () => { if (B.view === 'chat') { listSoon(); linkTasks($('#cstream')); } };
