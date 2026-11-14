@@ -181,6 +181,7 @@ function streamHtml(msgs) {
     if (dayKey(t) !== day) { day = dayKey(t); out.push(`<div class="cday" role="separator"><span>${dayName(t)}</span></div>`); prev = null; }
     if (m.fold) { out.push(foldHtml(m)); prev = null; continue; }
     if (m.kind === 'cleared') { out.push(`<p class="cempty ccleared">${esc(m.text)}</p>`); prev = null; continue; }
+    if (m.kind === 'system') { out.push(`<div class="cst croom"><span class="cstn">${esc(m.text)} <time datetime="${new Date(t).toISOString()}" title="${fullDate(t)}">${hm(t)}</time></span></div>`); prev = null; continue; } // "Sam created #x"
     if (quiet(m)) {
       let j = i; while (j + 1 < msgs.length && quiet(msgs[j + 1]) && dayKey(tsOf(msgs[j + 1].ts)) === day) j++;
       if (j - i >= 2) { out.push(`<div class="cfold"><button type="button" class="cmore">Show ${j - i + 1} status lines</button><div hidden>${msgs.slice(i, j + 1).map(statusHtml).join('')}</div></div>`); i = j; prev = null; continue; }

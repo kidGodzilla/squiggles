@@ -44,6 +44,7 @@ import { createChatLists, seedList, shapeFor, LIST_OPS } from './chat-lists.mjs'
 import { channels as chatChannels, streamFor as chatStream, route as chatRoute, channelId as chatId } from './chat.mjs';
 import { dataDir, loadConfig, providerFor, tempWorkspace, CODEX_MODELS } from './config.mjs';
 import { migrate } from './migrate.mjs';
+import { createChatRooms } from './chat-rooms.mjs';
 import { createSchedule, wakeToken, stampWake, parseWakes, wakeDue } from './schedule.mjs';
 import { makeGuard, tailnetName } from './guard.mjs';
 import { makePasscode } from './passcode.mjs';
@@ -221,6 +222,7 @@ const unstale = (id, text) => {
 const files = createFiles({ root: DATA, extra: Object.fromEntries(Object.entries(CONFIG.fileSources || {}).map(([k, v]) => [k, tilde(v)])), tasks: () => { try { return board.view(); } catch { return []; } } });
 // Each person's Chat sidebar: first read seeds from their last 14 days of posts.
 const chatLists = createChatLists(DATA, (h) => seedList(h, { squiggles: listSquiggles().map((x) => ({ id: x.id, lead: !!x.lead })), events: (id) => tailEvents(id, 5000) }));
+const chatRooms = createChatRooms(DATA); // channels people make
 function chatListsChanged() { const line = `data: ${JSON.stringify({ id: '*board', ev: { k: 'chatlists' } })}\n\n`; for (const res of clients) res.write(line); }
 // Awake squiggles: while one with awake: true is working, caffeinate keeps the display on and the Mac from idle sleep or locking.
 // -w ties it to this server, so a crash can't leave the Mac awake for good.
@@ -659,7 +661,7 @@ function cursorTurn(s, prompt) {
 }
 // from 'owner' means a person on the page; human says which one (humans.json), and the squiggle reads 'From <name>: '.
 // ch: the Chat channel a post came from ('team', 'goal:<id>', ...), kept on the shown line so the channel can read it back.
-function send(id, text, from = 'owner', { replay = false, human, images = [], asker, slot = false, ch } = {}) {
+function send(id, text, from = 'owner', { replay = false, human, images = [], asker, slot = false, ch, context = '' } = {}) {
   const s = loadSquiggle(id);
   if (!s) throw new Error(`no squiggle ${id}`);
   const r = R(id);
@@ -676,7 +678,7 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
   // A pending restart waits for everyone to be idle; new turns would starve it (a report wakes the lead, the lead wakes someone).
   // So a turn that would start now is held in state and sent after the restart. Messages to a squiggle mid-turn still go through.
   if (restartPending && r.status !== 'working' && hold.holding()) {
-    r.lastWake = now(); (persisted['*held'] ||= []).push({ id, text: raw, from, human, images, ch }); saveState();
+    r.lastWake = now(); (persisted['*held'] ||= []).push({ id, text: raw, from, human, images, ch, ...(context && { context }) }); saveState();
     if (from === 'owner') { clearTimeout(hold.t); hold.t = setTimeout(capHold, hold.held()); }
     emit(id, { k: 'user', text, from, ...(human && { human }), ...(images.length && { imgs: images.map((f) => `/files/${f}`) }), ...(ch && { ch }) }); emit(id, { k: 'log', text: 'held until the restart' });
     setTimeout(maybeRestart, 500); return;
@@ -685,7 +687,7 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
   if (!slot && r.status !== 'working' && !s.lead && from !== 'owner') {
     const key = slotKey(providerOf(s)), max = limitOf(roomCfg(), key), busy = slotsBusy(key);
     if (max && busy >= max) {
-      enqueue(persisted['*slots'] ||= [], { id, key, rank: rankOf(from, listSquiggles().find((x) => x.lead)?.id), at: Date.now(), text: raw, from, human, images, asker, ch });
+      enqueue(persisted['*slots'] ||= [], { id, key, rank: rankOf(from, listSquiggles().find((x) => x.lead)?.id), at: Date.now(), text: raw, from, human, images, asker, ch, ...(context && { context }) });
       if (!replay) emit(id, { k: 'user', text, from, ...(human && { human }), ...(images.length && { imgs: images.map((f) => `/files/${f}`) }), ...(ch && { ch }) });
       emit(id, { k: 'log', text: `waiting for a ${key} slot (${busy} of ${max} busy)` });
       setStatus(id, r.status, `waiting for a ${key} slot`); broadcast('*room', { k: 'room', action: 'slots' });
@@ -694,7 +696,8 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
   }
   const who = from === 'owner' && (humans.all().find((h) => h.id === (human || 'owner')) || { id: human, name: human });
   const leadId = listSquiggles().find((x) => x.lead)?.id, peer = from === 'terminal' ? 'a terminal or detached process' : loadSquiggle(from)?.name;
-  let content = labelled(text, { from, who: who?.name, leadId, name: peer }) + (images.length ? `\n\n(Attached: ${images.map((f) => path.join(FILES, f)).join(', ')})` : '');
+  // context: what the squiggle reads beside the message, not shown in its chat (a channel's last lines).
+  let content = labelled(text, { from, who: who?.name, leadId, name: peer }) + context + (images.length ? `\n\n(Attached: ${images.map((f) => path.join(FILES, f)).join(', ')})` : '');
   const shown = { k: 'user', text, from, ...(who && { human: who.id }), ...(images.length && { imgs: images.map((f) => `/files/${f}`) }), ...(ch && { ch }) };
   // Mid-turn: the owner hears at once that it landed, and the squiggle answers it before carrying on.
   const midTurn = () => {
@@ -1069,7 +1072,7 @@ function quitNow() {
 function releaseHeld() {
   const held = persisted['*held'] || []; delete persisted['*held']; saveState();
   const leadId = listSquiggles().find((x) => x.lead)?.id;
-  for (const h of held) try { const lines = h.id === leadId && h.from === 'harness' && reportLines(h.text, USER); if (lines) { inbox.push(...lines); flushInbox(); continue; } send(h.id, h.text, h.from, { replay: true, human: h.human, images: h.images || [] }); } catch (e) { console.error('held', h.id, e.message); }
+  for (const h of held) try { const lines = h.id === leadId && h.from === 'harness' && reportLines(h.text, USER); if (lines) { inbox.push(...lines); flushInbox(); continue; } send(h.id, h.text, h.from, { replay: true, human: h.human, images: h.images || [], ch: h.ch, context: h.context || '' }); } catch (e) { console.error('held', h.id, e.message); }
 }
 setTimeout(() => {
   releaseHeld(); flushInbox();
@@ -1104,7 +1107,7 @@ function drainSlots() {
     limit: (key) => limitOf(cfg, key), busy: slotsBusy,
     keyOf: (e) => { const s = loadSquiggle(e.id); return s && slotKey(providerOf(s)); },
     gone: (e) => { const s = loadSquiggle(e.id); return !s || (s.paused && e.from === 'harness'); },
-    start: (e) => { saveState(); try { send(e.id, e.text, e.from, { replay: true, slot: true, human: e.human, images: e.images || [], asker: e.asker }); } catch (err) { console.error('slot', e.id, err.message); } },
+    start: (e) => { saveState(); try { send(e.id, e.text, e.from, { replay: true, slot: true, human: e.human, images: e.images || [], asker: e.asker, ch: e.ch, context: e.context || '' }); } catch (err) { console.error('slot', e.id, err.message); } },
   });
   if (!line.length) delete persisted['*slots'];
   if (started.length || line.length !== n) { saveState(); broadcast('*room', { k: 'room', action: 'slots' }); }
@@ -1549,8 +1552,9 @@ async function callerSquiggle(req) {
   return (await callerChain(req)).map((p) => procs.get(p)).find(Boolean) || '';
 }
 // Who a route's request is: the process tree first, then a person's page, never `from` or `human` in the body.
-async function whoSent(req, human) {
-  const caller = await callerSquiggle(req);
+// caller: pass one already found, to skip a second process-tree walk.
+async function whoSent(req, human, caller) {
+  caller ??= await callerSquiggle(req);
   return { caller, ...sender({ caller, page: await pass.page(req), human, people: humans.all() }) };
 }
 // Reactions in a private chat are its own and the lead's, like its transcript. Keys are `chat:ts`.
@@ -1791,31 +1795,75 @@ const server = http.createServer(async (req, res) => {
       const c = await callerSquiggle(req), lead = !!(c && loadSquiggle(c)?.lead), all = listSquiggles().map(view);
       const visible = (id) => !peerRefusal({ owner: id, closed: all.find((x) => x.id === id)?.private === true, caller: c, lead });
       const seen = all.filter((x) => visible(x.id)), goals = board.goals().active || [], ctx = { goals, squiggles: seen, humans: humans.all() };
-      const listOf = async (h) => (await whoSent(req, h)).human || 'owner'; // whose sidebar
+      // whoSent, with the caller already found above: one process-tree walk per request.
+      const sent = (h) => whoSent(req, h, c);
+      const listOf = async (h) => (await sent(h)).human || 'owner'; // whose sidebar
+      // Custom channels: a squiggle sees and acts as itself, anyone else as the person whose list it is.
+      const actor = async (h) => c || await listOf(h);
+      const nameOf = (id) => humans.all().find((h) => h.id === id)?.name || all.find((x) => x.id === id)?.name || id;
+      const peopleIds = new Set(humans.all().map((h) => h.id).concat('owner'));
+      const roomsFor = (who) => chatRooms.list(who);
+      const idOf = (s, who) => chatId(s, goals, roomsFor(who));
+      const seeRoom = (ch, who) => { const r = chatRooms.get(ch); if (!r || !chatRooms.canSee(r, who)) throw new Error(`no channel ${ch.replace(/^ch:/, '#')}`); return r; };
       try {
         if (url.pathname === '/api/chat/channels' && req.method === 'GET') {
-          const all2 = chatChannels(ctx);
-          return json(res, url.searchParams.get('all') ? all2 : shapeFor(all2, chatLists.get(await listOf(url.searchParams.get('human')))));
+          const h = url.searchParams.get('human'), who = await actor(h), all2 = chatChannels({ ...ctx, rooms: roomsFor(who) });
+          return json(res, url.searchParams.get('all') ? all2 : shapeFor(all2, chatLists.get(await listOf(h))));
         }
         if (url.pathname === '/api/chat/list' && req.method === 'POST') {
           const b = await body(req, res); if (!LIST_OPS.includes(b.op)) return json(res, { error: `op is one of ${LIST_OPS.join(', ')}` }, 400);
-          const l = chatLists.op(await listOf(b.human), b.op, chatId(b.ch, goals)); chatListsChanged(); return json(res, l);
+          const who = await listOf(b.human), me = await actor(b.human), ch = idOf(b.ch, me);
+          if (ch.startsWith('ch:')) { seeRoom(ch, me); if (b.op === 'join') chatRooms.join(ch, me); if (b.op === 'leave') chatRooms.leave(ch, me); }
+          const l = chatLists.op(who, b.op, ch); chatListsChanged(); return json(res, l);
         }
         if (url.pathname === '/api/chat/read' && req.method === 'GET') {
-          const ch = chatId(url.searchParams.get('ch'), goals), n = Math.min(Number(url.searchParams.get('n')) || 200, 1000);
-          return json(res, { ch, messages: chatStream(ch, { ...ctx, squiggles: all, tasks: board.view(), visible, n, events: (id) => tailEvents(id, 400) }) });
+          const who = await actor(), ch = idOf(url.searchParams.get('ch'), who), n = Math.min(Number(url.searchParams.get('n')) || 200, 1000);
+          if (ch.startsWith('ch:')) seeRoom(ch, who);
+          return json(res, { ch, messages: chatStream(ch, { ...ctx, squiggles: all, tasks: board.view(), visible, n, events: (id) => tailEvents(id, 400), roomRows: (x) => chatRooms.rows(x, n) }) });
         }
         if (url.pathname === '/api/chat/post' && req.method === 'POST') {
-          const b = await body(req, res), ch = chatId(b.ch, goals), text = String(b.text || '').trim(), imgs = Array.isArray(b.images) ? b.images.slice(0, 8) : [];
+          const b = await body(req, res), who = await actor(b.human), ch = idOf(b.ch, who), text = String(b.text || '').trim(), imgs = Array.isArray(b.images) ? b.images.slice(0, 8) : [];
           if (!text && !imgs.length) return json(res, { error: 'nothing to post' }, 400);
           const r = chatRoute(ch, text, { ...ctx, toLead: b.toLead === true });
           if (r.ask) return json(res, { ask: r.ask, error: 'No one named. Send to Lead? (post again with toLead, or @name someone)' }, 409);
-          const w = await whoSent(req, b.human);
+          const w = await sent(b.human);
           // Images are saved once and go to everyone the post wakes, as the 1:1's do.
           const images = imgs.map(saveImage);
-          for (const id of r.to.filter((x) => x !== c)) send(id, text, w.from, { human: w.human, ch, images });
+          // A custom channel keeps its own log; whoever it wakes gets its last 20 lines, since the post alone lacks the thread.
+          let context = '';
+          if (ch.startsWith('ch:')) {
+            seeRoom(ch, who);
+            const before = chatStream(ch, { ...ctx, squiggles: all, tasks: board.view(), visible, n: 20, events: (id) => tailEvents(id, 400), roomRows: (x) => chatRooms.rows(x, 20) });
+            chatRooms.join(ch, who);
+            chatRooms.post(ch, { kind: c ? 'squiggle' : 'human', id: who }, text, { imgs: images.map((f) => `/files/${f}`) });
+            if (before.length) context = `\n\n(Posted in ${ch.replace(/^ch:/, '#')}. Its last ${before.length} lines, oldest first:\n${before.map((m) => `${nameOf(m.from.id)}: ${String(m.kind === 'status' ? `${m.status.toUpperCase()} ${m.text}` : m.text).replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')}\nAnswer in the channel with: node ${ROOT}/bin/agents.mjs post ${ch.replace(/^ch:/, '#')} "<text>")`;
+            chatListsChanged();
+          }
+          for (const id of r.to.filter((x) => x !== c)) send(id, text, w.from, { human: w.human, ch, images, context });
           if (w.from === 'owner' && chatLists.touch(w.human || 'owner', ch).changed) chatListsChanged();
           return json(res, { ch, to: r.to.filter((x) => x !== c) });
+        }
+        // Make and fill channels: create, add, remove, purpose, rename, archive.
+        if (url.pathname === '/api/chat/channel' && req.method === 'POST') {
+          const b = await body(req, res), who = await actor(b.human), taken = (x) => goals.some((g) => g.id === x);
+          const ids = (l) => (Array.isArray(l) ? l : String(l || '').split(/[\s,]+/)).map((x) => String(x).replace(/^@/, '').toLowerCase()).filter(Boolean);
+          const known = (l) => { for (const x of l) if (!peopleIds.has(x) && !all.some((s) => s.id === x)) throw new Error(`no one called ${x}`); return l; };
+          const joinPeople = (ch, l) => { for (const x of l) if (peopleIds.has(x)) chatLists.op(x, 'join', ch); };
+          let out;
+          if (b.op === 'create') {
+            const m = known(ids(b.members));
+            out = chatRooms.create({ name: b.name, purpose: b.purpose, private: b.private === true, by: who, members: m, taken, nameOf });
+            joinPeople(`ch:${out.slug}`, [who, ...out.added]);
+          } else {
+            const ch = idOf(b.ch, who); if (!ch.startsWith('ch:')) throw new Error(`${b.ch || 'that'} isn't a channel people made: #team, #lead and goal channels can't be changed here`);
+            seeRoom(ch, who);
+            if (b.op === 'add') { out = chatRooms.add(ch, known(ids(b.members)), who, { nameOf }); joinPeople(ch, out.added); }
+            else if (b.op === 'remove') { const [x] = ids(b.id || b.members); out = chatRooms.remove(ch, x, who, { nameOf }); if (peopleIds.has(x)) chatLists.op(x, 'leave', ch); }
+            else if (['purpose', 'rename', 'archive'].includes(b.op)) out = chatRooms.edit(ch, who, b.op === 'rename' ? 'name' : b.op, b.value, { nameOf, taken });
+            else return json(res, { error: 'op is one of create, add, remove, purpose, rename, archive' }, 400);
+          }
+          chatListsChanged();
+          return json(res, { ch: `ch:${out.slug}`, ...out });
         }
       } catch (e) { return json(res, { error: e.message }, 400); }
       return json(res, { error: 'no such chat route' }, 404);

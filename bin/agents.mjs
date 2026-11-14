@@ -86,8 +86,25 @@ const cmds = {
   journal: () => call(`/squiggles/${a[0]}/journal`),
   // Chat view: channels lists the sidebar; read <channel> [n] prints it; post <channel> "<text>" [--lead] wakes who it routes to.
   // channels [join|leave|star|unstar|mute|unmute|open|close <channel>] [--all] [--human <id>]: your list unless --human.
+  // channels create <name> [--purpose "<text>"] [--private] [--add a,b]; channels add <#ch> <id>...; remove <#ch> <id>; purpose|rename <#ch> "<text>"; archive <#ch>
   channels: async () => {
-    const hi = a.indexOf('--human'), human = hi >= 0 ? a.splice(hi, 2)[1] : '', all = a.includes('--all'), [op, ch] = a.filter((x) => x !== '--all');
+    const hi = a.indexOf('--human'), human = hi >= 0 ? a.splice(hi, 2)[1] : '';
+    const opt = (k) => { const i = a.indexOf(`--${k}`); return i >= 0 ? a.splice(i, 2)[1] : undefined; };
+    if (['create', 'add', 'remove', 'purpose', 'rename', 'archive'].includes(a[0])) {
+      const op = a[0], h = human && { human };
+      let r;
+      if (op === 'create') {
+        const purpose = opt('purpose'), members = opt('add'), priv = a.includes('--private'), name = a.slice(1).filter((x) => x !== '--private').join(' ');
+        if (!name) throw new Error('usage: channels create <name> [--purpose "<text>"] [--private] [--add a,b]');
+        r = await call('/chat/channel', { op, name, purpose, private: priv, members, ...h });
+        return `made #${r.name}${r.private ? ' (private)' : ''}${r.added.length ? `, added ${r.added.join(', ')}` : ''}`;
+      }
+      const [, ch, ...rest] = a;
+      if (!ch || (op !== 'archive' && !rest.length)) throw new Error(`usage: channels ${op} <#channel>${op === 'archive' ? '' : op === 'add' ? ' <id>...' : op === 'remove' ? ' <id>' : ' "<text>"'}`);
+      r = await call('/chat/channel', { op, ch, ...(op === 'add' ? { members: rest } : op === 'remove' ? { id: rest[0] } : { value: rest.join(' ') }), ...h });
+      return op === 'add' ? `added ${r.added.join(', ') || 'no one new'} to #${r.name}` : `${op} #${r.name}: done, ${r.members.length} in it`;
+    }
+    const all = a.includes('--all'), [op, ch] = a.filter((x) => x !== '--all');
     if (op) {
       if (!ch) throw new Error('usage: channels join|leave|star|unstar|mute|unmute|open|close <#team|#lead|#goal|@id>');
       const l = await call('/chat/list', { op, ch, ...(human && { human }) });

@@ -164,3 +164,35 @@ test('lists: a reply to a DM reopens it for whoever wrote; a goal made on the pa
   cli('goal', 'add', 'Terminal goal');
   assert.ok(!(await get('/api/chat/channels')).channels.some((x) => x.id === 'goal:terminal-goal'), 'the terminal is no one');
 });
+
+test('custom channels: made by CLI, in both lists; plain posts wake no one, @names wake with the last lines; private stays hidden', async () => {
+  // PAGE carries the owner's session cookie from the tests above; Ann is a second person on the page.
+  await api('/api/humans', { op: 'add', name: 'Ann' }, PAGE);
+  const annList = () => get('/api/chat/channels?human=ann');
+  assert.match(cli('channels', 'create', 'Launch plan', '--purpose', 'ship it', '--add', 'ann,bob'), /made #launch-plan, added ann, bob/);
+  assert.ok((await get('/api/chat/channels')).channels.some((x) => x.id === 'ch:launch-plan'), "in the creator's list");
+  assert.ok((await annList()).channels.some((x) => x.id === 'ch:launch-plan'), "in the added person's list");
+  assert.match(cli('channels', 'create', 'team'), /#team is taken/);
+  assert.match(cli('channels', 'create', 'g1'), /#g1 is taken/);
+  const bobBefore = inbox('bob').length;
+  assert.match(cli('post', '#launch-plan', 'first plain line'), /woke no one/);
+  await sleep(500); assert.equal(inbox('bob').length, bobBefore, 'a plain post wakes nobody');
+  assert.match(cli('post', '#launch-plan', '@bob what do you think'), /woke bob/);
+  await until(() => inbox('bob').length > bobBefore, () => log.slice(-600));
+  const woke = inbox('bob').slice(bobBefore);
+  assert.match(woke, /what do you think/);
+  assert.match(woke, /Posted in #launch-plan/);
+  assert.match(woke, /first plain line/, 'the last lines go with it');
+  const read = cli('read', '#launch-plan');
+  assert.match(read, /created #launch-plan/); assert.match(read, /first plain line/);
+  // Private: the owner and Bob only. Ann can't see it, read it or post in it.
+  assert.match(cli('channels', 'create', 'Secret room', '--private', '--add', 'bob'), /made #secret-room \(private\), added bob/);
+  assert.ok(!(await get('/api/chat/channels?all=1&human=ann')).channels.some((x) => x.id === 'ch:secret-room'), 'hidden from a non-member');
+  assert.ok((await get('/api/chat/channels?all=1')).channels.some((x) => x.id === 'ch:secret-room'), 'the owner sees it');
+  const r = await api('/api/chat/post', { ch: 'ch:secret-room', text: 'let me in', human: 'ann' }, PAGE);
+  assert.notEqual(r.status, 200);
+  // Rename keeps the id; archive makes it read-only.
+  assert.match(cli('channels', 'rename', '#launch-plan', 'Launch'), /rename #launch: done/);
+  assert.match(cli('channels', 'archive', '#launch-plan'), /archive #launch: done/);
+  assert.match(cli('post', '#launch-plan', 'too late'), /archived/);
+});
