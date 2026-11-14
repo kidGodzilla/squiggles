@@ -86,15 +86,44 @@ function turns(events) {
 }
 
 // Which goal a turn is about: its channel tag, else the first task id in the wake text, else the squiggle's only active goal.
-export function turnGoal(start, sqId, { tasks = [], goals = [] } = {}) {
+// byId (task id to task) and mine (the squiggle's active goals) are optional: callers going over many turns build them once.
+export function turnGoal(start, sqId, { tasks = [], goals = [], byId, mine } = {}) {
   if (start?.ch?.startsWith('goal:')) return start.ch.slice(5);
   if (start?.ch) return null;
   const ids = new Set(goals.map((g) => g.id));
   for (const m of String(start?.text || '').matchAll(/\bt(\d+)\b/g)) {
-    const t = tasks.find((x) => x.id === `t${m[1]}`); if (t?.goal && ids.has(t.goal)) return t.goal;
+    const t = byId ? byId.get(`t${m[1]}`) : tasks.find((x) => x.id === `t${m[1]}`); if (t?.goal && ids.has(t.goal)) return t.goal;
   }
-  const mine = goals.filter((g) => g.owner === sqId || tasks.some((t) => t.goal === g.id && t.owner === sqId && t.status !== 'done'));
+  mine ??= myGoals(sqId, goals, tasks);
   return mine.length === 1 ? mine[0].id : null;
+}
+const myGoals = (sqId, goals, tasks) => goals.filter((g) => g.owner === sqId || tasks.some((t) => t.goal === g.id && t.owner === sqId && t.status !== 'done'));
+
+// Every line of one squiggle's turns that a shared channel shows (#team, a goal, a custom channel), with that channel.
+// A turn's channel is its tag, else its goal; a post tagged for a channel mid-turn belongs to that channel instead.
+// dup: a human post, shown once per channel however many squiggles it woke.
+function* sharedLines(id, evs, { tasks = [], goals = [], byId }) {
+  let mine;
+  for (const t of turns(evs)) {
+    if (!t.start) continue;
+    let home = t.start.ch;
+    if (!home) { mine ??= myGoals(id, goals, tasks); const g = turnGoal(t.start, id, { tasks, goals, byId, mine }); home = g && `goal:${g}`; }
+    for (const e of t.events) {
+      const own = e !== t.start && e.k === 'user' && e.ch, ch = own ? e.ch : home;
+      if (!ch) continue;
+      const m = message(e, id); if (!m) continue;
+      if (m.from.kind === 'harness') continue; // wake prompts are the harness's, not a channel line
+      if (ch.startsWith('ch:') && e.k === 'user') continue; // the post that woke it is in the channel's log already
+      yield { ch, m, dup: (e === t.start || own) && m.from.kind === 'human' };
+    }
+  }
+}
+const at = (t) => (typeof t === 'number' ? t : Date.parse(t) || 0); // events carry epoch ms
+// A squiggle's own stream starts at its last clear, as its 1:1 does; the clear itself is the first line.
+function ownLines(id, ev) {
+  const c = ev.findLastIndex((e) => e.k === 'cleared'), cut = c < 0 ? ev : ev.slice(c + 1);
+  const out = cut.map((e) => message(e, id)).filter(Boolean);
+  return c < 0 ? out : [{ ts: ev[c].ts, room: id, kind: 'cleared', from: { kind: 'harness', id: 'harness' }, text: 'Chat cleared. It still remembers everything.' }, ...out];
 }
 
 // A channel's messages, oldest first. events(id) returns that squiggle's history; visible(id) hides private squiggles from the caller.
@@ -102,43 +131,49 @@ export function turnGoal(start, sqId, { tasks = [], goals = [] } = {}) {
 export function streamFor(ch, { events, goals = [], tasks = [], squiggles = [], visible = () => true, n = 200, roomRows = () => [] } = {}) {
   const ok = (id) => squiggles.some((s) => s.id === id) && visible(id);
   const lead = squiggles.find((s) => s.lead);
-  // A squiggle's own stream starts at its last clear, as its 1:1 does; the clear itself is the first line.
-  const from = (id) => {
-    const ev = events(id), c = ev.findLastIndex((e) => e.k === 'cleared'), cut = c < 0 ? ev : ev.slice(c + 1);
-    const out = cut.map((e) => message(e, id)).filter(Boolean);
-    return c < 0 ? out : [{ ts: ev[c].ts, room: id, kind: 'cleared', from: { kind: 'harness', id: 'harness' }, text: 'Chat cleared. It still remembers everything.' }, ...out];
-  };
   let out;
-  if (ch.startsWith('dm:')) out = ok(ch.slice(3)) ? from(ch.slice(3)) : [];
-  else if (ch === 'lead') out = lead && ok(lead.id) ? from(lead.id) : [];
+  if (ch.startsWith('dm:')) out = ok(ch.slice(3)) ? ownLines(ch.slice(3), events(ch.slice(3))) : [];
+  else if (ch === 'lead') out = lead && ok(lead.id) ? ownLines(lead.id, events(lead.id)) : [];
   else {
     const goal = ch.startsWith('goal:') ? ch.slice(5) : null;
     if (goal && !goals.some((g) => g.id === goal)) throw new Error(`no active goal ${goal}`);
     const room = ch.startsWith('ch:');
     if (!goal && !room && ch !== 'team') throw new Error(`no channel ${ch}`);
-    const seen = new Set(); out = room ? roomRows(ch).map((r) => roomMessage(r, ch)) : [];
+    const seen = new Set(), byId = new Map(tasks.map((t) => [t.id, t])); out = room ? roomRows(ch).map((r) => roomMessage(r, ch)) : [];
     for (const s of squiggles) {
       if (!ok(s.id)) continue;
-      for (const t of turns(events(s.id))) {
-        if (!t.start) continue;
-        const hit = goal ? turnGoal(t.start, s.id, { tasks, goals }) === goal : t.start.ch === ch;
-        for (const e of t.events) {
-          // A post tagged for a channel mid-turn belongs to that channel, not the turn's.
-          const own = e !== t.start && e.k === 'user' && e.ch;
-          if (own ? e.ch !== ch : !hit) continue;
-          const m = message(e, s.id); if (!m) continue;
-          if (m.from.kind === 'harness') continue; // wake prompts are the harness's, not a channel line
-          if (room && e.k === 'user') continue; // the post that woke it is in the channel's log already
-          // One post to #team wakes several squiggles: show it once.
-          if ((e === t.start || own) && m.from.kind === 'human') { const key = `${m.ts}|${m.text}`; if (seen.has(key)) continue; seen.add(key); }
-          out.push(m);
-        }
+      for (const x of sharedLines(s.id, events(s.id), { tasks, goals, byId })) {
+        if (x.ch !== ch) continue;
+        // One post to #team wakes several squiggles: show it once.
+        if (x.dup) { const key = `${x.m.ts}|${x.m.text}`; if (seen.has(key)) continue; seen.add(key); }
+        out.push(x.m);
       }
     }
   }
-  const at = (t) => (typeof t === 'number' ? t : Date.parse(t) || 0); // events carry epoch ms
   out.sort((a, b) => at(a.ts) - at(b.ts)); // DMs too: a history can be written out of order
   return out.slice(-n);
+}
+
+// Unread: for each channel in chs, the times of its newest lines that count as unread for `who`, oldest first, at most n.
+// One pass over every history, so the sidebar needn't read each channel. A line counts when someone else wrote it:
+// a squiggle's message or another person's post. Wake rows, status rows and harness lines don't.
+export function recent(chs, { events, goals = [], tasks = [], squiggles = [], visible = () => true, roomRows = () => [], who = 'james', n = 50 } = {}) {
+  const want = new Set(chs), out = Object.fromEntries(chs.map((c) => [c, []])), byId = new Map(tasks.map((t) => [t.id, t]));
+  const lead = squiggles.find((s) => s.lead), seen = new Set();
+  const counts = (m) => m.kind === 'msg' && !m.wake && (m.from.kind === 'squiggle' || (m.from.kind === 'human' && m.from.id !== who));
+  const add = (ch, m) => { if (want.has(ch) && counts(m)) out[ch].push(at(m.ts)); };
+  for (const s of squiggles) {
+    if (!visible(s.id)) continue;
+    const ev = events(s.id), own = [`dm:${s.id}`, ...(s.id === lead?.id ? ['lead'] : [])].filter((c) => want.has(c));
+    if (own.length) for (const m of ownLines(s.id, ev)) for (const c of own) add(c, m);
+    for (const x of sharedLines(s.id, ev, { tasks, goals, byId })) {
+      if (x.dup) { const key = `${x.ch}|${x.m.ts}|${x.m.text}`; if (seen.has(key)) continue; seen.add(key); }
+      add(x.ch, x.m);
+    }
+  }
+  for (const c of chs) if (c.startsWith('ch:')) for (const r of roomRows(c)) add(c, roomMessage(r, c));
+  for (const c of chs) out[c] = out[c].sort((a, b) => a - b).slice(-n);
+  return out;
 }
 
 // Who a post wakes. @names always; else a DM's squiggle, #lead's lead, a goal's owner; #team with no name asks first.

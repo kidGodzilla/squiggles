@@ -1,7 +1,7 @@
 // t5710: the Chat view's channel list, reads and post routing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { channels, streamFor, route, statusWord, channelId, turnGoal } from '../chat.mjs';
+import { channels, streamFor, route, statusWord, channelId, turnGoal, recent } from '../chat.mjs';
 
 const squiggles = [
   { id: 'lead', name: 'Lead', lead: true, status: 'idle' },
@@ -139,4 +139,21 @@ test('a squiggle stream starts at its last clear, like the 1:1', () => {
   const events = (id) => ev[id] || [];
   assert.deepEqual(streamFor('dm:ux', { events, squiggles }).map((m) => [m.kind, m.text]), [['cleared', 'Chat cleared. It still remembers everything.'], ['msg', 'new']]);
   assert.deepEqual(streamFor('lead', { events, squiggles }).map((m) => m.text), ['kept']);
+});
+
+test('unread summary: one pass gives each channel the same lines its read does, minus my posts, wakes and status rows', () => {
+  const chs = ['team', 'lead', 'goal:chat', 'goal:apps', 'dm:builder', 'dm:ux', 'dm:sec', 'ch:plan'];
+  const roomRows = (c) => (c === 'ch:plan' ? [{ ts: 1, k: 'sys', text: 'made' }, { ts: 2, k: 'post', from: { kind: 'human', id: 'ann' }, text: 'hi' }, { ts: 3, k: 'post', from: { kind: 'human', id: 'james' }, text: 'mine' }] : []);
+  const o = { events, goals, tasks, squiggles, roomRows };
+  const r = recent(chs, { ...o, who: 'james' });
+  const ms = (t) => (typeof t === 'number' ? t : Date.parse(t));
+  for (const c of chs) {
+    const want = streamFor(c, o).filter((m) => m.kind === 'msg' && !m.wake && (m.from.kind === 'squiggle' || (m.from.kind === 'human' && m.from.id !== 'james'))).map((m) => ms(m.ts));
+    assert.deepEqual(r[c], want, c);
+  }
+  assert.deepEqual(r['goal:chat'], [T(3), T(10), T(11)].map(ms)); // Thomas's post counts for James; James's own (T15) doesn't
+  assert.deepEqual(r['ch:plan'], [2]);
+  assert.deepEqual(recent(['goal:chat'], { ...o, who: 'thomas' })['goal:chat'], [T(3), T(11), T(15)].map(ms));
+  assert.deepEqual(recent(['goal:chat'], { ...o, visible: (id) => id !== 'ux' })['goal:chat'], [ms(T(3))]); // hidden squiggles' turns don't count
+  assert.equal(recent(['dm:builder'], { ...o, n: 1 })['dm:builder'].length, 1);
 });

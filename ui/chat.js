@@ -3,10 +3,39 @@
 // Cached per channel so a switch paints at once and refreshes in place; drafts and scroll kept per channel.
 // CLI: room view chat [channel], channels, read <channel> [n], post <channel> "<text>".
 const C = { list: null, ch: '', cache: new Map(), scroll: {}, fresh: 0, rt: 0, lt: 0, seq: 0, shown: '' };
-const CK = { fold: 'agents.chat.fold', ch: 'agents.chat.ch' };
+const CK = { fold: 'agents.chat.fold', ch: 'agents.chat.ch', read: 'agents.chat.read' };
 const cget = (k, d) => { try { return JSON.parse(localStorage[k] || '') ?? d; } catch { return d; } };
 const cset = (k, v) => { try { localStorage[k] = JSON.stringify(v); } catch {} };
 C.fold = cget(CK.fold, {});
+// ---------- unread ----------
+// Per browser: the time of the last line read in each channel. The list brings each channel's newest lines by
+// someone else (recent, chat.mjs); the ones after the mark are unread. A channel never marked counts from the day
+// this browser started keeping marks, so a first visit isn't a wall of counts.
+C.read = cget(CK.read, null) || { _since: Date.now() };
+if (!C.read._since) C.read._since = Date.now();
+const lastOf = (id) => { const r = C.list?.recent?.[id]; return r?.length ? r[r.length - 1] : 0; };
+const markOf = (id) => C.read[id] ?? C.read._since;
+const unreadN = (id) => (C.list?.recent?.[id] || []).filter((t) => t > markOf(id)).length;
+const countWord = (id) => { const n = unreadN(id); return n >= 50 ? '50+' : n ? String(n) : ''; };
+function markRead(id, t = lastOf(id)) {
+  if (!id || id === 'browse' || !t || markOf(id) >= t) return false;
+  C.read[id] = t; cset(CK.read, C.read); return true;
+}
+// The open channel is read while you can see it. Opening one with unread lines keeps where they start (C.nl), for
+// the New line; that line goes 3 seconds after it scrolls out of view above, or on Esc or Mark as read.
+const seeing = () => B.view === 'chat' && document.visibilityState === 'visible';
+function readOpen() {
+  if (!C.ch || C.ch === 'browse' || !C.list) return false;
+  if (C.nl?.ch !== C.ch) C.nl = { ch: C.ch, at: unreadN(C.ch) ? markOf(C.ch) : null };
+  return seeing() && markRead(C.ch);
+}
+function newGone() { clearTimeout(C.nlt); C.nlt = 0; if (C.nl) C.nl.at = null; $('#cstream .cnewl')?.remove(); }
+function newWatch(el) {
+  const line = el.querySelector('.cnewl'); if (!line || C.nlt) return;
+  if (line.getBoundingClientRect().bottom < el.getBoundingClientRect().top) C.nlt = setTimeout(newGone, 3000);
+}
+const othersLine = (m) => m.kind === 'msg' && !m.wake && !m.wakeRow && !m.state && (m.from.kind === 'squiggle' || (m.from.kind === 'human' && m.from.id !== me().id));
+function escRead() { if (!C.ch || C.ch === 'browse') return; newGone(); if (markRead(C.ch)) paintList(); }
 const MIN5 = 5 * 60e3, tsOf = (t) => (typeof t === 'number' ? t : Date.parse(t) || 0);
 const dayKey = (t) => new Date(t).toDateString();
 const hm = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -63,12 +92,13 @@ function paintList() {
 }
 function rowHtml(r) {
   const word = r.status && r.status !== 'idle' ? r.status : r.kind === 'squiggle' ? r.status : '';
-  return `<li class="cli"><button type="button" class="crow${r.id === C.ch ? ' on' : ''}${word === 'blocked' ? ' bad' : ''}${r.muted ? ' mute' : ''}" data-ch="${esc(r.id)}"${r.id === C.ch ? ' aria-current="true"' : ''}><span class="cn">${esc(r.name)}</span>${word ? `<span class="cw8">${esc(word)}</span>` : ''}${unjoined(r.id) ? '<span class="cw8">Not joined</span>' : ''}${r.muted ? '<span class="cw8">Muted</span>' : ''}</button><button type="button" class="cmore" data-more="${esc(r.id)}" title="More" aria-label="More for ${esc(r.name)}" aria-haspopup="menu" tabindex="-1">⋯</button></li>`;
+  const n = r.muted || r.id === C.ch ? '' : countWord(r.id); // muted: no count (spec section 3)
+  return `<li class="cli"><button type="button" class="crow${r.id === C.ch ? ' on' : ''}${word === 'blocked' ? ' bad' : ''}${r.muted ? ' mute' : ''}${n ? ' unread' : ''}" data-ch="${esc(r.id)}"${r.id === C.ch ? ' aria-current="true"' : ''}${n ? ` aria-label="${esc(r.name)}, ${n} unread"` : ''}><span class="cn">${esc(r.name)}</span>${n ? `<span class="ccount">${n}</span>` : ''}${word ? `<span class="cw8">${esc(word)}</span>` : ''}${unjoined(r.id) ? '<span class="cw8">Not joined</span>' : ''}${r.muted ? '<span class="cw8">Muted</span>' : ''}</button><button type="button" class="cmore" data-more="${esc(r.id)}" title="More" aria-label="More for ${esc(r.name)}" aria-haspopup="menu" tabindex="-1">⋯</button></li>`;
 }
 
 // ---------- row menus ----------
 // Right-click, Shift-F10 / the menu key on a focused row, or the row's ⋯. Items follow the row type; every one is a
-// /api/chat/list op the CLI has too (channels star|mute|leave|close ...). Mark as read waits on unread.
+// /api/chat/list op the CLI has too (channels star|mute|leave|close ...); Mark as read is this browser's.
 // Channel details and View profile open the detail panel. Create channel is makeOpen.
 const listOp = (op, ch) => api('/chat/list', { op, ch, human: me().id });
 const chatLink = (id) => `${location.origin}${location.pathname}?view=chat&ch=${encodeURIComponent(id)}`;
@@ -78,7 +108,7 @@ function menuItems(id) {
   const dm = id.startsWith('dm:'), inList = !(C.list.more?.channels || []).concat(C.list.more?.dms || []).some((x) => x.id === id);
   const star = (C.list.starred || []).some((x) => x.id === id);
   return [
-    { k: 'read', label: 'Mark as read', off: true },
+    { k: 'read', label: 'Mark as read', ...(!unreadN(id) && { off: true }) },
     inList && { k: star ? 'unstar' : 'star', label: star ? 'Unstar' : 'Star' },
     { k: r.muted ? 'unmute' : 'mute', label: r.muted ? 'Unmute' : 'Mute' },
     id.startsWith('ch:') && inList && { k: 'add', label: 'Add people…' },
@@ -128,6 +158,7 @@ async function menuDo(k, id) {
   if (k === 'details') { if (C.ch !== id) chatOpen(id); return detShow({ kind: 'channel', id }); }
   if (k === 'profile') { const w = id.slice(3); return detShow({ kind: 'profile', who: { kind: S.sq[w] ? 'squiggle' : 'human', id: w } }); }
   if (k === 'one') return setView('one', id.slice(3));
+  if (k === 'read') { markRead(id); if (id === C.ch) newGone(); return paintList(); }
   const starred = (C.list.starred || []).some((x) => x.id === id), was = C.ch === id;
   const r = await listOp(k, id); if (!r || r.error) return toast(r?.error || "Couldn't reach the room.");
   await loadChannels();
@@ -251,7 +282,8 @@ function addOpen(ch, pre = []) {
 window.chatAdd = addOpen;
 async function loadChannels() {
   const r = await api(`/chat/channels?human=${encodeURIComponent(me().id)}`); if (!r || r.error) return;
-  C.list = r; paintList(); paintHead(); paintJoin();
+  C.list = r; const fresh = C.nl?.ch !== C.ch; readOpen(); paintList(); paintHead(); paintJoin();
+  if (fresh && C.nl?.at != null) { C.shown = ''; paintStream(false); } // opened before the list came: draw its New line
   if (C.ch) $('#cta').placeholder = placeholder(C.ch); // names come with the list: '#site' becomes '#Website relaunch'
 }
 const listSoon = () => { clearTimeout(C.lt); C.lt = setTimeout(loadChannels, 800); };
@@ -301,10 +333,11 @@ const agentOf = (ch) => (ch === 'lead' ? leadId() : ch?.startsWith('dm:') && S.s
 function streamHtml(msgs) {
   const sid = agentOf(C.ch); if (sid) msgs = agentShape(msgs, sid);
   if (!msgs.length) return `<p class="cempty">${emptyLine(C.ch)}</p>`;
-  const out = []; let prev = null, day = '';
+  const out = []; let prev = null, day = '', nl = C.nl?.ch === C.ch ? C.nl.at : null;
   for (let i = 0; i < msgs.length; i++) {
     const m = msgs[i], t = tsOf(m.ts);
     if (dayKey(t) !== day) { day = dayKey(t); out.push(`<div class="cday" role="separator"><span>${dayName(t)}</span></div>`); prev = null; }
+    if (nl != null && t > nl && othersLine(m)) { out.push('<div class="cnewl" role="separator" aria-label="New messages"><span>New</span></div>'); nl = null; prev = null; } // spec section 5
     if (m.fold) { out.push(foldHtml(m)); prev = null; continue; }
     if (m.kind === 'cleared') { out.push(`<p class="cempty ccleared">${esc(m.text)}</p>`); prev = null; continue; }
     if (m.kind === 'system') { out.push(`<div class="cst croom"><span class="cstn">${esc(m.text)} <time datetime="${new Date(t).toISOString()}" title="${fullDate(t)}">${hm(t)}</time></span></div>`); prev = null; continue; } // "Sam created #x"
@@ -361,15 +394,19 @@ function paintStream(keep) {
   const el = $('#cstream'), id = C.ch, c = C.cache.get(id);
   const msgs = c ? [...c, ...csends.of(id).map(asMsg)] : null;
   const html = msgs ? streamHtml(msgs) : skeleton();
+  if (msgs && C.placed !== id) keep = false; // the first lines after the skeleton place the view as an open does (New line, saved scroll)
   if (html === C.shown && keep) return; // nothing changed: no repaint, no layout shift
   const stick = !keep || atBottom(el), before = el.scrollHeight - el.scrollTop, oldN = Number(el.dataset.n || 0);
   // Folded status runs a reader opened stay open across a refresh.
   const open = new Set([...el.querySelectorAll('.cfold.open')].map((f) => f.querySelector('.cstn')?.textContent));
   el.innerHTML = html; C.shown = html; linkTasks(el); paintChatRx(el); el.dataset.n = msgs?.length || 0; el.setAttribute('aria-busy', String(!msgs));
   el.querySelectorAll('.cfold').forEach((f) => { if (open.has(f.querySelector('.cstn')?.textContent)) { f.classList.add('open'); f.querySelector('div').hidden = false; f.querySelector('.cmore').textContent = f.dataset.t || 'Hide status lines'; } });
-  if (!keep) { const s = C.scroll[id]; el.scrollTop = s == null ? el.scrollHeight : s === -1 ? el.scrollHeight : s; }
+  const nl = !keep && el.querySelector('.cnewl');
+  if (nl) el.scrollTop += nl.getBoundingClientRect().top - el.getBoundingClientRect().top - 40; // open at the first unread line
+  else if (!keep) { const s = C.scroll[id]; el.scrollTop = s == null ? el.scrollHeight : s === -1 ? el.scrollHeight : s; }
   else if (stick) el.scrollTop = el.scrollHeight;
   else { el.scrollTop = el.scrollHeight - before; const n = (msgs?.length || 0) - oldN; if (n > 0) newPill(n); }
+  if (msgs) C.placed = id;
   // An image that loads late grows the stream: re-pin if the reader was at the bottom (the 1:1 does the same).
   C.stuck = atBottom(el);
   for (const i of el.querySelectorAll('img')) if (!i.complete) i.addEventListener('load', () => { if (C.stuck) el.scrollTop = el.scrollHeight; }, { once: true });
@@ -520,9 +557,10 @@ function chatOpen(id, nav) {
   const el = $('#cstream');
   if (C.ch && C.ch !== id) { C.scroll[C.ch] = atBottom(el) ? -1 : el.scrollTop; saveDraft(); }
   const changed = C.ch !== id; if (changed && C.det && ['thread', 'channel'].includes(C.det.kind)) detClose();
+  if (changed) { clearTimeout(C.nlt); C.nlt = 0; C.nl = null; }
   C.ch = id; cset(CK.ch, id); C.fresh = 0; $('#cnew').hidden = true;
   $('#chatView').classList.add('open');
-  if (changed) { const ta = $('#cta'); ta.value = draftGet(dkey(id)); ta.placeholder = placeholder(id); C.size(); hideAsk(); C.shown = ''; paintStream(false); }
+  if (changed) { readOpen(); const ta = $('#cta'); ta.value = draftGet(dkey(id)); ta.placeholder = placeholder(id); C.size(); hideAsk(); C.shown = ''; paintStream(false); }
   // Jump to is a way in, not a filter that sticks: opening a conversation (and coming back to Chat) empties it.
   $('#cjump').value = '';
   paintList(); paintHead(); paintJoin(); paintChatLive(); if (id === 'browse') loadBrowse(); else loadStream(id);
@@ -599,7 +637,7 @@ function chatBuild() {
   $('#cadd').onclick = () => addOpen(C.ch);
   $('#copen').onclick = () => { const id = C.ch; if (id.startsWith('goal:')) { B.gq = goalOf(id)?.title || ''; $('#gq').value = B.gq; setView('goals'); } else if (id === 'lead') setView('lead'); else if (S.sq[id.slice(3)]) setView('one', id.slice(3)); };
   v.querySelector('.cvback').onclick = () => { v.classList.remove('open'); $('#cjump').focus({ preventScroll: true }); };
-  st.onscroll = () => { C.stuck = atBottom(st); if (C.stuck) { C.fresh = 0; $('#cnew').hidden = true; } };
+  st.onscroll = () => { C.stuck = atBottom(st); if (C.stuck) { C.fresh = 0; $('#cnew').hidden = true; } newWatch(st); };
   st.onclick = (e) => {
     if (C.ch === 'browse') return browseClick(e);
     const hb = e.target.closest('.chov [data-h]'); if (hb) return barDo(hb);
@@ -624,7 +662,7 @@ function chatBuild() {
   ta.onkeydown = (e) => {
     if (MN.ta === ta && MN.el?.classList.contains('on')) return; // the @ list takes Enter, Tab and arrows
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send0(); }
-    else if (e.key === 'Escape') { if (!$('#cask').hidden) hideAsk(); else if (!detClose()) ta.blur(); } // Esc leaves the box, as it leaves the 1:1
+    else if (e.key === 'Escape') { if (!$('#cask').hidden) hideAsk(); else if (!detClose()) { ta.blur(); escRead(); } } // Esc leaves the box, as it leaves the 1:1, and marks the channel read
   };
   $('#ccomp').onsubmit = (e) => { e.preventDefault(); send0(); ta.focus(); };
 }
@@ -640,17 +678,27 @@ window.addEventListener('keydown', (e) => {
   e.preventDefault(); e.stopImmediatePropagation(); $('#chatView').classList.remove('open'); $('#cjump').focus(); $('#cjump').select();
 }, true);
 // Esc closes Detail from anywhere in Chat, unless a menu, picker or dialog has it first (they stop it).
+// With Detail shut, Esc marks the open channel read (spec section 5).
 window.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || B.view !== 'chat' || !detOpen() || document.querySelector('dialog[open], #rxpick, #cmenu')) return;
-  if (e.target.id === 'cta') return; // the composer's own Esc closes it (ta.onkeydown)
-  e.preventDefault(); detClose();
+  if (e.key !== 'Escape' || B.view !== 'chat' || document.querySelector('dialog[open], #rxpick, #cmenu')) return;
+  if (['cta', 'cjump'].includes(e.target.id) || e.defaultPrevented) return; // the composer's and Jump to's own Esc (ta.onkeydown, jump.onkeydown)
+  e.preventDefault(); if (!detOpen() || !detClose()) escRead();
 });
+// ⌥↑/⌥↓ previous or next channel in the sidebar; with ⇧, previous or next unread (spec section 5).
+window.addEventListener('keydown', (e) => {
+  if (B.view !== 'chat' || !e.altKey || e.metaKey || e.ctrlKey || !['ArrowUp', 'ArrowDown'].includes(e.key) || document.querySelector('dialog[open], #rxpick, #cmenu')) return;
+  const rows = [...document.querySelectorAll('#clist .crow')].filter((b) => b.classList.contains('on') || !e.shiftKey || b.classList.contains('unread'));
+  const i = rows.findIndex((b) => b.dataset.ch === C.ch), next = rows[e.key === 'ArrowDown' ? i + 1 : i < 0 ? rows.length - 1 : i - 1];
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (next && next.dataset.ch !== C.ch) chatOpen(next.dataset.ch); else if (e.shiftKey) toast(`No unread ${e.key === 'ArrowDown' ? 'below' : 'above'}.`);
+}, true);
+document.addEventListener('visibilitychange', () => { if (readOpen()) paintList(); });
 // Task ids in Chat open their card in Detail instead of the board's popover (polish bar 13). board.js asks first.
 window.chatTask = (a) => { if (B.view !== 'chat' || !a.closest('#chatView')) return false; detShow({ kind: 'task', id: a.dataset.tid }); return true; };
 // Live: a line in any history may belong to the open channel; status changes repaint the sidebar.
 window.onChatEv = (id, ev) => {
   if (B.view !== 'chat' || !C.ch) return;
-  if (['user', 'say', 'end'].includes(ev.k)) streamSoon(); // other channels refresh when opened
+  if (['user', 'say', 'end'].includes(ev.k)) { streamSoon(); listSoon(); } // other channels refresh when opened; their counts now
   if (ev.k === 'end' || ev.k === 'status' || ev.k === 'state') { listSoon(); paintHead(); }
   if (agentOf(C.ch) !== id) return;
   // The 1:1's activity line (room.js setAct): what the squiggle is doing right now, cleared when it stops.

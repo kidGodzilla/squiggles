@@ -41,7 +41,7 @@ import { createMeetings, local, markPast, meetingNotes, parseWhen } from './meet
 import { createInbox } from './inbox.mjs';
 import { createHumans } from './humans.mjs';
 import { createChatLists, seedList, shapeFor, LIST_OPS } from './chat-lists.mjs';
-import { channels as chatChannels, browse as chatBrowse, streamFor as chatStream, route as chatRoute, channelId as chatId } from './chat.mjs';
+import { channels as chatChannels, browse as chatBrowse, streamFor as chatStream, route as chatRoute, channelId as chatId, recent as chatRecent } from './chat.mjs';
 import { dataDir, loadConfig, providerFor, tempWorkspace, CODEX_MODELS } from './config.mjs';
 import { migrate } from './migrate.mjs';
 import { createChatRooms } from './chat-rooms.mjs';
@@ -1530,9 +1530,28 @@ const view = (s) => {
   const { proc, caff, cx, cxThread, cxLast, sig, ...r } = R(s.id);
   return { ...s, ...r, alwaysWakes: alwaysWakes(s), compactAt: compactAt(s), voice: voiceFor(s.id), charter: readText(path.join(sqDir(s.id), 'charter.md')) };
 };
+// A history's last TAIL_KEEP events, kept parsed and topped up from the bytes appended since: Chat's sidebar
+// reads every history on each list load, and re-reading whole files took seconds. Any other change rereads the file.
+const TAIL_KEEP = 5000, tails = new Map();
+function tailParsed(id) {
+  const file = path.join(RUNS, `${id}.jsonl`); let st; try { st = fs.statSync(file); } catch { tails.delete(id); return []; }
+  const t = tails.get(id);
+  if (t && t.size === st.size && t.mtime === st.mtimeMs) return t.ev;
+  let ev, tail = '';
+  if (t && st.size > t.size) {
+    const fd = fs.openSync(file, 'r'), buf = Buffer.alloc(st.size - t.size);
+    try { fs.readSync(fd, buf, 0, buf.length, t.size); } finally { fs.closeSync(fd); }
+    const text = t.tail + buf.toString('utf8'), cut = text.lastIndexOf('\n');
+    tail = text.slice(cut + 1); ev = t.ev.concat(parseLines(text.slice(0, cut + 1)));
+  } else { const text = readText(file), cut = text.lastIndexOf('\n'); tail = text.slice(cut + 1); ev = parseLines(text.slice(0, cut + 1)); }
+  if (ev.length > TAIL_KEEP) ev = ev.slice(-TAIL_KEEP);
+  tails.set(id, { size: st.size, mtime: st.mtimeMs, tail, ev });
+  return tail.trim() ? ev.concat(parseLines(tail)) : ev; // a last line still being written counts once it parses
+}
+const parseLines = (text) => text.split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
 function tailEvents(id, n = 400) {
-  const lines = readText(path.join(RUNS, `${id}.jsonl`)).trim().split('\n').filter(Boolean);
-  return lines.slice(-n).map((l) => JSON.parse(l)).map((e) => (e.k === 'screen' && e.gone && liveScreen.get(id)?.ts === e.ts ? liveScreen.get(id) : e));
+  const lines = n > TAIL_KEEP ? parseLines(readText(path.join(RUNS, `${id}.jsonl`))) : tailParsed(id);
+  return lines.slice(-n).map((e) => (e.k === 'screen' && e.gone && liveScreen.get(id)?.ts === e.ts ? liveScreen.get(id) : e));
 }
 
 // Tailnet sharing off: only the local names are allowed, and tailscale is never asked.
@@ -1808,7 +1827,10 @@ const server = http.createServer(async (req, res) => {
       try {
         if (url.pathname === '/api/chat/channels' && req.method === 'GET') {
           const h = url.searchParams.get('human'), who = await actor(h), all2 = chatChannels({ ...ctx, rooms: roomsFor(who) });
-          return json(res, url.searchParams.get('all') ? all2 : shapeFor(all2, chatLists.get(await listOf(h))));
+          const shaped = url.searchParams.get('all') ? all2 : shapeFor(all2, chatLists.get(await listOf(h)));
+          // Unread: each channel's newest lines by someone else; the browser counts those after its own read mark.
+          const ids = [...new Set([...all2.channels, ...all2.dms].map((r) => r.id))];
+          return json(res, { ...shaped, recent: chatRecent(ids, { ...ctx, squiggles: all, tasks: board.view(), visible, who, events: (id) => tailEvents(id, 400), roomRows: (x) => chatRooms.rows(x, 50) }) });
         }
         if (url.pathname === '/api/chat/browse' && req.method === 'GET') { // Browse channels
           const h = url.searchParams.get('human'), rooms = roomsFor(await actor(h));

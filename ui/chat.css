@@ -22,6 +22,9 @@
 .crow .cw8 { flex: none; font-size: 13px; color: var(--dim); font-weight: 400 }
 .crow.bad .cw8 { color: var(--red) }
 .crow.mute, .crow.mute .cw8 { color: var(--dim) }
+/* Unread: the name turns semibold with a plain dim count on the right; no pill. */
+.crow.unread .cn { font-weight: 600 }
+.crow .ccount { flex: none; font-size: 13px; color: var(--dim); font-weight: 400; font-variant-numeric: tabular-nums }
 .cli { position: relative }
 .cmore { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: none; width: 26px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: var(--panel2); color: var(--dim); font-size: 15px; line-height: 1; cursor: pointer }
 .cli:hover .cmore, .cli:focus-within .cmore, .cmore[aria-expanded=true] { display: block }
@@ -55,6 +58,9 @@
 .cday { position: relative; display: flex; justify-content: center; margin: 14px 0 6px }
 .cday::before { content: ''; position: absolute; left: 20px; right: 20px; top: 50%; border-top: 1px solid var(--line) }
 .cday span { position: relative; padding: 0 10px; background: var(--bg); font-size: 13px; font-weight: 600; color: var(--dim) }
+/* The New line above the first unread message: a 1px red rule, "New" at its right end. */
+.cnewl { position: relative; display: flex; justify-content: flex-end; margin: 8px 20px 4px; border-top: 1px solid var(--red) }
+.cnewl span { position: relative; top: -9px; padding: 0 0 0 8px; background: var(--bg); font-size: 12px; font-weight: 600; color: var(--red); line-height: 16px }
 .cm { display: flex; gap: 10px; padding: 2px 20px; font-size: 15px; line-height: 1.45; transition: background-color 120ms var(--ease, ease) }
 .cm.head { margin-top: 8px; padding-top: 4px }
 .cm:hover { background: color-mix(in srgb, var(--panel2) 55%, transparent) }
