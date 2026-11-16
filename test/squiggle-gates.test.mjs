@@ -130,7 +130,7 @@ test('screen: the data folder\'s own files and backups stay off; its folders kee
   } finally { for (const x of [d, out]) fs.rmSync(x, { recursive: true, force: true }); }
 });
 
-test('screen: a hard link to a backup or a home ssh key is refused; hard links in files/ and research/ still show', () => {
+test('screen: a hard link to a backup or a home ssh key is refused; hard links kept inside files/ still show', () => {
   const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'data-')));
   const out = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'out-')));
   try {
@@ -146,8 +146,10 @@ test('screen: a hard link to a backup or a home ssh key is refused; hard links i
       const who = { caller, claude: true };
       for (const f of ['bk.txt', 'key.txt', 'notes-link.md'])
         assert.equal(screenRefusal({ id: 'a', kind: 'file', file: path.join(out, f), ...who }, at)?.status, 403, `${f} ${caller || 'owner'}`);
-      for (const f of ['files/shot.png', 'files/copy.png', 'research/notes.md'])
+      for (const f of ['files/shot.png', 'files/copy.png'])
         assert.equal(screenRefusal({ id: 'a', kind: 'file', file: path.join(d, f), ...who }, at), null, `${f} ${caller || 'owner'}`);
+      // Its other link is outside, so it could be anything.
+      assert.equal(screenRefusal({ id: 'a', kind: 'file', file: path.join(d, 'research/notes.md'), ...who }, at)?.status, 403, `notes ${caller || 'owner'}`);
     }
   } finally { for (const x of [d, out]) fs.rmSync(x, { recursive: true, force: true }); }
 });
@@ -168,6 +170,26 @@ test('screen: a hard link inside files/ or research/ to a backup, a data file or
       for (const f of ['files/bk.txt', 'research/board.txt', 'files/key.txt'])
         assert.equal(screenRefusal({ id: 'a', kind: 'file', file: path.join(d, f), ...who }, at)?.status, 403, `${f} ${caller || 'owner'}`);
       assert.equal(screenRefusal({ id: 'a', kind: 'file', file: path.join(d, 'files/copy.png'), ...who }, at), null, `copy ${caller || 'owner'}`);
+    }
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('screen: inside files/ or research/, a hard link shows only when every link is inside them', () => {
+  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'data-')));
+  try {
+    const src = ['home/work/.env', 'home/.codex/auth.json', 'squiggles/other/journal.md', 'home/.claude/projects/p/x.jsonl', 'files/shot.png', 'research/notes.md'];
+    for (const f of src) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), 'x'); }
+    const home = path.join(d, 'home'), at = { dir: d, home, cwd: d };
+    src.slice(0, 4).forEach((f, i) => fs.linkSync(path.join(d, f), path.join(d, i % 2 ? 'research' : 'files', `l${i}.txt`)));
+    fs.mkdirSync(path.join(d, 'files/sub'));
+    fs.linkSync(path.join(d, 'research/notes.md'), path.join(d, 'files/sub/notes.md'));
+    fs.linkSync(path.join(d, 'files/shot.png'), path.join(d, 'files/copy.png'));
+    for (const caller of ['', 'a']) {
+      const who = { caller, claude: true };
+      for (const f of ['files/l0.txt', 'research/l1.txt', 'files/l2.txt', 'research/l3.txt'])
+        assert.equal(screenRefusal({ id: 'a', kind: 'file', file: path.join(d, f), ...who }, at)?.status, 403, `${f} ${caller || 'owner'}`);
+      for (const f of ['files/copy.png', 'files/sub/notes.md', 'research/notes.md'])
+        assert.equal(screenRefusal({ id: 'a', kind: 'file', file: path.join(d, f), ...who }, at), null, `${f} ${caller || 'owner'}`);
     }
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });

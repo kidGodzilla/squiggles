@@ -17,38 +17,39 @@ const sameFile = (a, b) => { try { const x = fs.statSync(a), y = fs.statSync(b);
 // The data folder's own files (config, people, board, the passcode hash) and backups/ (copies of them) stay off the screen.
 // Its folders keep their own rules: journals and transcripts go through the peer gate, files/ and research/ show.
 // A hard link has no target to check: it could be a backup, a key or a secret under any name, so only files/ and research/ show one.
-const HARD = 'A hard-linked file shows only from the files or research folder, and never as a data file, backup or ssh key: name and path checks can\'t see where its other links point';
-// Inside files/ or research/ a hard link still can't be the data folder's own files, a backup or a home ssh key.
-// Walk those for the same inode; past the cap, refuse rather than guess.
+const HARD = 'A hard-linked file shows only when all its links are in the files or research folder: name and path checks can\'t see where its other links point';
+// Count the inode's links under files/ and research/; any link elsewhere (a key, a secret, a backup) refuses. Past the cap, refuse rather than guess.
 const WALK_CAP = 5000;
-function linksPrivate(st, dir, home) {
-  let seen = 0;
-  const walk = (d, deep) => {
+function linksOutside(st, dir) {
+  let seen = 0, found = 0;
+  const walk = (d) => {
     let ents; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return false; }
     for (const e of ents) {
       if (++seen > WALK_CAP) return true;
       const p = path.join(d, e.name);
-      if (e.isDirectory()) { if (deep && walk(p, true)) return true; continue; }
+      if (e.isDirectory()) { if (walk(p)) return true; continue; }
       if (!e.isFile()) continue;
-      try { const x = fs.statSync(p); if (x.dev === st.dev && x.ino === st.ino) return true; } catch {}
+      try { const x = fs.statSync(p); if (x.dev === st.dev && x.ino === st.ino) found++; } catch {}
     }
     return false;
   };
-  return walk(dir, false) || walk(path.join(dir, 'backups'), true) || walk(path.join(home, '.ssh'), true);
+  // By real path, once each: a folder symlinked to the other would count a link twice.
+  for (const r of new Set(['files', 'research'].map((s) => real(path.join(dir, s))))) if (walk(r)) return true;
+  return found < st.nlink;
 }
-function hardLinked(file, dir, home = os.homedir()) {
+function hardLinked(file, dir) {
   let st; try { st = fs.statSync(file); if (!st.isFile() || st.nlink < 2) return false; } catch { return false; }
   if (!(dir && ['files', 'research'].some((s) => within(folded(file), folded(path.join(dir, s)))))) return true;
-  return linksPrivate(st, dir, home);
+  return linksOutside(st, dir);
 }
 
-function dataRefusal(file, dir, config, home) {
+function dataRefusal(file, dir, config) {
   const f = folded(file);
   if (config && (f === folded(config) || sameFile(file, config))) return 'room.json stays off the screen';
   const d = dir ? folded(dir) : '', rel = d && within(f, d) ? f.slice(d.length).replace(/^[\\/]+/, '') : null;
   if (rel !== null && (rel === '' || rel === 'backups' || rel.startsWith(`backups${path.sep}`) || !rel.includes(path.sep)))
     return 'The data folder\'s own files stay off the screen';
-  return hardLinked(file, dir, home) ? HARD : '';
+  return hardLinked(file, dir) ? HARD : '';
 }
 
 export function sender({ caller = '', page = false, human, people = [] } = {}) {
@@ -118,7 +119,7 @@ export function screenRefusal({ id, kind, file, caller = '', lead = false, claud
   // and only on a Claude squiggle's screen: its owner reads the frames and a pin sends one into its chat.
   if (kind === 'live') return (caller && !claude) || !ownerClaude ? LIVE_NO : null;
   if (kind !== 'file') return null;
-  const data = dataRefusal(file, dir, config, home);
+  const data = dataRefusal(file, dir, config);
   if (data) return { status: 403, error: data };
   const why = pathReason(file, cwd, home) || secretReason(file, cwd, home) || (caller && !lead ? peerReason('read', { path: file }, { self: caller, cwd, home, root: dir }) : '') || (caller && claude ? '' : privateCheck('read', { file_path: file }, cwd, home, dir));
   return why ? { status: 403, error: why } : null;
