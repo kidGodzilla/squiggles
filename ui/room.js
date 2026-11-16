@@ -451,6 +451,17 @@ function md(src) {
 }
 const when = (ts) => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 // One floating window per agent. History is kept per agent so a window opens with its conversation.
+const sends = sendTracker({ post: (p) => api(`/squiggles/${p.id}/send`, { text: p.text, images: p.images, from: 'owner', human: me().id }), show: sendShow, gone: (p) => p.el?.remove() });
+function sendShow(p) {
+  const cw = document.getElementById('cw-' + p.id); if (!cw) return;
+  if (!p.el?.isConnected) {
+    const imgs = p.images.length ? `<div class="mimgs">${p.images.map((u) => `<img src="${esc(u)}" alt="Image">`).join('')}</div>` : '';
+    p.cls = 'sending m you'; p.html = `${mentionHtml(esc(p.text))}${imgs}<div class="sendstate"></div>`; appendLine(cw, p, false);
+    p.el.onclick = (e) => { if (e.target.closest('.again')) sends.go(p); };
+  }
+  p.el.classList.toggle('notsent', p.state === 'failed');
+  p.el.querySelector('.sendstate').innerHTML = `<span class="when">${SEND_WORDS[p.state]}</span>${p.state === 'failed' ? '<button type="button" class="again">Try again</button>' : ''}`;
+}
 const chatLine = (id, ev) => {
   const s = S.sq[id];
   if (ev.k === 'user' && ev.from === 'owner') {
@@ -481,6 +492,7 @@ function foldPaint(f) {
 }
 function chatEvent(id, ev, live) {
   const line = chatLine(id, ev); if (!line) return;
+  if (live && line.cls === 'm you') sends.echoed(id, ev.text); // someone else's same words aren't this copy
   line.ts = +new Date(ev.ts || Date.now());
   if (line.handled) return foldHandled(id, line.ts);
   // A report the lead answered in words joins the fold above it; the answer stands alone below.
@@ -496,7 +508,8 @@ function appendLine(cw, line, keepPlace) {
   d.className = line.cls; if (line.ts) d.dataset.ts = line.ts; if (line.html) d.innerHTML = line.html; else d.textContent = line.text; line.el = d;
   if (line.fold) d.onclick = (e) => { if (e.target.closest('.fhead')) d.classList.toggle('open'); };
   box.querySelector('.empty')?.remove();
-  box.appendChild(d); if (typeof linkTasks === 'function') linkTasks(d); if (/^m (you|lead)/.test(line.cls)) paintRx(d, cw.id.slice(3)); if (box.pinned !== false || !keepPlace) pinBottom(box);
+  box.appendChild(d); for (const p of sends.of(cw.id.slice(3))) if (p.el?.isConnected) box.appendChild(p.el); // lines on their way stay last
+  if (typeof linkTasks === 'function') linkTasks(d); if (/^m (you|lead)/.test(line.cls)) paintRx(d, cw.id.slice(3)); if (box.pinned !== false || !keepPlace) pinBottom(box);
   for (const i of d.querySelectorAll('img')) i.addEventListener('load', () => { if (box.pinned !== false) pinBottom(box); }, { once: true });
 }
 // Emoji reactions: a row under each message, one chip per emoji; your own click takes yours back.
@@ -594,6 +607,7 @@ function openChat(id) {
   Object.assign(cw.style, { left: Math.max(8, Math.min(innerWidth - 200, x)) + 'px', top: Math.max(60, Math.min(innerHeight - 80, y)) + 'px', width: (saved?.w || W) + 'px', height: (saved?.h || H) + 'px' });
   $('#chats').appendChild(cw); pinChat(cw.querySelector('.msgs'));
   for (const line of S.hist[id] || []) appendLine(cw, line, false);
+  sends.of(id).forEach(sendShow);
   wireChat(cw, id); paintTile(id); front(cw); clearUnread(id); window.paintAsks?.(cw); window.paintPicks?.(cw);
   cw.querySelector('textarea').focus();
   return cw;
@@ -724,7 +738,7 @@ function wireChat(cw, id) {
   const autosize = growTa(ta);
   const draft = keepDraft(ta, id); autosize();
   const form = cw.querySelector('form'); wireAttach(form, ta, cw);
-  const send = async () => { const t = ta.value.trim(), images = takeImages(form); if (!t && !images.length) return; ta.value = ''; draft(); autosize(); paintMirror(ta); mentionClose(); await api(`/squiggles/${id}/send`, { text: t, images, from: 'owner', human: me().id }); };
+  const send = async () => { const t = ta.value.trim(), images = takeImages(form); if (!t && !images.length) return; ta.value = ''; draft(); autosize(); paintMirror(ta); mentionClose(); sends.add(id, t, images); };
   ta.addEventListener('input', autosize);
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } if (e.key === 'Escape') cw.classList.add('min'); });
   cw.querySelector('form').onsubmit = (e) => { e.preventDefault(); send(); };

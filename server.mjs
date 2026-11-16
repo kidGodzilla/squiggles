@@ -1922,7 +1922,7 @@ const server = http.createServer(async (req, res) => {
       } catch (e) { return json(res, { error: e.message }, e.code || 400); }
     }
     if (url.pathname === '/api/stuck' && req.method === 'GET') return json(res, stuckNow());
-    if (url.pathname === '/api/needs' && req.method === 'GET') return json(res, needsList({ asks: asks.list({}), picks: picks.list({}), merges: await board.merges().catch(() => []), squiggles: listSquiggles().map(view), tasks: board.view(), watches: watches.list({}) }));
+    if (url.pathname === '/api/needs' && req.method === 'GET') return json(res, needsList({ asks: asks.list({}), picks: picks.list({}), merges: url.searchParams.get('merges') === '0' ? [] : await board.merges().catch(() => []), squiggles: listSquiggles().map(view), tasks: board.view(), watches: watches.list({}) }));
     if (url.pathname === '/api/picks' && req.method === 'GET') return json(res, picks.list({ all: url.searchParams.get('all') === '1' }));
     if (url.pathname === '/api/picks' && req.method === 'POST') {
       const b = await body(req, res), who = await callerSquiggle(req), lead = !!(who && loadSquiggle(who)?.lead);

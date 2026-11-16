@@ -54,8 +54,12 @@ function paintReview() {
   document.querySelectorAll('[data-view="merge"]').forEach((b) => { b.innerHTML = `Review${n ? ` <b class="tn">${n}</b>` : ''}`; });
 }
 function paintApprovals() { paintReview(); document.querySelectorAll('.cw').forEach(paintWaitBar); window.paintChatLive?.(); }
+// This page reads no merges from it, and listing them takes 20 to 50 s on a busy Mac: those waits filled the browser's connections
+// and held messages back. One at a time for the same reason.
+let blockedBusy = false;
 async function loadBlocked() {
-  const l = await api('/needs').catch(() => null); if (!Array.isArray(l)) return;
+  if (blockedBusy) return; blockedBusy = true;
+  const l = await api('/needs?merges=0').catch(() => null); blockedBusy = false; if (!Array.isArray(l)) return;
   RV.blocked = l.filter((n) => n.kind === 'blocked'); RV.alerts = l.filter((n) => n.kind === 'alert'); RV.watches = l.filter((n) => n.kind === 'watch'); paintApprovals();
 }
 // Same approve and drop calls as the Team card; the server re-checks the hash this card showed.
