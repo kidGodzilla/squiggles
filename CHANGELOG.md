@@ -11,6 +11,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - Chat: Browse channels (the Channels heading menu, or `channels browse`) lists every channel you can see, filters by goals, channels or archived, and joins from the list. Archived channels open read-only.
 - Chat: a Detail panel beside the stream. Task links, names, View profile, Channel details and Reply open a task card, profile, details or thread there (a sheet from 761 to 1100px, full screen on phones). Messages get a hover bar with react, Reply and Copy link. Esc closes.
 - Chat unread, per browser: unread rows turn semibold with a count, a New line marks where they start, and Mark as read, Esc or scrolling past clears them. ⌥↑/↓ moves between conversations, ⌥⇧↑/↓ between unread ones.
+- Chat on phones: the list comes first under a Chat bar with search; a conversation slides in over it and leaves with back, an edge swipe or the system back; the composer stays above the keyboard; long-press a message for react, Reply and Copy link. The home-screen app opens on Chat.
 - Chat's composer matches the 1:1: images, dictation, one draft per conversation, `c` and Esc. A squiggle's direct message shows its waiting bar, activity line and reactions.
 - A typed message shows at once, in the 1:1 and Chat alike: Sending, Still sending when the room is busy, Sent, or Not sent with Try again.
 - Chat rows have a menu (right-click, Shift-F10 or ⋯): Star, Mute, Copy link, Open 1:1, and Leave channel or Close conversation with Undo.

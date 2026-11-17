@@ -341,6 +341,8 @@ try {
   await shot('1440-dark-team-ask');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await load(); await shot('390-dark-list');
+  ok(await ev("(() => { const h = document.querySelector('.cphead'), m = document.querySelector('.cmain'); return h.offsetHeight > 0 && h.innerText.trim() === 'Chat' && getComputedStyle(m).visibility === 'hidden' && !new URLSearchParams(location.search).has('ch') })()"), 'phone opens on the list under a Chat bar, no ch in the URL');
+  ok(await ev("(async () => { document.querySelector('#clist [data-ch]').click(); await new Promise((r) => setTimeout(r, 400)); const m = document.querySelector('.cmain'), open = document.querySelector('#chatView').classList.contains('open') && getComputedStyle(m).visibility === 'visible' && Math.round(m.getBoundingClientRect().left) === 0 && new URLSearchParams(location.search).has('ch') && history.state?.cpush; document.querySelector('.cvback').click(); await new Promise((r) => setTimeout(r, 500)); return open && !document.querySelector('#chatView').classList.contains('open') && !new URLSearchParams(location.search).has('ch') })()"), 'phone row tap slides the stream in as a history step; back returns to the list');
   await ev("chatOpen('goal:site'), true"); await pause(900); await shot('390-dark-goal');
   await ev("chatMake('notes'), true"); await pause(300); await shot('390-dark-create');
   ok(await ev("(() => { const r = document.querySelector('#cmake').getBoundingClientRect(); return Math.round(r.width) === 390 && Math.round(r.bottom) === 844 })()"), 'Create a channel is a bottom sheet at 390');
