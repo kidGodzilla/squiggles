@@ -143,15 +143,15 @@ test('a squiggle stream starts at its last clear, like the 1:1', () => {
 
 test('unread summary: one pass gives each channel the same lines its read does, minus my posts, wakes and status rows', () => {
   const chs = ['team', 'lead', 'goal:chat', 'goal:apps', 'dm:builder', 'dm:ux', 'dm:sec', 'ch:plan'];
-  const roomRows = (c) => (c === 'ch:plan' ? [{ ts: 1, k: 'sys', text: 'made' }, { ts: 2, k: 'post', from: { kind: 'human', id: 'ann' }, text: 'hi' }, { ts: 3, k: 'post', from: { kind: 'human', id: 'james' }, text: 'mine' }] : []);
+  const roomRows = (c) => (c === 'ch:plan' ? [{ ts: 1, k: 'sys', text: 'made' }, { ts: 2, k: 'post', from: { kind: 'human', id: 'ann' }, text: 'hi' }, { ts: 3, k: 'post', from: { kind: 'human', id: 'owner' }, text: 'mine' }] : []);
   const o = { events, goals, tasks, squiggles, roomRows };
-  const r = recent(chs, { ...o, who: 'james' });
+  const r = recent(chs, { ...o, who: 'owner' });
   const ms = (t) => (typeof t === 'number' ? t : Date.parse(t));
   for (const c of chs) {
-    const want = streamFor(c, o).filter((m) => m.kind === 'msg' && !m.wake && (m.from.kind === 'squiggle' || (m.from.kind === 'human' && m.from.id !== 'james'))).map((m) => ms(m.ts));
+    const want = streamFor(c, o).filter((m) => m.kind === 'msg' && !m.wake && (m.from.kind === 'squiggle' || (m.from.kind === 'human' && m.from.id !== 'owner'))).map((m) => ms(m.ts));
     assert.deepEqual(r[c], want, c);
   }
-  assert.deepEqual(r['goal:chat'], [T(3), T(10), T(11)].map(ms)); // Thomas's post counts for James; James's own (T15) doesn't
+  assert.deepEqual(r['goal:chat'], [T(3), T(10), T(11)].map(ms)); // Thomas's post counts for the owner; the owner's own (T15) doesn't
   assert.deepEqual(r['ch:plan'], [2]);
   assert.deepEqual(recent(['goal:chat'], { ...o, who: 'thomas' })['goal:chat'], [T(3), T(11), T(15)].map(ms));
   assert.deepEqual(recent(['goal:chat'], { ...o, visible: (id) => id !== 'ux' })['goal:chat'], [ms(T(3))]); // hidden squiggles' turns don't count

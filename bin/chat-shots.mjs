@@ -131,6 +131,16 @@ try {
     await fetch('/api/chat/list', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'leave', ch: 'goal:site', human: 'owner' }) }); await loadChannels();
     return joined && !document.querySelector('#cjoin').hidden;
   })()`), 'Join hides the bar and lists the channel; leaving brings the preview back');
+  // Unread: lines after this browser's read mark make the row semibold with a count; Mark as read clears it.
+  ok(await ev(`(async () => {
+    const id = Object.keys(C.list.recent || {}).find((k) => k !== C.ch && C.list.recent[k].length && document.querySelector('#clist .crow[data-ch="' + k + '"]'));
+    if (!id) return false;
+    C.read[id] = 1; paintList();
+    const row = () => document.querySelector('#clist .crow[data-ch="' + id + '"]');
+    const on = row().classList.contains('unread') && row().textContent.includes(String(Math.min(C.list.recent[id].length, 50)));
+    markRead(id); paintList();
+    return on && !row().classList.contains('unread');
+  })()`), 'unread lines make a row semibold with a count; Mark as read clears it');
   // Row menus: right-click, Shift-F10 and ⋯ open one menu; items follow the row type; Esc returns focus to the row.
   const L = (op, ch) => `await fetch('/api/chat/list', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: '${op}', ch: '${ch}', human: 'owner' }) });`;
   ok(await ev(`(async () => {

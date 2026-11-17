@@ -157,7 +157,7 @@ export function streamFor(ch, { events, goals = [], tasks = [], squiggles = [], 
 // Unread: for each channel in chs, the times of its newest lines that count as unread for `who`, oldest first, at most n.
 // One pass over every history, so the sidebar needn't read each channel. A line counts when someone else wrote it:
 // a squiggle's message or another person's post. Wake rows, status rows and harness lines don't.
-export function recent(chs, { events, goals = [], tasks = [], squiggles = [], visible = () => true, roomRows = () => [], who = 'james', n = 50 } = {}) {
+export function recent(chs, { events, goals = [], tasks = [], squiggles = [], visible = () => true, roomRows = () => [], who = 'owner', n = 50 } = {}) {
   const want = new Set(chs), out = Object.fromEntries(chs.map((c) => [c, []])), byId = new Map(tasks.map((t) => [t.id, t]));
   const lead = squiggles.find((s) => s.lead), seen = new Set();
   const counts = (m) => m.kind === 'msg' && !m.wake && (m.from.kind === 'squiggle' || (m.from.kind === 'human' && m.from.id !== who));
