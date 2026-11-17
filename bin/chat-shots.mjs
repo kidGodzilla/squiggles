@@ -147,12 +147,29 @@ try {
     const row = document.querySelector('#clist .crow[data-ch="dm:ada"]'); row.focus();
     row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
     const m = document.querySelector('#cmenu'), items = [...m.querySelectorAll('[role=menuitem]')].map((x) => x.textContent);
-    if (JSON.stringify(items) !== JSON.stringify(['Mark as read', 'Star', 'Mute', 'Open 1:1', 'Copy link', 'Close conversation'])) return items.join();
+    if (JSON.stringify(items) !== JSON.stringify(['Mark as read', 'Star', 'Mute', 'Open 1:1', 'View profile', 'Copy link', 'Close conversation'])) return items.join();
     document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); if (document.activeElement.textContent !== 'Mute') return 'arrow';
     document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); if (document.activeElement.textContent !== 'Copy link') return 'letter';
     document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     return !document.querySelector('#cmenu') && document.activeElement === document.querySelector('#clist .crow[data-ch="dm:ada"]');
-  })()`) === true, 'Shift-F10 on a squiggle DM: Open 1:1 and Close conversation; arrows and letters move; Esc closes back to the row');
+  })()`) === true, 'Shift-F10 on a squiggle DM: Open 1:1, View profile and Close conversation; arrows and letters move; Esc closes back to the row');
+  await ev("chatOpen('lead'), true"); await pause(700);
+  ok(await ev(`(async () => {
+    const a = [...document.querySelectorAll('#cstream a.tlink')].find((x) => x.textContent === 't2'); if (!a) return 'no t2 link';
+    a.click(); await new Promise((r) => setTimeout(r, 100));
+    const d = document.querySelector('#cdet'), r = d.getBoundingClientRect();
+    if (d.hidden || document.querySelector('#cdetT').textContent !== 't2' || document.querySelector('#pop.on')) return 'task card';
+    if (Math.round(r.width) !== 360 || r.right > innerWidth + 1) return 'width ' + r.width;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return d.hidden ? true : 'Esc';
+  })()`) === true, 'Detail: a task link in chat opens its card in the 360px panel beside the stream, not the popover; Esc closes');
+  ok(await ev(`(async () => {
+    document.querySelector('#clist [data-more="dm:ada"]').click();
+    [...document.querySelectorAll('#cmenu [role=menuitem]')].find((x) => x.textContent === 'View profile').click(); await new Promise((r) => setTimeout(r, 100));
+    return !document.querySelector('#cdet').hidden && document.querySelector('#cdetT').textContent === 'Profile';
+  })()`), 'Detail: View profile on a DM opens the profile panel');
+  await pause(200); await shot('1440-detail');
+  await ev("document.querySelector('#cdet .cdx').click(), true");
   ok(await ev(`(async () => {
     const more = document.querySelector('#clist [data-more="dm:ada"]'); more.click();
     [...document.querySelectorAll('#cmenu [role=menuitem]')].find((x) => x.textContent === 'Mute').click(); await new Promise((r) => setTimeout(r, 600));

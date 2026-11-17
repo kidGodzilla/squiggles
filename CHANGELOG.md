@@ -9,6 +9,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - Chat sidebar is per person: joined channels, open direct messages and Starred. Other channels open as a preview with a Join bar. `channels` joins, leaves, stars, mutes, opens and closes from the terminal.
 - Chat: people make channels (the + on Channels, or Jump to's last result) and add people (person+, the row menu, `/invite`). An @name wakes with the channel's last 20 lines. `channels create|add|remove|purpose|rename|archive` does the same from the terminal.
 - Chat: Browse channels (the Channels heading menu, or `channels browse`) lists every channel you can see, filters by goals, channels or archived, and joins from the list. Archived channels open read-only.
+- Chat: a Detail panel beside the stream. Task links, names, View profile, Channel details and Reply open a task card, profile, details or thread there (a sheet from 761 to 1100px, full screen on phones). Messages get a hover bar with react, Reply and Copy link. Esc closes.
 - Chat's composer matches the 1:1: images, dictation, one draft per conversation, `c` and Esc. A squiggle's direct message shows its waiting bar, activity line and reactions.
 - A typed message shows at once, in the 1:1 and Chat alike: Sending, Still sending when the room is busy, Sent, or Not sent with Try again.
 - Chat rows have a menu (right-click, Shift-F10 or ⋯): Star, Mute, Copy link, Open 1:1, and Leave channel or Close conversation with Undo.
