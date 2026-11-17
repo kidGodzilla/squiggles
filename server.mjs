@@ -1795,8 +1795,8 @@ const server = http.createServer(async (req, res) => {
       const c = await callerSquiggle(req), lead = !!(c && loadSquiggle(c)?.lead), all = listSquiggles().map(view);
       const visible = (id) => !peerRefusal({ owner: id, closed: all.find((x) => x.id === id)?.private === true, caller: c, lead });
       const seen = all.filter((x) => visible(x.id)), goals = board.goals().active || [], ctx = { goals, squiggles: seen, humans: humans.all() };
-      // whoSent, with the caller already found above: one process-tree walk per request.
-      const sent = (h) => whoSent(req, h, c);
+      // whoSent, with the caller already found above: one process-tree walk and one page check per request.
+      const sentBy = new Map(), sent = (h) => { if (!sentBy.has(h)) sentBy.set(h, whoSent(req, h, c)); return sentBy.get(h); };
       const listOf = async (h) => (await sent(h)).human || 'owner'; // whose sidebar
       // Custom channels: a squiggle sees and acts as itself, anyone else as the person whose list it is.
       const actor = async (h) => c || await listOf(h);
@@ -1817,7 +1817,8 @@ const server = http.createServer(async (req, res) => {
           const l = chatLists.op(who, b.op, ch); chatListsChanged(); return json(res, l);
         }
         if (url.pathname === '/api/chat/read' && req.method === 'GET') {
-          const who = await actor(), ch = idOf(url.searchParams.get('ch'), who), n = Math.min(Number(url.searchParams.get('n')) || 200, 1000);
+          const raw = String(url.searchParams.get('ch') || ''), plain = /^(goal|dm):|^@|^#?(team|lead)$/.test(raw.trim()); // only a custom channel needs the reader's identity
+          const who = plain ? c : await actor(), ch = idOf(raw, who), n = Math.min(Number(url.searchParams.get('n')) || 200, 1000);
           if (ch.startsWith('ch:')) seeRoom(ch, who);
           return json(res, { ch, messages: chatStream(ch, { ...ctx, squiggles: all, tasks: board.view(), visible, n, events: (id) => tailEvents(id, 400), roomRows: (x) => chatRooms.rows(x, n) }) });
         }

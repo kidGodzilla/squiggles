@@ -7,6 +7,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 ### Added
 - Chat: Slack-like channels (#team, #lead, one per goal) and direct messages with people and squiggles. It's the default view.
 - Chat sidebar is per person: joined channels, open direct messages and Starred. Other channels open as a preview with a Join bar. `channels` joins, leaves, stars, mutes, opens and closes from the terminal.
+- Chat: people make channels (the + on Channels, or Jump to's last result) and add people (person+, the row menu, `/invite`). An @name wakes with the channel's last 20 lines. `channels create|add|remove|purpose|rename|archive` does the same from the terminal.
 - Chat's composer matches the 1:1: images, dictation, one draft per conversation, `c` and Esc. A squiggle's direct message shows its waiting bar, activity line and reactions.
 - A typed message shows at once, in the 1:1 and Chat alike: Sending, Still sending when the room is busy, Sent, or Not sent with Try again.
 - Chat rows have a menu (right-click, Shift-F10 or ⋯): Star, Mute, Copy link, Open 1:1, and Leave channel or Close conversation with Undo.
