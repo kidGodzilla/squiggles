@@ -3,6 +3,7 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,12 +34,14 @@ process.stdin.on('data', (d) => {
     out({ type: 'system', subtype: 'init', session_id: sid });
     if (l.includes('/compact')) { out({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'manual', pre_tokens: 60000 } }); out({ type: 'result', subtype: 'success', result: '', session_id: sid, usage: {}, total_cost_usd: 0.5 + n }); continue; }
     n++; const k = n;
-    // 'slow' holds the reply a moment, so a test can act while the turn runs.
+    // 'slow' holds the reply until the test drops go-<id> in HOME, so it can act while the turn runs (a fixed delay lost to a slow CLI under load).
     const reply = () => {
       out({ type: 'assistant', message: { id: 'm' + k, content: [{ type: 'text', text: 'IDLE: nothing new' }], usage: { input_tokens: 5, cache_read_input_tokens: id === 'big' ? 60000 : 1000, cache_creation_input_tokens: 0 } } });
       out({ type: 'result', subtype: 'success', result: 'IDLE: nothing new', session_id: sid, usage: {}, total_cost_usd: k });
     };
-    if (l.includes('slow')) setTimeout(reply, 1500); else reply();
+    const go = path.join(home, 'go-' + id);
+    const held = () => { try { fs.unlinkSync(go); reply(); } catch { setTimeout(held, 50); } };
+    if (l.includes('slow')) held(); else reply();
   }
 });
 process.stdin.on('end', () => process.exit(0));
@@ -46,9 +49,19 @@ process.stdin.on('end', () => process.exit(0));
 
 let server, base, log = '';
 const PAGE = { 'user-agent': 'Mozilla/5.0', 'sec-fetch-site': 'same-origin' };
-const api = (p, b, headers = {}) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(b) });
+// A fresh connection per request: execFileSync blocks this loop, so a pooled socket can outlive the server's keep-alive and die on reuse.
+const request = (url, { method = 'GET', headers = {}, body } = {}) => new Promise((ok, no) => {
+  const q = http.request(url, { method, headers, agent: false }, (res) => {
+    let t = ''; res.setEncoding('utf8'); res.on('data', (d) => { t += d; });
+    const get = (k) => { const v = res.headers[k.toLowerCase()]; return Array.isArray(v) ? v.join(', ') : v ?? null; };
+    res.on('end', () => ok({ status: res.statusCode, ok: res.statusCode < 300, headers: { get }, json: async () => JSON.parse(t), text: async () => t }));
+  });
+  q.on('error', no); q.end(body);
+});
+const go = (id) => fs.writeFileSync(path.join(HOME, `go-${id}`), '');
+const api = (p, b, headers = {}) => request(base + p, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(b) });
 const wake = (id, text) => api(`/api/squiggles/${id}/send`, { text, from: 'harness' });
-const up = () => fetch(`${base}/api/humans`).then((r) => r.ok).catch(() => false);
+const up = () => request(`${base}/api/humans`).then((r) => r.ok).catch(() => false);
 
 before(async () => {
   fs.mkdirSync(HOME); fs.mkdirSync(APP); fs.mkdirSync(BIN);
@@ -80,7 +93,7 @@ after(async () => {
 
 
 const cli = (...args) => { try { return execFileSync(process.execPath, [path.join(APP, 'bin', 'agents.mjs'), ...args], { env: { PATH: process.env.PATH, HOME, SQUIGGLES_HOME: DATA, PORT: new URL(base).port }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return `ERR ${e.stderr}${e.stdout}`; } };
-const get = (p) => fetch(base + p, { headers: PAGE }).then((r) => r.json());
+const get = (p) => request(base + p, { headers: PAGE }).then((r) => r.json());
 
 test('channels: #team, #lead, goals by due date, DMs A-Z by name with status words', async () => {
   const c = await get('/api/chat/channels?all=1'); // every channel; the owner's own list is the lists test below
@@ -155,9 +168,11 @@ test('lists: a reply to a DM reopens it for whoever wrote; a goal made on the pa
   assert.ok((await get('/api/chat/channels')).dms.some((x) => x.id === 'dm:iris'), 'sending opens it');
   cli('channels', 'close', '@iris');
   assert.ok(!(await get('/api/chat/channels')).dms.some((x) => x.id === 'dm:iris'), 'closed while the turn runs');
+  go('iris');
   await until(async () => (await get('/api/chat/channels')).dms.some((x) => x.id === 'dm:iris'), () => log.slice(-600));
   // A wake from the harness is no one's DM: closing iris again stays closed through its reply.
-  cli('channels', 'close', '@iris'); await wake('iris', 'slow wake'); await sleep(2500);
+  cli('channels', 'close', '@iris'); await wake('iris', 'slow wake'); go('iris');
+  await until(() => !fs.existsSync(path.join(HOME, 'go-iris')), 'slow wake replied'); await sleep(1000);
   assert.ok(!(await get('/api/chat/channels')).dms.some((x) => x.id === 'dm:iris'));
   const g = await (await api('/api/goals', { op: 'add', title: 'Page goal' }, PAGE)).json();
   assert.ok((await get('/api/chat/channels')).channels.some((x) => x.id === 'goal:' + g.id), 'the creator joins');
