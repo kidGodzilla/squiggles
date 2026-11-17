@@ -990,7 +990,7 @@ async function openSheet(id) {
       <div><h2>${esc(s.name)}</h2><small>${esc(s.role)}</small><small>${esc(s.paused ? 'Paused' : statusWord(s) || 'Idle')}${s.note ? ` · ${esc(s.note)}` : ''}</small></div></div>
     <div class="actions" style="justify-content:flex-start">
       <button class="btn go" data-a="wake">Wake now</button><button class="btn" data-a="stop">Stop</button>
-      <button class="btn" data-a="pause">${s.paused ? 'Resume' : 'Pause'}</button><button class="btn" data-a="meet">New meeting</button>
+      <button class="btn" data-a="dream" title="This wake checks its notes against its transcript and fixes wrong ones">Dream now</button><button class="btn" data-a="pause">${s.paused ? 'Resume' : 'Pause'}</button><button class="btn" data-a="meet">New meeting</button>
     </div>
     ${Array.isArray(wl) && wl.length ? `<h3>Waiting on</h3>${wl.map((w) => `<div class="waitrow"><span>${esc(w.what)}<small>${esc(w.state ? `${w.task} reaching ${w.state}` : w.file ? w.file : `pid ${w.pid}`)}${w.host ? ` on ${esc(w.host)}` : ''}, checked every ${w.every < 60000 ? `${Math.round(w.every / 1000)}s` : `${Math.round(w.every / 60000)} min`} until ${new Date(w.until).toLocaleString([], { ...(w.until - Date.now() > 20 * 3600e3 && { weekday: 'short' }), hour: 'numeric', minute: '2-digit' })}${w.lastFail ? `; check failing: ${esc(w.lastFail)}` : ''}</small></span><button class="btn" data-a="dropwait" data-w="${esc(w.id)}">Drop</button></div>`).join('')}` : ''}
     <div class="row2"><div><label>Name</label><input id="shName" value="${esc(s.name)}"></div><div><label>Role</label><input id="shRole" value="${esc(s.role)}"></div></div>
@@ -1033,6 +1033,7 @@ async function openSheet(id) {
     const a = e.target.dataset.a; if (!a) return;
     if (a === 'meet') return meetNowPop(e.target, id);
     if (a === 'wake') await api(`/squiggles/${id}/wake`, { why: 'Asked from the room' });
+    if (a === 'dream') { const r = await api(`/squiggles/${id}/wake`, { why: 'dream' }); toast(r?.error || (r ? `${s.name} is dreaming: checking notes against its transcript` : `${s.name} is busy`)); }
     if (a === 'stop') { const r = await unlocked(() => api(`/squiggles/${id}/stop`, {}), 'Unlock this browser'); if (r?.error) toast(r.error); }
     if (a === 'pause') { const r = await unlocked(() => api(`/squiggles/${id}/update`, { paused: !s.paused }), 'Unlock this browser'); if (r?.error) toast(r.error); else if (r) Object.assign(S.sq[id], r); }
     if (a === 'remove') {

@@ -163,7 +163,8 @@ function pileHtml(owner, ts, st) {
 function sugHtml(t) {
   const ev = t.evidence ? (/^https?:\/\//.test(t.evidence) ? `<a href="${esc(t.evidence)}" target="_blank" rel="noopener">${esc(t.evidence)}</a>` : esc(t.evidence)) : '';
   const d = t.decision === 'accepted' ? `Accepted for ${esc(ownerName(t.owner))}` : t.decision === 'declined' ? `Declined: ${esc(t.why || '')}` : 'Waiting for the lead';
-  return `<div class="nsug">Suggested by ${esc(ownerName(t.by))}${t.also?.length ? ` and ${t.also.map((x) => esc(ownerName(x))).join(', ')}` : ''}</div>${ev ? `<div class="nev">Evidence: ${ev}</div>` : ''}<div class="ndec ${t.decision || 'open'}">${d}</div>`;
+  const big = t.size === 'big' ? `<div class="nsplit">Big idea</div>` : '', vs = (t.voices || []).map((v) => `<div class="nev">${esc(ownerName(v.by))}: ${esc(v.text)}</div>`).join('');
+  return `${big}<div class="nsug">Suggested by ${esc(ownerName(t.by))}${t.also?.length ? ` and ${t.also.map((x) => esc(ownerName(x))).join(', ')}` : ''}</div>${ev ? `<div class="nev">Evidence: ${ev}</div>` : ''}${vs}<div class="ndec ${t.decision || 'open'}">${d}</div>`;
 }
 function noteHtml(t) {
   const stale = taskStale(t), g = t.goal && goalById(t.goal), q = B.tq.toLowerCase();
@@ -314,8 +315,8 @@ function editTask(el, wait = false) {
     <div class="row sts">${COLS.map(([st, n]) => `<button data-st="${st}" class="${t.status === st ? 'cur' : ''}">${n}</button>`).join('')}</div>
     <div id="ptWr"${t.status === 'waiting' || wait ? '' : ' hidden'}><label for="ptWn">Waiting on (customer, vendor)</label><input id="ptWn" value="${t.status === 'waiting' ? esc(t.note || '') : ''}" placeholder="Who or what, then press Waiting"></div>
     ${kidsOf(t).length ? `<label>Subtasks</label><div class="subs">${kidsOf(t).map((k) => `<div class="sub ${k.status}" data-sub="${esc(k.id)}">${k.status === 'done' ? '<s>' + esc(k.title) + '</s>' : esc(k.title)} <em>${esc(COLS.find(([s]) => s === k.status)[1])}</em></div>`).join('')}</div>` : ''}
-    ${t.kind === 'suggestion' && !t.decision ? `<label>Suggestion from ${esc(ownerName(t.by))}: accept with the goal and owner above, or decline with a reason</label><textarea id="ptW" placeholder="Why not (sent to ${esc(ownerName(t.by))})"></textarea>
-    <div class="row"><button class="go" data-a="accept">Accept</button><button class="bad" data-a="decline">Decline</button></div>` : ''}
+    ${t.kind === 'suggestion' && !t.decision ? `<label>Suggestion from ${esc(ownerName(t.by))}: accept with the goal and owner above, or decline with a reason</label><textarea id="ptW" placeholder="Why not (sent to ${esc(ownerName(t.by))}), or a comment"></textarea>
+    <div class="row"><button class="go" data-a="accept">Accept</button><button class="bad" data-a="decline">Decline</button><button data-a="back">Comment</button></div>` : ''}
     <label>Split into subtasks (one per line)</label><textarea id="ptS" placeholder="First small piece&#10;Second small piece"></textarea>
     <div class="row"><button data-a="split">Split now</button><button data-a="mark" class="${t.split ? 'cur' : ''}">${t.split ? 'Marked: needs splitting' : 'Split later'}</button></div>
     <div class="row"><button data-a="confirm">Still needed</button>${t.owner ? '<button data-a="release">Release</button><button data-a="chat">Chat with owner</button>' : ''}</div>
@@ -334,6 +335,7 @@ function editTask(el, wait = false) {
         const w = pop.querySelector('#ptW'), body = a === 'accept' ? { goal: pop.querySelector('#ptG').value, owner: pop.querySelector('#ptO').value } : { why: w.value.trim() };
         const r = await api('/tasks', { op: a, id: t.id, by: me().id, ...body }); if (r?.error) { toast(r.error); (a === 'decline' ? w : pop.querySelector(body.goal ? '#ptO' : '#ptG')).focus(); return; }
       }
+      if (a === 'back') { const w = pop.querySelector('#ptW'), r = await api('/tasks', { op: 'back', id: t.id, by: me().id, text: w.value.trim() }); if (r?.error) { toast(r.error); w.focus(); return; } } // a voice on a suggestion, CLI suggestion back
       if (a === 'confirm') await api('/tasks', { op: 'confirm', id: t.id });
       if (a === 'release') await api('/tasks', { op: 'edit', id: t.id, owner: '' });
       if (a === 'split') { const titles = pop.querySelector('#ptS').value.split('\n').map((x) => x.trim()).filter(Boolean); if (!titles.length) { pop.querySelector('#ptS').focus(); return; } await api('/tasks', { op: 'split', id: t.id, titles, by: me().id }); }

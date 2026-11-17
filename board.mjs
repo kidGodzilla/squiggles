@@ -289,7 +289,7 @@ export function createBoard(root, onChange, { onConflict, whoIs, onSteps } = {})
     task.repo = repo; task.branch = have?.branch || br; task.worktrees = [...new Set([...(task.worktrees || []), p])]; task.confirmed = today();
     saveTasks(t); return { ...task, path: p, created: !have };
   }
-  function taskOp({ op, id, title, goal, owner, status, note, by, asked, idea, parent, split, titles, branch, act, text, n, who, repo: repoArg, evidence, why, ask, needAsk, alert }) {
+  function taskOp({ op, id, title, goal, owner, status, note, by, asked, idea, parent, split, titles, branch, act, text, n, who, repo: repoArg, evidence, why, ask, needAsk, alert, size }) {
     const t = tasks();
     // Suggestions: a squiggle notices something outside its task and files it for the lead, unowned and off every goal.
     // Similar titles (open or declined) count as the same suggestion. accept turns it into a normal task; decline closes it.
@@ -298,7 +298,7 @@ export function createBoard(root, onChange, { onConflict, whoIs, onSteps } = {})
       const same = t.find((x) => x.kind === 'suggestion' && (x.status !== 'done' || x.decision === 'declined') && similar(x.title, title));
       if (same) { if (by && by !== same.by && !(same.also || []).includes(by)) { same.also = [...(same.also || []), by]; saveTasks(t); } return { ...same, dup: true }; }
       const n = lastId(t) + 1;
-      const task = { id: 't' + n, kind: 'suggestion', title: String(title).trim(), status: 'todo', created: today(), confirmed: today(), ...(by ? { by } : {}), ...(evidence ? { evidence: String(evidence).trim() } : {}) };
+      const task = { id: 't' + n, kind: 'suggestion', title: String(title).trim(), status: 'todo', created: today(), confirmed: today(), ...(by ? { by } : {}), ...(evidence ? { evidence: String(evidence).trim() } : {}), ...(size === 'big' ? { size: 'big' } : {}) };
       t.push(task); saveTasks(t); return task;
     }
     if (op === 'add') {
@@ -322,6 +322,14 @@ export function createBoard(root, onChange, { onConflict, whoIs, onSteps } = {})
       usable(br);
       if (!adding.has(at)) adding.set(at, addWorktree(task.id, repo, at, br).finally(() => adding.delete(at)));
       return adding.get(at);
+    }
+    // Big ideas: another squiggle backs or challenges an open suggestion in one line; one voice each, latest wins.
+    if (op === 'back') {
+      if (task.kind !== 'suggestion' || task.decision) throw new Error(`${task.id} is not an open suggestion`);
+      const line = String(text || '').trim().slice(0, 300); if (!line) throw new Error(`say why, or the catch: suggestion back ${task.id} "<one line>"`);
+      if (by && by === task.by) throw new Error(`${task.id} is your own idea: edit it with suggest, not back`);
+      task.voices = [...(task.voices || []).filter((v) => v.by !== (by || 'james')), { by: by || 'james', text: line, at: today() }];
+      saveTasks(t); return task;
     }
     if (op === 'accept' || op === 'decline') {
       if (task.kind !== 'suggestion') throw new Error(`${task.id} is not a suggestion`);

@@ -1,5 +1,7 @@
 // Squiggles: a room of squiggles. Each squiggle is a standing role with a charter and a journal,
 // run as a long-lived `claude -p` stream-json process. The lead is the only one the user talks to.
+import { dreamDue, dreamPrompt } from './dream.mjs';
+import { ideasDue, ideasBrief } from './ideas.mjs';
 import http from 'node:http';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -841,11 +843,19 @@ function serveMedia(req, res, f) {
 function wake(id, why = 'scheduled', asker = '', due = 0, pre = '') {
   const s = loadSquiggle(id);
   if (!s || R(id).status === 'working') return false;
+  // Once a week a scheduled wake (or `wake <id> dream`) checks the squiggle's notes against its transcript instead.
+  if (why === 'dream' || (why === 'scheduled' && dreamDue(R(id), id))) {
+    R(id).dreamAt = new Date().toISOString(); saveState();
+    send(id, dreamPrompt({ id, at: wakeToken(due), cli: `node ${ROOT}/bin/agents.mjs`, runs: RUNS, maxTurns: s.maxTurns ?? 40 }), 'harness', { asker });
+    return true;
+  }
   let news = []; try { news = board.suggestionNews(id); } catch {}
   send(id, `Wake (${why}), ${wakeToken(due)}. Read your charter and the end of your journal, decide the single most valuable thing to do now, do it, verify it, append a dated journal entry, then end with a status line. You have ${s.maxTurns ?? 40} turns this wake; journal findings as you confirm them.${limitOf(roomCfg(), slotKey(providerOf(s))) ? ' Your provider runs a few turns at a time, so your next turn may start much later: leave work resumable, and file a wait rather than checking back.' : ''}${news.length ? `\n\nYour suggestions, decided by the lead:\n${news.map((x) => `- ${x}`).join('\n')}` : ''}${pre ? `\n\nA quick pre-check found: ${pre}` : ''}${why === 'burn' ? `\n\n${BURN_TEXT}` : ''}${s.lead ? leadStuck() : ''}`, 'harness', { asker });
   return true;
 }
 
+// Once a week the team report carries the big ideas the team has weighed in on.
+function ideasDigest() { try { if (!ideasDue(persisted)) return; persisted['*ideasAt'] = new Date().toISOString(); saveState(); const b = ideasBrief(board.view(), Date.now(), (x) => loadSquiggle(x)?.name || x, USER); if (b) { inbox.push(`[Harness · BIG IDEAS] ${b}`); flushInbox(); } } catch (e) { console.error('ideas digest', e.message); } }
 // A person asked for a note when its asker isn't a squiggle: the owner, or someone they added.
 const stuckNow = () => { const sq = listSquiggles(); return stuckList({ tasks: board.view(), holds: (board.goals().hold || []).map((g) => g.id), paused: sq.filter((x) => x.paused).map((x) => x.id), byPerson: (a) => !sq.some((x) => x.id === a) }); };
 const leadStuck = () => { try { const b = stuckBrief(stuckNow()); return b ? `\n\n${b}` : ''; } catch { return ''; } };
@@ -1145,10 +1155,12 @@ setInterval(() => {
     if (due == null) { if (!(s.every > 0)) continue; due = dueAt(s.id, s.every, last); }
     // Nothing new since an IDLE or WAITING end, so this wake would only re-read its context. Skip it (quiet.mjs).
     // Claude only; alwaysWake squiggles watch outside state (logs, servers, an inbox) and always run.
-    if (r.status !== 'working' && Date.now() >= due && !providerOf(s) && !alwaysWakes(s) && skipWake(r, quietSigOf(s))) { r.skipAt = new Date().toISOString(); emit(s.id, { k: 'log', text: `scheduled wake skipped: nothing new since ${r.endStatus.toUpperCase()}` }); saveState(); continue; }
+    // A due dream runs even when quiet; it checks notes, not news.
+    const dreaming = r.status !== 'working' && Date.now() >= due && dreamDue(r, s.id);
+    if (!dreaming && r.status !== 'working' && Date.now() >= due && !providerOf(s) && !alwaysWakes(s) && skipWake(r, quietSigOf(s))) { r.skipAt = new Date().toISOString(); emit(s.id, { k: 'log', text: `scheduled wake skipped: nothing new since ${r.endStatus.toUpperCase()}` }); saveState(); continue; }
     if (r.prechecking) continue;
     // After an IDLE or WAITING end, a cheap Sonnet session decides first; DEFER skips the full wake (precheck.mjs).
-    if (r.status !== 'working' && Date.now() >= due && wantsPrecheck(r, Date.now(), p)) { started.add(p); precheck(s, r, due); continue; }
+    if (!dreaming && r.status !== 'working' && Date.now() >= due && wantsPrecheck(r, Date.now(), p)) { started.add(p); precheck(s, r, due); continue; }
     if (r.status !== 'working' && Date.now() >= due && timed(`wake ${s.id}`, () => wake(s.id, 'scheduled', '', due))) started.add(p);
   }
 }, TICK);
@@ -1322,6 +1334,7 @@ function alertEscalate() {
   for (const n of fresh) macAlert(`Serious alert: ${loadSquiggle(n.by)?.name || n.by || 'unowned'}`, `${n.text} (${n.id}). Open 2 hours. In the Review tab.`, false, true);
 }
 setInterval(() => { try { alertEscalate(); } catch (e) { console.error('alerts', e.message); } }, 60000);
+setInterval(ideasDigest, 600000); // weekly big-ideas digest, checked every 10 minutes
 function meetingSoon(now) {
   const warned = new Set(persisted['*warned'] || []);
   for (const m of meetings.upcoming(new Date(now + 4 * 60000), new Date(now + 5 * 60000 + 30000))) {
@@ -1920,7 +1933,8 @@ const server = http.createServer(async (req, res) => {
       const r = await board.taskOp(b);
       if (b.op === 'add' && r.alert === 'serious' && r.owner && loadSquiggle(r.owner) && !loadSquiggle(r.owner).paused) try { send(r.owner, alertWake(r, (r.by && loadSquiggle(r.by)?.name) || r.by, USER), 'harness'); } catch (e) { console.error('alert wake', r.id, e.message); }
       // A new suggestion rides along with the next team report to the lead; it never wakes anyone on its own.
-      if (b.op === 'suggest' && !r.dup) inbox.push(`[${(r.by && loadSquiggle(r.by)?.name) || r.by || 'Someone'} · SUGGESTION] ${r.id} ${r.title}${r.evidence ? ` (evidence: ${r.evidence})` : ''}`);
+      // A big idea waits for the team's voices and the weekly digest instead.
+      if (b.op === 'suggest' && !r.dup && r.size !== 'big') inbox.push(`[${(r.by && loadSquiggle(r.by)?.name) || r.by || 'Someone'} · SUGGESTION] ${r.id} ${r.title}${r.evidence ? ` (evidence: ${r.evidence})` : ''}`);
       return json(res, r);
     }
     // Command approvals. The filer is the calling squiggle's process tree, never a body field. Deny: a squiggle withdraws

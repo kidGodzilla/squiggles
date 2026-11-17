@@ -242,20 +242,23 @@ const cmds = {
   },
   // Suggestions: suggest "<one line>" [evidence path/url] files one for the lead; similar titles dedupe.
   suggest: async () => {
-    const r = await call('/tasks', { op: 'suggest', title: a[0], evidence: a.slice(1).join(' ') || undefined, by: process.env.AGENTS_ID });
-    return r.dup ? `already suggested as ${r.id}: ${r.title}${r.decision ? ` (${r.decision}${r.why ? `: ${r.why}` : ''})` : ''}` : `${r.id} suggested; the lead sees it with the next team report`;
+    const big = a[0] === '--big', x = big ? a.slice(1) : a; // --big: a medium or large change the team weighs in on first
+    const r = await call('/tasks', { op: 'suggest', title: x[0], evidence: x.slice(1).join(' ') || undefined, by: process.env.AGENTS_ID, ...(big ? { size: 'big' } : {}) });
+    return r.dup ? `already suggested as ${r.id}: ${r.title}${r.decision ? ` (${r.decision}${r.why ? `: ${r.why}` : ''})` : ''}` : big ? `${r.id} filed as a big idea; the team weighs in on their dream wakes, then the lead brings it to the user` : `${r.id} suggested; the lead sees it with the next team report`;
   },
-  // suggestions [all]: open ones, or every one with the lead's decision
+  // suggestions [all|big]: open ones, every one with the lead's decision, or the open big ideas with the team's voices
   suggestions: async () => {
-    const t = (await call('/board')).tasks.filter((x) => x.kind === 'suggestion' && (a[0] === 'all' || !x.decision));
-    return t.map((x) => `${x.id}  ${x.decision || 'open'}  ${x.title}  by ${x.by || '?'}${x.also?.length ? ` (also ${x.also.join(', ')})` : ''}${x.evidence ? `  evidence: ${x.evidence}` : ''}${x.decision === 'accepted' ? `  -> [${x.goal}] @${x.owner}` : ''}${x.why ? `  why: ${x.why}` : ''}`).join('\n') || (a[0] === 'all' ? 'no suggestions' : 'no open suggestions');
+    const t = (await call('/board')).tasks.filter((x) => x.kind === 'suggestion' && (a[0] === 'all' || !x.decision) && (a[0] !== 'big' || x.size === 'big'));
+    if (a[0] === 'big') return t.map((x) => [`${x.id}  ${x.title}  by ${x.by || '?'}  ${x.created}${x.evidence ? `  evidence: ${x.evidence}` : ''}`, ...(x.voices || []).map((v) => `  ${v.by}: ${v.text}`)].join('\n')).join('\n') || 'no open big ideas';
+    return t.map((x) => `${x.id}  ${x.decision || 'open'}${x.size === 'big' ? ' big' : ''}  ${x.title}  by ${x.by || '?'}${x.also?.length ? ` (also ${x.also.join(', ')})` : ''}${x.evidence ? `  evidence: ${x.evidence}` : ''}${x.decision === 'accepted' ? `  -> [${x.goal}] @${x.owner}` : ''}${x.why ? `  why: ${x.why}` : ''}`).join('\n') || (a[0] === 'all' ? 'no suggestions' : 'no open suggestions');
   },
   // suggestion accept <id> <goal> <owner> | suggestion decline <id> "<why>"
   suggestion: async () => {
     const [op, id, x, y] = a, by = process.env.AGENTS_ID || 'owner';
     if (op === 'accept') { const r = await call('/tasks', { op, id, goal: x, owner: y, by }); return `${r.id} accepted: on ${r.goal} for ${r.owner}`; }
     if (op === 'decline') { const r = await call('/tasks', { op, id, why: a.slice(2).join(' '), by }); return `${r.id} declined; ${r.by || 'the author'} hears why at their next wake`; }
-    throw new Error('usage: suggestion accept <id> <goal> <owner> | suggestion decline <id> "<why>"');
+    if (op === 'back') { const r = await call('/tasks', { op, id, text: a.slice(2).join(' '), by }); return `${r.id}: ${r.voices.length} voice${r.voices.length === 1 ? '' : 's'} now`; }
+    throw new Error('usage: suggestion accept <id> <goal> <owner> | suggestion decline <id> "<why>" | suggestion back <id> "<why, or the catch>"');
   },
   // task worktree <id> [repo]: the only way to make a worktree, at ~/wt/<repo>-<id>, recorded on the task (gated goals) |
   // task needs <id> add "<owner>: <what they must do before merging>" | done|undo|drop <n> | tag <n> <owner> | clear (also task edit <id> needs ...) |
@@ -528,7 +531,7 @@ if (!cmds[cmd]) {
     'team',
     'stuck',
     'usage [days]',
-    'wake <id> [why]',
+    'wake <id> [why|dream]',
     'tell <id> <text> [--image <path>] [--pin x,y]...',
     'stop <id>',
     'clear <id>',
@@ -641,9 +644,11 @@ if (!cmds[cmd]) {
     'task worktree <id> [repo]',
     'task base <id> <branch>|auto',
     'suggest "<one line>" [evidence]',
-    'suggestions [all]',
+    'suggest --big "<the change and what it buys>" [evidence]',
+    'suggestions [all|big]',
     'suggestion accept <id> <goal> <owner>',
     'suggestion decline <id> "<why>"',
+    'suggestion back <id> "<why, or the catch>"',
     'merge <task>',
     'merge diff <task>',
     'merge back <task> "<note>"',

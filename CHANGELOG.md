@@ -5,6 +5,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 ## 0.1.2 (unreleased)
 
 ### Added
+- Dream wakes: once a week a squiggle's scheduled wake checks its notes (charter, journal, task notes) against its transcript and fixes the wrong ones; `wake <id> dream` or Dream now runs one. Big ideas: `suggest --big` files a larger change the team backs or challenges on their dream wakes (`suggestion back`), and the lead gets a weekly digest of the ripe ones to bring you.
 - Chat: Slack-like channels (#team, #lead, one per goal) and direct messages with people and squiggles. It's the default view.
 - Chat sidebar is per person: joined channels, open direct messages and Starred. Other channels open as a preview with a Join bar. `channels` joins, leaves, stars, mutes, opens and closes from the terminal.
 - Chat: people make channels (the + on Channels, or Jump to's last result) and add people (person+, the row menu, `/invite`). An @name wakes with the channel's last 20 lines. `channels create|add|remove|purpose|rename|archive` does the same from the terminal.
