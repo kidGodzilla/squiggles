@@ -1,10 +1,14 @@
 // macHelper(name, appName, label): a Swift helper built into its own .app and started by `open`. LaunchServices makes
 // the app the responsible process, so one macOS Allow covers your terminal and the server's squiggles alike (a bare binary's grant
-// went to whichever app launched it). Rebuilt when bin/<name>.swift or .plist is newer. Returns async run(argv) -> JSON text; `allow`
+// went to whichever app launched it). Rebuilt when bin/<name>.swift, .plist or the signing identity changes. Returns async run(argv) -> JSON text; `allow`
 // shows the app. Shared by the CLI and the server (live frames), so nothing here blocks the event loop.
 // o.info: extra Info.plist strings, baked in (and rebuilt when they change), since the signed bundle is what the helper trusts.
 // o.env(argv): NAME=VALUE strings for this launch, through `open --env` (the screen reader's one-use token).
+// Grants survive rebuilds: an ad-hoc signature's designated requirement is its cdhash, so every rebuild lost Screen Recording.
+// signIdentity() picks a team certificate (the requirement becomes bundle id + team), and the bundle's Info.plist carries a hash
+// of source, plist and identity, so a checkout that only touches mtimes rebuilds nothing.
 import { execFileSync, execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,16 +16,33 @@ import path from 'node:path';
 const BIN = path.join(path.dirname(new URL(import.meta.url).pathname), 'bin');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// From `security find-identity -v -p codesigning` text: $SQUIGGLES_SIGN_IDENTITY, else Developer ID Application (five-year cert),
+// else Apple Development, else ad-hoc '-'.
+export function pickIdentity(list, env = process.env) {
+  if (env.SQUIGGLES_SIGN_IDENTITY) return env.SQUIGGLES_SIGN_IDENTITY;
+  const ids = [...String(list).matchAll(/^\s*\d+\)\s+([0-9A-F]{40})\s+"([^"]+)"/gm)];
+  return (ids.find((m) => m[2].startsWith('Developer ID Application:')) || ids.find((m) => m[2].startsWith('Apple Development:')))?.[1] || '-';
+}
+let identity;
+export function signIdentity() {
+  if (identity === undefined) { let list = ''; try { list = execFileSync('security', ['find-identity', '-v', '-p', 'codesigning'], { encoding: 'utf8', timeout: 10000 }); } catch {} identity = pickIdentity(list); }
+  return identity;
+}
+
 export function macHelper(name, appName, label, dir = BIN, o = {}) {
   const src = path.join(dir, `${name}.swift`), plist = path.join(dir, `${name}.plist`), app = path.join(dir, `${appName}.app`), exe = `${app}/Contents/MacOS/${name}`;
   const extra = Object.entries(o.info || {}).map(([k, v]) => `<key>${k}</key><string>${String(v).replace(/[<>&]/g, '')}</string>`).join('');
-  const info = fs.readFileSync(plist, 'utf8').replace('</dict>', `<key>CFBundleExecutable</key><string>${name}</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/>${extra}\n</dict>`);
-  const was = () => { try { return fs.readFileSync(app + '/Contents/Info.plist', 'utf8'); } catch { return ''; } };
-  if (!fs.existsSync(exe) || fs.statSync(exe).mtimeMs < Math.max(fs.statSync(src).mtimeMs, fs.statSync(plist).mtimeMs) || was() !== info) {
+  const base = fs.readFileSync(plist, 'utf8').replace('</dict>', `<key>CFBundleExecutable</key><string>${name}</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/>${extra}\n</dict>`);
+  const id = o.identity ?? signIdentity(), key = crypto.createHash('sha256').update(fs.readFileSync(src)).update('\0' + base + '\0' + id).digest('hex');
+  const info = base.replace('\n</dict>', `<key>SquigglesBuildKey</key><string>${key}</string>\n</dict>`);
+  const was = (() => { try { return fs.readFileSync(app + '/Contents/Info.plist', 'utf8'); } catch { return ''; } })();
+  // A bundle from before build keys keeps the old mtime rule until its first real rebuild, so this change itself drops no grant.
+  const stale = !fs.existsSync(exe) || (was.includes('SquigglesBuildKey') ? was !== info : was !== base || fs.statSync(exe).mtimeMs < Math.max(fs.statSync(src).mtimeMs, fs.statSync(plist).mtimeMs));
+  if (stale) {
     fs.mkdirSync(app + '/Contents/MacOS', { recursive: true });
     fs.writeFileSync(app + '/Contents/Info.plist', info);
     execFileSync('swiftc', ['-O', src, '-o', exe], { stdio: 'inherit' });
-    execFileSync('codesign', ['--force', '--sign', '-', app], { stdio: 'inherit' });
+    execFileSync('codesign', ['--force', '--timestamp=none', '--sign', id, app], { stdio: 'inherit' });
     execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-f', app]); // else the first open after a rebuild fails
   }
   return async (argv) => {

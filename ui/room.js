@@ -458,7 +458,7 @@ const sends = sendTracker({ post: (p) => api(`/squiggles/${p.id}/send`, { text: 
 function sendShow(p) {
   const cw = document.getElementById('cw-' + p.id); if (!cw) return;
   if (!p.el?.isConnected) {
-    const imgs = p.images.length ? `<div class="mimgs">${p.images.map((u) => `<img src="${esc(u)}" alt="Image">`).join('')}</div>` : '';
+    const imgs = p.images.length ? `<div class="mimgs">${p.images.map(attHtml).join('')}</div>` : '';
     p.cls = 'sending m you'; p.html = `${mentionHtml(esc(p.text))}${imgs}<div class="sendstate"></div>`; appendLine(cw, p, false);
     p.el.onclick = (e) => { if (e.target.closest('.again')) sends.go(p); };
   }
@@ -469,7 +469,7 @@ const chatLine = (id, ev) => {
   const s = S.sq[id];
   if (ev.k === 'user' && ev.from === 'owner') {
     const h = ev.human || 'owner';
-    const imgs = (ev.imgs || []).length ? `<div class="mimgs">${ev.imgs.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Image"></a>`).join('')}</div>` : '';
+    const imgs = (ev.imgs || []).length ? `<div class="mimgs">${ev.imgs.map(attHtml).join('')}</div>` : '';
     return h === (S.me || 'owner') ? { cls: 'm you', text: ev.text, html: mentionHtml(esc(ev.text)) + imgs } : { cls: 'm you other', text: ev.text, html: mentionHtml(esc(`${humanName(B.humans, h)}: ${ev.text}`)) + imgs };
   }
   if (ev.k === 'user') {
@@ -682,26 +682,37 @@ document.addEventListener('keydown', (e) => {
   else return;
   e.preventDefault(); e.stopPropagation();
 }, true);
-// Images in chat: paste, drop or pick; shown as a tray above the input until sent. Big photos are scaled to
+// Images in chat, PDFs and text files: paste, drop or pick; shown as a tray above the input until sent. Big photos are scaled to
 // 2000 px JPEG in the browser so phone shots stay well under the model's 5 MB image limit.
 function wireAttach(form, ta, zone) {
   form._imgs = [];
   const tray = document.createElement('div'); tray.className = 'atts';
-  const pick = document.createElement('input'); pick.type = 'file'; pick.accept = 'image/*'; pick.multiple = true; pick.hidden = true;
-  const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'attach'; btn.title = 'Attach image'; btn.setAttribute('aria-label', 'Attach image');
+  const pick = document.createElement('input'); pick.type = 'file'; pick.accept = ATT_ACCEPT; pick.multiple = true; pick.hidden = true;
+  const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'attach'; btn.title = 'Attach image, PDF or text file'; btn.setAttribute('aria-label', 'Attach file');
   btn.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M13.5 7.5l-5.6 5.6a3.3 3.3 0 01-4.7-4.7l5.9-5.9a2.2 2.2 0 013.1 3.1L6.4 11.4a1.1 1.1 0 01-1.6-1.6l5.3-5.3"/></svg>';
   form.prepend(tray); ta.after(btn, pick);
-  const paint = () => { tray.innerHTML = form._imgs.map((u, i) => `<span><img src="${esc(u)}" alt="Image to send"><button type="button" data-i="${i}" title="Remove" aria-label="Remove image">×</button></span>`).join(''); tray.classList.toggle('on', form._imgs.length > 0); };
-  const add = async (files) => { for (const f of files) if (/^image\//.test(f.type) && form._imgs.length < 8) form._imgs.push(await shrinkImage(f)); paint(); ta.focus(); };
+  const paint = () => { tray.innerHTML = form._imgs.map((u, i) => `<span>${/^data:image\//.test(u) ? `<img src="${esc(u)}" alt="Image to send">` : `<b class="attf">${esc(attName(u))}</b>`}<button type="button" data-i="${i}" title="Remove" aria-label="Remove image">×</button></span>`).join(''); tray.classList.toggle('on', form._imgs.length > 0); };
+  const add = async (files) => { const skip = []; for (const f of files) if (form._imgs.length < 8) { if (/^image\//.test(f.type)) form._imgs.push(await shrinkImage(f)); else if (canAttach(f)) form._imgs.push(await readAttach(f)); else skip.push(f.name); } if (skip.length) toast(`Can't attach ${skip.join(', ')}: images, PDFs and text files only, 20 MB each`); paint(); ta.focus(); };
   form._paint = paint;
   btn.onclick = () => pick.click();
   pick.onchange = () => { add([...pick.files]); pick.value = ''; };
   tray.onclick = (e) => { const b = e.target.closest('button[data-i]'); if (b) { form._imgs.splice(+b.dataset.i, 1); paint(); } };
-  ta.addEventListener('paste', (e) => { const fs = [...(e.clipboardData?.files || [])].filter((f) => /^image\//.test(f.type)); if (fs.length) { e.preventDefault(); add(fs); } });
+  ta.addEventListener('paste', (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); add(fs); } });
   zone.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); zone.classList.add('dropping'); } });
   zone.addEventListener('dragleave', (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove('dropping'); });
-  zone.addEventListener('drop', (e) => { zone.classList.remove('dropping'); const fs = [...e.dataTransfer.files].filter((f) => /^image\//.test(f.type)); if (fs.length) { e.preventDefault(); add(fs); } });
+  zone.addEventListener('drop', (e) => { zone.classList.remove('dropping'); const fs = [...e.dataTransfer.files]; if (fs.length) { e.preventDefault(); add(fs); } });
 }
+// Non-image attachments: sent as data URLs carrying ;name= so the saved file keeps a readable name.
+const ATT_ACCEPT = 'image/*,application/pdf,text/*,.md,.csv,.json,.log,.yaml,.yml';
+const ATT_TEXT = /\.(txt|md|csv|json|log|ya?ml|html|xml|js|mjs|ts|py|sh|swift|css)$/i;
+const canAttach = (f) => f.size <= 20e6 && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name) || /^text\//.test(f.type) || f.type === 'application/json' || ATT_TEXT.test(f.name));
+function readAttach(f) {
+  const type = /\.pdf$/i.test(f.name) ? 'application/pdf' : f.type === 'application/pdf' || f.type === 'application/json' || /^text\//.test(f.type) ? f.type : 'text/plain';
+  return new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result).replace(/^data:[^,]*?;base64,/, `data:${type};name=${encodeURIComponent(f.name)};base64,`)); r.readAsDataURL(f); });
+}
+const attName = (u) => decodeURIComponent(/;name=([^;,]*)/.exec(u)?.[1] || '') || 'File';
+// A sent attachment: images show, other files are a link with their name (chat-<time>-<rand>-<name>.<ext> on disk).
+const attHtml = (u) => /\.(png|jpe?g|gif|webp)$|^data:image\//i.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="Image"></a>` : `<a class="attf" href="${esc(u)}" target="_blank" rel="noopener">${esc(u.startsWith('data:') ? attName(u) : (/^chat-\d{14}-[a-z0-9]{4}-(.+)$/.exec(u.split('/').pop())?.[1] || u.split('/').pop()))}</a>`;
 const takeImages = (form) => { const v = form._imgs.splice(0); form._paint(); return v; };
 function shrinkImage(file) {
   const read = () => new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(file); });

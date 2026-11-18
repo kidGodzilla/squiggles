@@ -21,6 +21,7 @@ import { createAsks, runAsk } from './asks.mjs';
 import { createPicks } from './picks.mjs';
 import { needsList, alertWake } from './needs.mjs';
 import { stuckList, stuckBrief } from './stuck.mjs';
+import { createAttach, isImage } from './attach.mjs';
 import { reportHoldMs, reportsText, reportLines, away } from './focus.mjs';
 import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
@@ -721,7 +722,8 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
     if (p === 'cursor' && !cursorFenced()) { const why = `Cursor fence missing from ${CURSOR_HOOKS}: run node ${path.join(ROOT, 'cursor', 'install.mjs')}`; emit(id, { k: 'log', text: why }); setStatus(id, 'idle', why); return; }
     r.lastWake = now(); r.turns = 0; r.board0 = ownNotes(id);
     setStatus(id, 'working', '');
-    return p === 'pi' ? piTurn(s, content, images) : p === 'cursor' ? cursorTurn(s, content) : codexTurn(s, content, images);
+    const pics = images.filter(isImage); // other providers take images only; PDFs and text reach them by path
+    return p === 'pi' ? piTurn(s, content, pics) : p === 'cursor' ? cursorTurn(s, content) : codexTurn(s, content, pics);
   }
   if (r.proc && r.status !== 'working' && r.sig !== launchSig(s)) { const old = r.proc; r.proc = null; old.kill('SIGTERM'); emit(id, { k: 'log', text: 'settings changed: relaunching' }); }
   if (!r.proc) launch(s);
@@ -731,23 +733,8 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
   setStatus(id, 'working', '');
   r.proc.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: images.length ? [{ type: 'text', text: content }, ...images.map(imageBlock).filter(Boolean)] : content } }) + '\n');
 }
-// Chat images: the page or CLI sends data URLs; each is saved under files/ and sent to the squiggle as an image block.
-function saveImage(url) {
-  const m = /^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)$/.exec(url || '');
-  if (!m) throw new Error('images must be png, jpeg, gif or webp data URLs');
-  const buf = Buffer.from(m[2], 'base64');
-  if (buf.length > 20e6) throw new Error('image over 20 MB');
-  fs.mkdirSync(FILES, { recursive: true });
-  const f = `chat-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}-${Math.random().toString(36).slice(2, 6)}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`;
-  fs.writeFileSync(path.join(FILES, f), buf);
-  return f;
-}
-// Claude takes up to 5 MB per image; bigger ones go by path only (the text names it).
-function imageBlock(f) {
-  const buf = fs.readFileSync(path.join(FILES, f)), ext = path.extname(f).slice(1);
-  if (buf.length > 5e6) return null;
-  return { type: 'image', source: { type: 'base64', media_type: `image/${ext === 'jpg' ? 'jpeg' : ext}`, data: buf.toString('base64') } };
-}
+// Chat attachments: attach.mjs saves them under files/ and builds Claude's image and document blocks.
+const attach = createAttach(FILES), saveImage = attach.save, imageBlock = attach.block;
 
 // @mentions in a chat: "@lead" or "@<id or name>" in a message to one squiggle also goes to the mentioned one,
 // with the chat's last few lines; its reply at the end of that turn is posted back into the original chat.

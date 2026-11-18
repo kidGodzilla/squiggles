@@ -136,7 +136,13 @@ test('post --image: the picture goes with the post and shows in the channel, as 
   await until(async () => (await get('/api/chat/read?ch=dm:iris')).messages.filter((m) => m.imgs?.length).length === 2, () => log.slice(-600));
   const m = (await get('/api/chat/read?ch=dm:iris')).messages.find((x) => x.text === 'see this');
   assert.match(m.imgs[0], /^\/files\/chat-.*\.png$/);
-  assert.match(cli('post', '@iris', '--image', path.join(room, 'x.txt')), /--image must be png/);
+  // PDFs go too, keeping their name; other files are refused before anything is sent.
+  const pdf = path.join(room, 'Floor plan.pdf'); fs.writeFileSync(pdf, '%PDF-1.4 plan');
+  assert.match(cli('post', '@iris', 'the plan', '--image', pdf), /posted in dm:iris, woke iris/);
+  await until(async () => (await get('/api/chat/read?ch=dm:iris')).messages.some((x) => x.text === 'the plan'), () => log.slice(-600));
+  const p = (await get('/api/chat/read?ch=dm:iris')).messages.find((x) => x.text === 'the plan');
+  assert.match(p.imgs[0], /^\/files\/chat-\d{14}-[a-z0-9]{4}-floor-plan\.pdf$/);
+  assert.match(cli('post', '@iris', '--image', path.join(room, 'x.zip')), /--image must be an image/);
 });
 
 test('lists: the owner sees what they joined; join, star, mute, open, close and leave from the CLI; a page post joins', async () => {

@@ -403,7 +403,7 @@ function statusHtml(m) {
 function msgHtml(m, head, bar = true) {
   const w = whoIs(m.from), t = tsOf(m.ts), sys = m.from.kind === 'harness' || m.from.kind === 'terminal';
   const text = sys ? `<details class="csysd"><summary>${esc(String(m.text).split('\n')[0].slice(0, 140))}</summary>${body(m.text)}</details>` : body(m.text);
-  const imgs = (m.imgs || []).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img class="cimg" src="${esc(u)}" alt="Image" loading="lazy"></a>`).join('');
+  const imgs = (m.imgs || []).map((u) => /\.(png|jpe?g|gif|webp)$|^data:image\//i.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener"><img class="cimg" src="${esc(u)}" alt="Image" loading="lazy"></a>` : attHtml(u)).join('');
   const state = m.state === 'failed' ? ' failed' : m.state && m.state !== 'sent' ? ' pending' : '';
   // Reactions ride the 1:1's key (squiggle id + event time), so a reaction shows in both views.
   const sid = agentOf(C.ch), rx = sid && !m.state && !sys && (m.from.kind === 'human' || m.from.id === sid) ? ` data-ts="${t}"` : '';

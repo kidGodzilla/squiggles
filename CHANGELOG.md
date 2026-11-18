@@ -5,6 +5,9 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 ## 0.1.2 (unreleased)
 
 ### Added
+- Chat and the 1:1 take PDFs and text files too (drop, paste or the paperclip; `tell --image` takes them). Claude squiggles get PDFs as documents; others get the saved path.
+- Inbox: PDFs, spreadsheets, images and other binaries reach the lead by path instead of as raw bytes.
+- Screen helpers keep their Screen Recording permission across rebuilds: they're signed with your Developer ID or Apple Development certificate when you have one (`SQUIGGLES_SIGN_IDENTITY` overrides), and rebuild only when source, plist or certificate change.
 - Chat opens a conversation at its first unread line (New), else the newest, and coming back to Chat lands there again.
 - Picks: Later sets a pick aside for 3 hours in one click (`pick later <id> [when]` for 30m, 2h, tonight, tomorrow or HH:MM); it comes back on its own.
 - Review: every item has an Ask <owner> button that opens their 1:1 with the item quoted; `tell <id> --about <pick, ask, watch or task id>` does the same from the terminal.

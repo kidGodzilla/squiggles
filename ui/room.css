@@ -775,6 +775,9 @@ body.v-one.screen:not(.v-meet) #chats .cw.office { left: auto !important; width:
 .m .mimgs, .ctext .mimgs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px }
 .m .mimgs:first-child, .ctext .mimgs:first-child { margin-top: 0 }
 .m .mimgs img, .ctext .mimgs img { display: block; max-width: 220px; max-height: 180px; border-radius: 8px; object-fit: cover }
+/* File attachments: a named chip, in the tray and in sent messages. */
+.attf { display: inline-flex; align-items: center; min-height: 44px; max-width: 220px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: inherit; text-decoration: none }
+.atts .attf { min-height: 56px; box-sizing: border-box }
 /* Agent message images: whole image, not cropped; click opens full size */
 .m .mimg, .ctext .mimg { display: block; max-width: 100% }
 .m .mimg img, .ctext .mimg img { max-width: min(100%, 480px); max-height: 280px; width: auto; height: auto; object-fit: contain; background: rgba(127,127,127,.08) }

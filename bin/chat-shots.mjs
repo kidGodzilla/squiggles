@@ -1,6 +1,6 @@
 // Chat view screenshots and checks on a temp room (never the live one): node bin/chat-shots.mjs <shots dir> [--patch <branch>]
 // --patch applies `git diff main...<branch>` to the copy, for UI work that needs server code not yet on main.
-// Checks: Chat opens by default, #team/goal/DM streams render, a goal post routes to its owner, no page errors. Exits 1 on a failed check.
+// Checks: Chat opens by default, #team/goal/DM streams render, a goal post routes to its owner, a dropped PDF sends, no page errors. Exits 1 on a failed check.
 import fs from 'node:fs'; import net from 'node:net'; import os from 'node:os'; import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -95,6 +95,21 @@ try {
   // The box is the 1:1's: one draft store, attach tray, dictate, c and Esc, Discuss prefill.
   ok(await ev("(() => { const ta = document.querySelector('#cta'); ta.value = 'half a thought'; ta.dispatchEvent(new Event('input')); chatOpen('dm:ada'); const away = document.querySelector('#cta').value === ''; chatOpen('dm:iris'); const back = document.querySelector('#cta').value === 'half a thought'; const shared = draftGet('iris') === 'half a thought'; ta.value = ''; ta.dispatchEvent(new Event('input')); return away && back && shared && draftGet('iris') === '' })()"), 'Chat drafts live in the 1:1 store: kept per DM, shared with that squiggle\'s 1:1');
   ok(await ev("(() => { const f = document.querySelector('#ccomp'), b = f.querySelector('.cbox .attach'), m = f.querySelector('.cbox .mic'); f._imgs.push('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='); f._paint(); const tray = f.querySelector('.atts.on img')?.offsetHeight > 0; f.querySelector('.atts button[data-i]').click(); return !!b && b.offsetHeight > 0 && !!m && tray && !f.querySelector('.atts.on') })()"), 'Chat box has the 1:1\'s attach button, image tray and dictate');
+  // A dropped PDF joins the tray as a named chip, a zip is refused with a toast, and the sent post links the saved file.
+  // Posted in the lead's DM, already in the owner's list, so the sidebar checks below still see only it.
+  await ev("chatOpen('lead'), true"); await pause(400);
+  ok(await ev(`(async () => {
+    const f = document.querySelector('#ccomp'), zone = document.querySelector('.cmain'), drop = (files) => { const dt = new DataTransfer(); files.forEach((x) => dt.items.add(x)); zone.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); };
+    drop([new File(['%PDF-1.4 plan'], 'Floor plan.pdf', { type: 'application/pdf' }), new File(['PK'], 'x.zip', { type: 'application/zip' })]);
+    for (let i = 0; i < 40 && !f.querySelector('.atts .attf'); i++) await new Promise((r) => setTimeout(r, 50));
+    const chip = f.querySelector('.atts.on .attf')?.textContent, n = f._imgs.length, toastSaid = [...document.querySelectorAll('.toast')].some((t) => t.textContent.includes("Can't attach x.zip"));
+    const t = document.querySelector('#cta'); t.value = 'the plan'; t.dispatchEvent(new Event('input')); f.requestSubmit();
+    let a; for (let i = 0; i < 60 && !a; i++) { await new Promise((r) => setTimeout(r, 100)); a = [...document.querySelectorAll('#cstream .cm:not(.pending) a.attf')].find((x) => /-floor-plan\\.pdf$/.test(x.getAttribute('href'))); }
+    const body = a && await fetch(a.getAttribute('href')).then((r) => r.text());
+    return (chip === 'Floor plan.pdf' && n === 1 && toastSaid && a?.textContent === 'floor-plan.pdf' && a.offsetHeight >= 44 && body === '%PDF-1.4 plan') || JSON.stringify({ chip, n, toastSaid, a: a?.outerHTML, body });
+  })()`) === true, 'Chat takes a dropped PDF: named chip in the tray, zip refused, post links the saved file');
+  await shot('1440-dark-pdf-drop');
+  await ev("chatOpen('dm:iris'), true"); await pause(400);
   ok(await ev("(() => { document.querySelector('#cta').blur(); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); const f = document.activeElement?.id === 'cta'; document.querySelector('#cta').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return f && document.activeElement?.id !== 'cta' })()"), 'c focuses Chat\'s box, Esc leaves it');
   ok(await ev("(() => { discuss('ada', 'About the footer pick'); const ok1 = C.ch === 'dm:ada' && document.querySelector('#cta').value === 'About the footer pick' && B.view === 'chat'; const ta = document.querySelector('#cta'); ta.value = ''; ta.dispatchEvent(new Event('input')); chatOpen('dm:iris'); return ok1 })()"), 'Discuss while in Chat puts the item in that squiggle\'s DM box');
   await shot('1440-composer');

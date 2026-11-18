@@ -17,10 +17,12 @@ const [cmd, ...a] = process.argv.slice(2);
 const UNLOCKS = /^\/(squiggles(\/[^/]+\/(update|stop|clear|remove))?|files|quit|slots|share|watches|humans|room|peers|tasks)$/;
 // A local picture as the data URL the room takes (tell and post --image).
 const imageUrl = async (img) => {
-  const { readFileSync } = await import('node:fs'), { resolve, extname } = await import('node:path');
-  const type = { '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.gif': 'gif', '.webp': 'webp' }[extname(img).toLowerCase()];
-  if (!type) throw new Error('--image must be png, jpg, gif or webp');
-  return `data:image/${type};base64,${readFileSync(resolve(img)).toString('base64')}`;
+  const { readFileSync } = await import('node:fs'), { resolve, extname, basename } = await import('node:path');
+  const e = extname(img).toLowerCase(), pic = { '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.gif': 'gif', '.webp': 'webp' }[e];
+  // PDFs and text files ride the same flag; the server keeps the name.
+  const type = pic ? `image/${pic}` : e === '.pdf' ? 'application/pdf' : /^\.(txt|md|csv|json|log|ya?ml|html|xml|js|mjs|ts|py|sh|swift|css)$/.test(e) ? 'text/plain' : '';
+  if (!type) throw new Error('--image must be an image (png, jpg, gif, webp), a PDF or a text file');
+  return `data:${type}${pic ? '' : `;name=${encodeURIComponent(basename(img))}`};base64,${readFileSync(resolve(img)).toString('base64')}`;
 };
 const call = (path, body) => callWithUnlock(base, path, body, process.stdin.isTTY && UNLOCKS.test(path) && (() => askCode('this change')));
 
