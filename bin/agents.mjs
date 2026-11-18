@@ -345,13 +345,13 @@ const cmds = {
     return `joining as ${r.name} (pid ${r.pid})${r.ends ? `; leaves at ${r.ends.slice(11)} + 5 min` : ''}; call status to follow it, call leave to hang up`;
   },
   // screen diff <task> | url <url> | file <path> | annotate <picture> --ring n,x,y... | off [--as <id>]: pin it on the shared screen beside your 1:1; a .mp4/.mov/.webm file plays as video
-  // screen status | allow | windows [app] | capture <windowId|app> [out.png] [--json]: this Mac's windows via ScreenCaptureKit, local (no server).
+  // screen status | allow | windows [app] | capture <windowId|app> [out.png] [--json]: this Mac's windows via ScreenCaptureKit, run by the room server.
   // Only `allow` shows the macOS prompt; captures land in the data folder's runs/screens/ (kept 24 h) unless given a path.
   // screen window <windowId|app> [--as <id>]: capture one window and pin it on the shared screen. The whole display only by name: --display.
   // --live 2m: keep it live, refreshed every 3 s while the page shows it, up to 10m.
   screen: async () => {
     if (['status', 'allow', 'windows', 'capture', 'window'].includes(a[0])) {
-      const json = a.includes('--json'), r = a.filter((x) => x !== '--json'), run = macHelper('screen-reader', 'ScreenReader', 'the screen reader');
+      const json = a.includes('--json'), r = a.filter((x) => x !== '--json'), run = async (argv) => JSON.stringify(await call('/screen/reader', { argv })); // only the room server starts the helper
       if (r[0] === 'status' || r[0] === 'allow') { const v = JSON.parse(await run([r[0]])); return json ? v : `screen recording: ${v.status}`; }
       if (r[0] === 'windows') { const v = JSON.parse(await run(['windows', ...(r[1] ? ['--app', r.slice(1).join(' ')] : [])])); return json ? v : v.map((w) => `${w.id}  ${w.app}${w.title ? `  ${w.title}` : ''}  ${w.width}x${w.height}${w.active ? '  (front)' : ''}`).join('\n') || 'no windows'; }
       const { mkdirSync } = await import('node:fs'), { resolve } = await import('node:path'), { dataDir } = await import('../config.mjs'), dir = `${dataDir()}/runs/screens/`;

@@ -109,6 +109,10 @@ export function labelled(text, { from, who, leadId, name }) {
 const LIVE_NO = { status: 403, error: 'live Mac windows can show private data: Claude squiggles only' };
 // Frame and live GETs. Pages and the owner pass; a squiggle caller must be Claude, whoever's screen it is.
 export const liveViewRefusal = ({ caller = '', claude = false }) => caller && !claude ? LIVE_NO : null;
+// The screen reader (window list and captures) runs for callers on this Mac only, never a remote or tunnelled caller,
+// and a squiggle caller must be Claude.
+export const readerRefusal = ({ local = false, remote = false, caller = '', claude = false }) =>
+  !local || remote ? { status: 403, error: 'the screen reader runs for this Mac only' } : caller && !claude ? LIVE_NO : null;
 
 // file is resolved. Everyone gets the fence and the credentials list: the page never pins a file and a shared session has no reason to read the fenced folders.
 // The private-data fence binds non-Claude squiggles, so only a Claude squiggle passes it, as with its own Read tool.

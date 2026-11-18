@@ -135,5 +135,5 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
     throw err('op: unlock, lock, set, clear, local or status');
   }
 
-  return { ok, status, op, allowed, prove, session, owner, page, codeLen: () => mem?.codeLen || 0 };
+  return { ok, status, op, allowed, prove, session, owner, page, codeLen: () => mem?.codeLen || 0, isLocal };
 }

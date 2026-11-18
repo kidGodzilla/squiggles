@@ -25,7 +25,7 @@ import { reportHoldMs, reportsText, reportLines, away } from './focus.mjs';
 import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
 import { HOME_FENCE } from './fence.mjs';
-import { sender, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, humansRefusal, roomRefusal, peersRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner } from './gates.mjs';
+import { sender, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner } from './gates.mjs';
 import { wantsPrecheck, precheckPrompt, runPrecheck, PRECHECK_MODEL } from './precheck.mjs';
 import { burns, burnDue, BURN_TEXT } from './burn.mjs';
 import { createWaits, bgStarted, bgEnded, ownRuns } from './waits.mjs';
@@ -59,7 +59,7 @@ import { parseMcp, knownServers, mcpLaunch } from './mcp.mjs';
 import { toolsFor } from './tools.mjs';
 import { codeStamp, codeChanged } from './codestamp.mjs';
 import { annotate, pruneScreens } from './annotate.mjs';
-import { macHelper } from './mac-helper.mjs';
+import { screenReader, readerArgs } from './screen-reader.mjs';
 import { liveFeed, LIVE_MAX } from './live.mjs';
 
 const home = (p) => String(p || '').replace(/^~(?=\/|$)/, os.homedir());
@@ -770,10 +770,10 @@ function relayMentions(id, text, from, human) {
 // diff <task> from the merge queue, url <http(s) page> in a frame, file <path> (text, or an image), off.
 const SCREEN_MAX = 400000, IMG = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const VIDEO = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm' };
-const liveScreen = new Map(), mediaFile = new Map(), liveFeeds = new Map();
+const liveScreen = new Map(), mediaFile = new Map(), liveFeeds = new Map(), reader = screenReader({ port: PORT });
 // One window kept live. The first capture names it; later ones follow that window id, so a second window of the app can't take over.
 async function liveShot(id, target, ms) {
-  const run = macHelper('screen-reader', 'ScreenReader', 'the screen reader'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-'));
+  const run = reader.run, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-'));
   let follow = String(target || '').trim(), first;
   if (!follow) throw new Error('screen window <windowId|app> --live: name one window; the whole display only with --display');
   const capture = async () => {
@@ -1716,6 +1716,17 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/tts') {
       const file = await tts(url.searchParams.get('text') || '', voiceFor(url.searchParams.get('id') || ''));
       return serveFile(res, file);
+    }
+    // The CLI's screen verbs run the helper here, with a one-use token; the helper spends it at /api/screen/token.
+    if (url.pathname === '/api/screen/reader' && req.method === 'POST') {
+      const b = await body(req, res), caller = await callerSquiggle(req), cs = caller && loadSquiggle(caller);
+      const no = readerRefusal({ local: pass.isLocal(req), caller, claude: !!cs && !providerOf(cs) });
+      if (no) return json(res, { error: no.error }, no.status);
+      return json(res, JSON.parse(await reader.run(readerArgs(b.argv))));
+    }
+    if (url.pathname === '/api/screen/token' && req.method === 'POST') {
+      const b = await body(req, res), ok = pass.isLocal(req) && reader.spend(b.token);
+      return json(res, ok ? { ok } : { error: 'no such screen reader token' }, ok ? 200 : 403);
     }
     if (url.pathname === '/api/call' && req.method === 'GET') return json(res, callStatus());
     if (url.pathname === '/api/call' && req.method === 'POST') { const b = await body(req, res); return json(res, b.op === 'leave' ? await callLeave() : callJoin(b.url, b.until)); }

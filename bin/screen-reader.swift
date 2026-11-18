@@ -1,6 +1,8 @@
 // Local screen reader: lists on-screen windows and captures one to a PNG, through ScreenCaptureKit.
 // screen-reader status | allow | windows [--app <name>] | capture <windowId|app|--display> <out.png>
 // Prints JSON. Only `allow` asks for screen recording; everything else fails with a clear error instead of prompting.
+// Every verb but status needs a one-use token the room server minted for this launch (env SCREEN_READER_TOKEN); the helper
+// spends it at the server on 127.0.0.1:<RoomPort from its own signed Info.plist>, so a process that opens the app by name gets nothing.
 import AppKit
 import CoreGraphics
 import Foundation
@@ -23,6 +25,23 @@ func requireUnlocked() {
   if let d = CGSessionCopyCurrentDictionary() as? [String: Any], (d["CGSSessionScreenIsLocked"] as? Bool) == true || (d["CGSSessionScreenIsLocked"] as? Int) == 1 {
     fail("The Mac is locked, so its windows can't be captured. Pages and builds still work; Mac windows need it unlocked.", 3)
   }
+}
+
+func requireRoom() {
+  let token = ProcessInfo.processInfo.environment["SCREEN_READER_TOKEN"] ?? ""
+  let port = Bundle.main.object(forInfoDictionaryKey: "RoomPort") as? String ?? "4317"
+  let refuse = "Only the room server starts the screen reader: use `agents.mjs screen`."
+  guard token.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil, let url = URL(string: "http://127.0.0.1:\(port)/api/screen/token") else { fail(refuse, 4) }
+  var req = URLRequest(url: url, timeoutInterval: 10)
+  req.httpMethod = "POST"; req.setValue("application/json", forHTTPHeaderField: "content-type")
+  req.httpBody = try! JSONSerialization.data(withJSONObject: ["token": token])
+  let done = DispatchSemaphore(value: 0); var ok = false
+  URLSession.shared.dataTask(with: req) { data, res, _ in
+    if (res as? HTTPURLResponse)?.statusCode == 200, let d = data, let v = try? JSONSerialization.jsonObject(with: d) as? [String: Any], v["ok"] as? Bool == true { ok = true }
+    done.signal()
+  }.resume()
+  done.wait()
+  if !ok { fail(refuse, 4) }
 }
 
 // Normal app windows only: layer 0, on screen, with a size worth looking at.
@@ -84,6 +103,7 @@ func opt(_ k: String) -> String? { args.firstIndex(of: k).flatMap { $0 + 1 < arg
 
 Task {
   do {
+    if args.first != "status" { requireRoom() }
     switch args.first {
     case "status": out(["status": CGPreflightScreenCaptureAccess() ? "allowed" : "not allowed"])
     case "allow":

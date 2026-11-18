@@ -22,6 +22,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - Chat rows have a menu (right-click, Shift-F10 or ⋯): Star, Mute, Copy link, Open 1:1, and Leave channel or Close conversation with Undo.
 
 ### Security
+- The screen reader answers only launches the room server starts, with a one-use token; `screen status|windows|capture` now go through the server, for this Mac and Claude squiggles only.
 - The shared screen refuses a hard-linked file outside the files and research folders. Inside them it shows one only when all of its links are in those folders. A hard link to a backup or an SSH key used to pass the name and path checks.
 - With private rules on, non-Claude squiggles can't capture this Mac's screen. That covers the screen capture commands, the helper app by name or glob, and `screencapture`. With a private folder or machine, `runs/screens` is private too.
 - Only Claude squiggles, and only on a Claude squiggle's screen, can start a live window. Only pages and Claude squiggles can read its frames.
