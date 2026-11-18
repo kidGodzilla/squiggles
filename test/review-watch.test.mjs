@@ -13,7 +13,7 @@ function page({ can, watches = [], asks = [] }) {
     api: async (p, b) => { if (b) calls.push(b); return p === '/needs' ? [] : {}; }, askCode: async () => true, unlocked: async (go, title) => { calls.push(title); return go(); }, toast() {}, setView() {}, oneOnOne() {},
     S: { sq: { logs: { name: 'Logs' }, boss: { lead: true } } }, console,
     esc: (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]) });
-  vm.runInContext(`const PICK = { list: [] }, pickCard = () => '';\n${read('ui/asks.js')}\n${read('ui/review.js')}\nglobalThis.t = { ASK, RV, paintReview, rvWaiting, watchAct };`, ctx);
+  vm.runInContext(`const PICK = { list: [], later: [] }, pickCard = () => '';\n${read('ui/asks.js')}\n${read('ui/review.js')}\nglobalThis.t = { ASK, RV, paintReview, rvWaiting, watchAct };`, ctx);
   Object.assign(ctx.t.ASK, { can, list: asks }); ctx.t.RV.watches = watches; ctx.t.paintReview();
   return { html: box.innerHTML, calls, t: ctx.t };
 }
