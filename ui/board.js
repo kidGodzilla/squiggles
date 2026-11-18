@@ -48,7 +48,7 @@ function foldGoals(tier, on = !B.gfold.has(tier)) {
   try { localStorage.agentsGoalFold = JSON.stringify([...B.gfold]); } catch {} renderGoals();
 }
 const foldHead = (tier, name, n) => `<button class="gfold" type="button" data-fold="${tier}" aria-expanded="${!B.gfold.has(tier)}" title="${B.gfold.has(tier) ? 'Show' : 'Fold'} ${name}"><span class="chev${B.gfold.has(tier) ? '' : ' on'}"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>${name}${n == null ? '' : `<small>${n}</small>`}</button>`;
-// Due (t83): days left in words; past due says so.
+// Due: days left in words; past due says so.
 function dueLine(d) {
   const n = Math.round((new Date(d + 'T00:00') - new Date(new Date().toDateString())) / 864e5), day = new Date(d + 'T00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   return `<span class="gn gdue${n < 0 ? ' over' : ''}">${n < 0 ? `Overdue since ${day}` : n === 0 ? 'Due today' : n === 1 ? 'Due tomorrow' : `Due ${day}, in ${n} days`}</span>`;
@@ -826,7 +826,18 @@ $('#calWeek').onclick = (e) => {
   const d = e.target.closest('[data-day]'); if (d) { B.week = mondayOf(new Date(d.dataset.day + 'T12:00')); B.calMode = 'week'; try { localStorage.agentsCalMode = 'week'; } catch {} B.calScrolled = false; loadCal(); syncUrl(); }
 };
 
-// ---------- tabs: Room | Lead | Team | Calendar | Goals | Tasks | Merge ----------
+// ---------- views: the Apps menu (apps.js) and every view behind it ----------
+// Settings app : Team, Files and Preferences (the 'settings' view) behind one list.
+// URL ?view=settings&s=team|files|prefs; old ?view=team and ?view=files land there. Phone: the list first (B.slist), a section slides in.
+const SET_SECS = { team: 'team', files: 'files', prefs: 'settings' }, SEC_OF = { team: 'team', files: 'files', settings: 'prefs' };
+const SET_PHONE = matchMedia('(max-width: 760px)');
+function openSettingsApp(nav) {
+  if (SET_PHONE.matches) { B.slist = true; return setView('settings', '', nav); }
+  let s = ''; try { s = localStorage.agentsSet || ''; } catch {}
+  setView(SET_SECS[s] || 'team', '', nav);
+}
+$('#setNav').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (b) setView(SET_SECS[b.dataset.sec]); };
+$('#setBack').onclick = () => openSettingsApp();
 function setView(v, who, nav) {
   // lead and one are the office: one squiggle alone with the user (lead = the lead's office, one = anyone else's).
   // meeting is the office for a meeting's attendees together.
@@ -836,8 +847,10 @@ function setView(v, who, nav) {
   B.view = v; B.who = who; closePop(); paintMeetOn(); if (v !== 'merge' && B.diff) closeDiff(false);
   document.body.classList.toggle('v-goals', v === 'goals'); document.body.classList.toggle('v-tasks', v === 'tasks'); document.body.classList.toggle('v-merge', v === 'merge'); document.body.classList.toggle('v-files', v === 'files'); document.body.classList.toggle('v-team', v === 'team'); document.body.classList.toggle('v-settings', v === 'settings'); document.body.classList.toggle('v-cal', v === 'calendar'); document.body.classList.toggle('v-chat', v === 'chat');
   document.body.classList.toggle('v-one', office); document.body.classList.toggle('v-meet', v === 'meeting'); if (v !== 'meeting') document.body.classList.remove('sharing'); document.body.classList.toggle('v-lead', v === 'lead'); if (v === 'lead') loadCall(); setOffice(office ? who : '');
-  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
-  $('.tabs .tmore').classList.toggle('on', ['lead', 'team', 'calendar', 'goals', 'files'].includes(v)); moreTabs(false);
+  const sec = SEC_OF[v]; B.slistNow = v === 'settings' && !!B.slist; B.slist = false;
+  document.body.classList.toggle('v-sgrp', !!sec); document.body.classList.toggle('slist', B.slistNow);
+  if (sec) { document.querySelectorAll('#setNav [data-sec]').forEach((b) => b.dataset.sec === sec && !B.slistNow ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); if (!B.slistNow) try { localStorage.agentsSet = sec; } catch {} }
+  window.appsPaint?.(); // the app name beside the Apps button
   try { localStorage.agentsView = v === 'one' ? 'one:' + who : v; } catch {}
   // The view lives in the URL (?view=tasks, ?view=one&with=<id>): back, forward, new tabs and copied links.
   const q = viewUrl(v, who);
@@ -863,10 +876,6 @@ function focusOffice(force) {
     if ((force || !typing) && !document.body.classList.contains('locked')) $('#teamq').focus();
   });
 }
-// Phone bottom bar: More opens Team, Calendar and Goals above the bar.
-const moreTabs = (on) => { $('.tabs').classList.toggle('open', on); $('.tabs .tmore').setAttribute('aria-expanded', String(on)); };
-document.querySelector('.tabs').onclick = (e) => { if (e.target.closest('.tmore')) { e.stopPropagation(); return moreTabs(!$('.tabs').classList.contains('open')); } const v = e.target.dataset.view; if (v) setView(v); };
-document.addEventListener('click', (e) => { if (!e.target.closest('.tabs')) moreTabs(false); });
 function viewUrl(v = B.view, who = B.who) {
   const p = new URLSearchParams(); if (v) p.set('view', v); // room too: Chat is the default
   if (v === 'chat' && C.ch && chatUrlOpen()) p.set('ch', C.ch); if (v === 'one') p.set('with', who);
@@ -875,6 +884,7 @@ function viewUrl(v = B.view, who = B.who) {
   if (v === 'tasks') { if (B.tq) p.set('q', B.tq); if (B.tgoal) p.set('goal', B.tgoal); if (B.towner) p.set('owner', B.towner); if (B.tshow !== 'open') p.set('show', B.tshow); }
   // Merge diff and calendar week: week only when it isn't this week.
   if (v === 'merge' && B.diff) p.set('diff', B.diff);
+  if (SEC_OF[v] && !(v === 'settings' && B.slistNow)) { p.set('view', 'settings'); p.set('s', SEC_OF[v]); }
   if (v === 'settings' && B.stab && B.stab !== 'room') p.set('tab', B.stab);
   if (v === 'calendar' && calMonth()) { p.set('cal', 'month'); if (ymd(B.month) !== ymd(monthOf(new Date()))) p.set('month', ymd(B.month).slice(0, 7)); }
   else if (v === 'calendar' && ymd(B.week) !== ymd(mondayOf(new Date()))) p.set('week', ymd(B.week));
@@ -890,7 +900,10 @@ function viewFromUrl(search, nav) {
   if (!VIEWS.includes(v)) return false;
   if (v === 'goals') $('#gq').value = B.gq = q.get('q') || '';
   if (v === 'tasks') { $('#tq').value = B.tq = q.get('q') || ''; B.tgoal = q.get('goal') || ''; B.towner = q.get('owner') || ''; B.tshow = ['open', 'all', 'stale', 'stuck', 'suggest'].includes(q.get('show')) ? q.get('show') : 'open'; }
-  if (v === 'settings') B.stab = setTab(q.get('tab'));
+  if (v === 'settings') {
+    const s = q.get('s'); if (s === 'team' || s === 'files') { setView(s, '', nav); return true; }
+    B.stab = setTab(q.get('tab')); if (!s && !q.get('tab') && SET_PHONE.matches) B.slist = true;
+  }
   if (v === 'chat') { C.want = q.get('ch') || ''; C.wantM = q.get('m') || ''; }
   if (v === 'calendar') {
     const w = /^(\d{4})-(\d\d)-(\d\d)$/.exec(q.get('week') || ''), mo = /^(\d{4})-(\d\d)$/.exec(q.get('month') || '');
@@ -911,7 +924,6 @@ setTimeout(() => {
   if (['room', 'goals', 'tasks', 'lead', 'merge', 'files', 'team', 'calendar', 'settings'].includes(v)) setView(v, '', 'replace'); else if (v.startsWith('one:')) setView('one', v.slice(4), 'replace'); else setView('chat', '', 'replace');
 }, 0);
 loadBoard();
-document.querySelector('.brand').onclick = () => setView('room');
 
 // ---------- the lead in a call (Lead tab); CLI: call <url> | call status | call leave ----------
 async function loadCall() {

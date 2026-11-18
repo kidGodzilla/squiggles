@@ -41,7 +41,7 @@ const H = {
     { k: 'user', from: 'owner', human: 'thomas', text: 'Does the footer need a language picker?', ch: 'goal:site', ts: day2(20) },
     { k: 'say', text: 'Not yet. One language until launch; the picker goes in the account menu after.\n\n- keeps the footer to two rows\n- matches the app', ts: day2(22) },
     { k: 'say', text: 'Draft:\n```\n<footer>Pricing · Docs · Status</footer>\n```', ts: day2(23) }, { k: 'say', text: 'Docs live at https://example.com/docs. Code stays code: `curl https://example.com/x`', ts: day2(23) }, { k: 'end', status: 'blocked', note: 'needs the docs URL from Sam', ts: day2(24) }],
-  boss: [{ k: 'user', from: 'owner', human: 'owner', text: 'What is everyone on today?', ts: at(10) }, { k: 'say', text: 'Ada: header (t2). Iris: footer spec (t3). Bo is off until Monday.\n\n| Who | Task |\n|---|---|\n| Ada | t2 |\n| Iris | t3 |\n\n---\n\nt999 is not a task.', ts: at(11) }, { k: 'end', status: 'done', ts: at(12) },
+  boss: [{ k: 'user', from: 'owner', human: 'owner', text: 'What is everyone on today?', ts: at(10) }, { k: 'say', text: 'Ada: header. Iris: footer spec. Bo is off until Monday.\n\n| Who | Task |\n|---|---|\n| Ada | t2 |\n| Iris | t3 |\n\n---\n\nt999 is not a task.', ts: at(11) }, { k: 'end', status: 'done', ts: at(12) },
     ...['Ada · DONE] header fixed', 'Iris · DONE] spec linked', 'Bo · IDLE] nothing new'].map((r, i) => [{ k: 'user', from: 'harness', text: `Team reports:\n[${r}`, ts: at(13 + i * 3) }, { k: 'say', text: 'Handled.\n\nIDLE: nothing else', ts: at(14 + i * 3) }, { k: 'end', status: 'idle', ts: at(15 + i * 3) }]).flat()],
 };
 for (const [id, evs] of Object.entries(H)) fs.writeFileSync(path.join(runs, `${id}.jsonl`), evs.map((e) => JSON.stringify(e)).join('\n') + '\n');
@@ -104,16 +104,16 @@ try {
     j.value = 'iri'; j.dispatchEvent(new Event('input')); setView('tasks'); setView('chat'); await new Promise((r) => setTimeout(r, 300));
     return a && q() === '' && document.querySelectorAll('#clist [data-ch]').length === n0;
   })()`), 'Jump to empties when a conversation opens and when you come back to Chat');
-  // Per-person lists: the owner's seed is #team and #lead (Thomas posted in #site); the rest only under Jump to; a star adds Starred.
+  // Per-person lists: the owner's seed is #team and the lead, which shows as the top DM (Thomas posted in #site); the rest only under Jump to; a star adds Starred.
   ok(await ev(`(async () => {
     const rows = (k) => [...document.querySelectorAll('#clist [data-sec="' + k + '"] [data-ch]')].map((e) => e.dataset.ch).join(',');
-    const before = rows('channels') === 'team,lead' && rows('dms') === '' && !document.querySelector('[data-sec="starred"]');
+    const before = rows('channels') === 'team' && rows('dms') === 'lead' && !document.querySelector('[data-sec="starred"]');
     const j = document.querySelector('#cjump'); j.value = 'web'; j.dispatchEvent(new Event('input')); const found = rows('channels') === 'goal:site';
     j.value = ''; j.dispatchEvent(new Event('input'));
     await fetch('/api/chat/list', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'star', ch: 'lead', human: 'owner' }) }); await loadChannels();
     const star = rows('starred') === 'lead' && rows('channels') === 'team';
     await fetch('/api/chat/list', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'unstar', ch: 'lead', human: 'owner' }) }); await loadChannels();
-    return before && found && star && rows('channels') === 'team,lead';
+    return before && found && star && rows('channels') === 'team' && rows('dms') === 'lead';
   })()`), 'sidebar shows only joined channels and open DMs; Jump to finds the rest; Starred shows once something is starred');
   await shot('1440-sidebar');
   // Preview: an unjoined channel says Not joined in Jump, opens with a Join bar above the composer; Join puts it in the list.
@@ -339,10 +339,61 @@ try {
   await ev("(() => { const t = document.querySelector('#cta'); t.value = 'Lunch?'; document.querySelector('#ccomp').requestSubmit(); return true })()"); await pause(1000);
   ok(await ev("!document.querySelector('#cask').hidden"), '#team post with no name asks "Send to Lead?"');
   await shot('1440-dark-team-ask');
+  // App menu: keys are real key events, not synthetic clicks.
+  const key = async (k, mods = 0) => { const code = /^\d$/.test(k) ? 'Digit' + k : /^[a-z]$/.test(k) ? 'Key' + k.toUpperCase() : k === '/' ? 'Slash' : k; const vk = { ArrowRight: 39, ArrowDown: 40, Enter: 13, Escape: 27, '/': 191 }[k] || k.toUpperCase().charCodeAt(0); for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: k, code, modifiers: mods, windowsVirtualKeyCode: vk, ...(type === 'keyDown' && !mods && (k.length === 1 || k === 'Enter') ? { text: k === 'Enter' ? '\r' : k } : {}) }); await pause(120); };
+  await ev("chatOpen('team'), document.activeElement.blur(), true");
+  await ev("document.querySelector('#appsBtn').click(), appCount('merge', 3), true"); await pause(200); await shot('1440-dark-apps');
+  ok(await ev("(() => { const p = document.querySelector('#appsPop'), r = p.getBoundingClientRect(), t = [...p.querySelectorAll('.atile')]; const c = t.find((b) => b.dataset.app === 'merge').querySelector('.acount'); return p.classList.contains('on') && t.map((b) => b.textContent.replace(/\\d+/g, '')).join() === 'Chat,Room,Calendar,Goals,Tasks,Review,Settings' && Math.round(t[0].getBoundingClientRect().width) === 96 && Math.round(t[0].getBoundingClientRect().height) === 88 && t[0].getAttribute('aria-current') === 'page' && document.activeElement === t[0] && !c.hidden && c.textContent === '3' && t[5].getAttribute('aria-label') === 'Review, 3 waiting' && document.querySelector('#appsBtn').getAttribute('aria-expanded') === 'true' && r.right <= innerWidth })()"), 'app menu: 7 tiles in order, 96x88, Chat current and focused, Review shows 3');
+  await key('ArrowDown'); await key('c'); await key('c');
+  ok(await ev("document.activeElement.dataset.app === 'calendar'"), 'app menu: arrow down to Tasks, then C, C: Chat, then Calendar');
+  await key('Enter'); await pause(300);
+  ok(await ev("B.view === 'calendar' && document.querySelector('#appName').textContent === 'Calendar' && document.title === 'Calendar · Squiggles' && !document.querySelector('#appsPop').classList.contains('on') && document.activeElement === document.querySelector('#appsBtn')"), 'app menu: Enter opens Calendar, the name and title follow, focus back on the button');
+  await ev("history.back(), true"); await pause(400);
+  ok(await ev("B.view === 'chat' && document.querySelector('#appName').textContent === 'Chat'"), 'app menu: Back returns to Chat and the name follows');
+  await key('/', 4); await pause(150); const opened = await ev("document.querySelector('#appsPop').classList.contains('on')"); await key('Escape');
+  ok(opened && await ev("!document.querySelector('#appsPop').classList.contains('on') && document.activeElement === document.querySelector('#appsBtn')"), 'app menu: Cmd+/ opens, Esc closes and returns focus');
+  await key('5', 4); await pause(300); const k5 = await ev('B.view'); await key('1', 4); await pause(300); await ev("document.activeElement.blur(), true"); await key('4'); await pause(300); const k4 = await ev('B.view'); await key('1', 4); await pause(300);
+  ok(k5 === 'tasks' && k4 === 'team' && await ev("B.view === 'chat'"), `app menu: Cmd+5 is Tasks (new order), plain 4 still Team (old order): ${k5}, ${k4}`);
+  await ev("document.querySelector('#appsBtn').click(), true"); await pause(150); await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: 1200, y: 600, button: 'left', clickCount: 1 }); await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 1200, y: 600, button: 'left', clickCount: 1 }); await pause(150);
+  ok(await ev("!document.querySelector('#appsPop').classList.contains('on') && B.view === 'chat'"), 'app menu: a click outside closes it');
+  // Settings app: Team, Files and Preferences behind one 200px list.
+  await ev("localStorage.removeItem('agentsSet'), true"); await key('7', 4); await pause(400); await shot('1440-dark-settings-team');
+  ok(await ev("(() => { const n = document.querySelector('#setNav'), cur = n.querySelector('[aria-current=page]'); return B.view === 'team' && location.search === '?view=settings&s=team' && document.querySelector('#appName').textContent === 'Settings' && Math.round(n.getBoundingClientRect().width) === 200 && cur?.dataset.sec === 'team' && [...n.querySelectorAll('[data-sec]')].map((b) => b.textContent).join() === 'Team,Files,Preferences' && document.querySelector('#teamView').offsetWidth > 0 })()"), 'Settings: Cmd+7 opens Team beside the list, URL ?view=settings&s=team');
+  await ev("document.querySelector('#setNav [data-sec=files]').click(), true"); await pause(300);
+  ok(await ev("B.view === 'files' && location.search === '?view=settings&s=files' && document.querySelector('#filesView').offsetWidth > 0 && document.querySelector('#setNav [aria-current=page]').dataset.sec === 'files'"), 'Settings: Files from the list');
+  await ev("document.querySelector('#setNav [data-sec=prefs]').click(), true"); await pause(300); await shot('1440-dark-settings-prefs');
+  ok(await ev("B.view === 'settings' && location.search === '?view=settings&s=prefs' && document.querySelector('#setView h1').textContent === 'Preferences' && !document.querySelector('#settingsBtn')"), 'Settings: Preferences is the old Settings page; no Settings button left in the menu');
+  await ev("history.back(), true"); await pause(400);
+  ok(await ev("B.view === 'files'"), 'Settings: Back returns to the previous section');
+  await ev("setView('chat'), true"); await key('7', 4); await pause(300);
+  ok(await ev("B.view === 'files'"), 'Settings: reopening lands on the last section');
+  ok(await ev("(() => { viewFromUrl('?view=team', 'replace'); const a = B.view === 'team' && location.search === '?view=settings&s=team'; viewFromUrl('?view=files', 'replace'); return a && B.view === 'files' && location.search === '?view=settings&s=files' && document.querySelector('#appName').textContent === 'Settings' })()"), 'Settings: old ?view=team and ?view=files links land on their section');
+  await ev("document.querySelector('#appsBtn').click(), true"); await pause(150);
+  ok(await ev("(() => { const p = document.querySelector('#appsPop'), on = p.querySelector('.atile.on'); return on?.dataset.app === 'settings' && p.querySelectorAll('.atile').length === 7 && [...p.querySelectorAll('.aalso [data-app]')].map((b) => b.dataset.app).join() === 'lead,team,files' && p.querySelector('.aalso [data-app=files]').classList.contains('on') })()"), 'Settings: the Settings tile is current in Files; Lead, Team and Files are back under the 7 tiles');
+  await key('Escape'); await ev("setView('chat'), true"); await pause(200);
+  // Lead leaves the apps: top DM by name, header link Open office, ?view=lead and old links keep working.
+  ok(await ev("(() => { const d = [...document.querySelectorAll('#clist [data-sec=dms] [data-ch]')]; return d[0]?.dataset.ch === 'lead' && d[0].querySelector('.cn').textContent === S.sq[leadId()].name && ![...document.querySelectorAll('#clist [data-sec=channels] [data-ch]')].some((e) => e.dataset.ch === 'lead') })()"), 'Lead: the top DM in Chat, by name, not a channel');
+  await ev("chatOpen('lead'), true"); await pause(500);
+  ok(await ev("document.querySelector('#cname').textContent === S.sq[leadId()].name && document.querySelector('#copen').textContent === 'Open office' && !document.querySelector('#copen').hidden"), 'Lead: its header links Open office');
+  await ev("document.querySelector('#copen').click(), true"); await pause(400);
+  ok(await ev("B.view === 'lead' && location.search.includes('view=lead') && document.querySelector('#appName').textContent === 'Lead'"), 'Lead: Open office opens the office view');
+  ok(await ev("(() => { setView('chat'); viewFromUrl('?view=lead', 'replace'); return B.view === 'lead' })()"), 'Lead: ?view=lead still opens the office');
+  // "N to review" after the app name: only when Review has items; opens Review.
+  ok(await ev("(() => { setView('chat'); appCount('merge', 0); const r = document.querySelector('#appReview'); const off = r.hidden; appCount('merge', 4); return off && !r.hidden && r.textContent === '4 to review' && getComputedStyle(r).fontSize === '13px' })()"), 'Review count: \'4 to review\' after the app name, hidden at 0');
+  await shot('1440-dark-review-count');
+  await ev("document.querySelector('#appReview').click(), true"); await pause(400);
+  ok(await ev("B.view === 'merge' && document.querySelector('#appReview').hidden"), 'Review count: clicking it opens Review');
+  await ev("setView('chat'), true"); await pause(200);
+  // Every tile opens its app; room view <app> opens each one, lead and old team/files too; no tab row.
+  ok(await ev("(async () => { const want = { chat: 'chat', room: 'room', calendar: 'calendar', goals: 'goals', tasks: 'tasks', merge: 'merge', settings: null }; const bad = []; for (const k of Object.keys(want)) { setView('chat'); document.querySelector('#appsBtn').click(); document.querySelector('#appsPop [data-app=' + k + ']').click(); await new Promise((r) => setTimeout(r, 150)); if (want[k] ? B.view !== want[k] : !SEC_OF[B.view]) bad.push(k); } setView('chat'); return bad.join() || 'ok' })()") === 'ok', 'App menu: every tile opens its app');
+  ok(await ev("(async () => { const bad = []; for (const v of ['room', 'lead', 'team', 'files', 'settings', 'calendar', 'goals', 'tasks', 'review', 'chat']) { await roomCommand({ action: 'view', value: v }); if (B.view !== (v === 'review' ? 'merge' : v)) bad.push(v); } return (bad.join() || 'ok') + (document.querySelector('nav.tabs, #tabs') ? ' tabs' : '') })()") === 'ok', 'room view <app> opens every app, lead, team and files included; no tab row');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-  await load(); await shot('390-dark-list');
+  await ev("localStorage.removeItem('agentsView'), true"); await load(); await shot('390-dark-list');
+  ok(await ev("B.view === 'chat' && document.querySelector('#appName').textContent === 'Chat'"), 'Chat is the landing app with no URL and no last view');
   ok(await ev("(() => { const h = document.querySelector('.cphead'), m = document.querySelector('.cmain'); return h.offsetHeight > 0 && h.innerText.trim() === 'Chat' && getComputedStyle(m).visibility === 'hidden' && !new URLSearchParams(location.search).has('ch') })()"), 'phone opens on the list under a Chat bar, no ch in the URL');
   ok(await ev("(async () => { document.querySelector('#clist [data-ch]').click(); await new Promise((r) => setTimeout(r, 400)); const m = document.querySelector('.cmain'), open = document.querySelector('#chatView').classList.contains('open') && getComputedStyle(m).visibility === 'visible' && Math.round(m.getBoundingClientRect().left) === 0 && new URLSearchParams(location.search).has('ch') && history.state?.cpush; document.querySelector('.cvback').click(); await new Promise((r) => setTimeout(r, 500)); return open && !document.querySelector('#chatView').classList.contains('open') && !new URLSearchParams(location.search).has('ch') })()"), 'phone row tap slides the stream in as a history step; back returns to the list');
+  ok(await ev("(() => { appCount('merge', 4); const r = document.querySelector('#appReview').getBoundingClientRect(), h = document.querySelector('header'); return r.width > 0 && r.right <= 390 && h.scrollWidth <= h.clientWidth && r.top < 60 })()"), 'Review count: shows at 390 on the header line');
+  await shot('390-dark-review-count');
   await ev("chatOpen('goal:site'), true"); await pause(900); await shot('390-dark-goal');
   await ev("chatMake('notes'), true"); await pause(300); await shot('390-dark-create');
   ok(await ev("(() => { const r = document.querySelector('#cmake').getBoundingClientRect(); return Math.round(r.width) === 390 && Math.round(r.bottom) === 844 })()"), 'Create a channel is a bottom sheet at 390');
@@ -359,6 +410,20 @@ try {
   ok(await ev("(() => { const a = [...document.querySelectorAll('#cstream a')].find((x) => x.getAttribute('href') === 'https://example.com/docs'); return !!a && a.textContent === 'https://example.com/docs' && !document.querySelector('#cstream code a') })()"), 'bare URLs are links, trailing dot and code spans left alone');
   await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 }); await load(); await ev("chatOpen('goal:site'), true"); await pause(900);
   ok(await ev("matchMedia('(pointer: coarse)').matches && [...document.querySelectorAll('#cstream a.tlink, .csend, #copen')].every((e) => { const r = e.getBoundingClientRect(); return r.height >= 44 })"), 'phone targets: task links, Send and Open goal are 44px tall');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 664, deviceScaleFactor: 2, mobile: true }); await load();
+  ok(await ev("(() => { const h = document.querySelector('header').getBoundingClientRect(); return document.querySelector('header').scrollWidth <= innerWidth && getComputedStyle(document.body).paddingBottom === '0px' && !document.querySelector('.tabs') })()"), 'phone: one header row, no bottom bar left behind');
+  await ev("document.querySelector('#appsBtn').click(), true"); await pause(250); await shot('390-dark-apps-sheet');
+  ok(await ev("(() => { const p = document.querySelector('#appsPop'), r = p.getBoundingClientRect(), t = [...p.querySelectorAll('.atile')]; return p.classList.contains('sheet') && Math.round(r.bottom) === 664 && Math.round(r.width) === 390 && r.top >= 0 && t.length === 7 && t.every((b) => { const q = b.getBoundingClientRect(); return q.width >= 76 && q.height >= 76 && q.bottom <= 664 && q.top >= r.top }) && document.querySelector('#appsScrim').classList.contains('on') })()"), 'phone: the app menu is a bottom sheet, all 7 tiles at least 76x76 and on screen at 390x664');
+  await ev("document.querySelector('#appsScrim').click(), true"); await pause(150);
+  ok(await ev("!document.querySelector('#appsPop').classList.contains('on')"), 'phone: tapping the scrim closes the sheet');
+  await ev("document.querySelector('#appsBtn').click(), true"); await pause(150); await ev("document.querySelector('#appsPop [data-app=tasks]').click(), true"); await pause(300);
+  ok(await ev("B.view === 'tasks' && !document.querySelector('#appsPop').classList.contains('on') && document.querySelector('#appName').textContent === 'Tasks'"), 'phone: picking Tasks opens it and closes the sheet');
+  await ev("document.querySelector('#appsBtn').click(), true"); await pause(150); await ev("document.querySelector('#appsPop [data-app=settings]').click(), true"); await pause(400); await shot('390-dark-settings-list');
+  ok(await ev("(() => { const n = document.querySelector('#setNav'), r = n.getBoundingClientRect(); return B.view === 'settings' && location.search === '?view=settings' && Math.round(r.width) === 390 && document.querySelector('#setView').offsetWidth === 0 && document.querySelector('#setBack').offsetWidth === 0 && [...n.querySelectorAll('[data-sec]')].every((b) => b.offsetHeight >= 44) })()"), 'phone Settings: the list first, full width, 44px rows');
+  await ev("document.querySelector('#setNav [data-sec=team]').click(), true"); await pause(400); await shot('390-dark-settings-team');
+  ok(await ev("(() => { const b = document.querySelector('#setBack'); return B.view === 'team' && document.querySelector('#setNav').offsetWidth === 0 && b.offsetHeight >= 44 && b.textContent === '‹ Settings' && document.querySelector('#teamView').offsetWidth === 390 && document.documentElement.scrollWidth <= 390 })()"), 'phone Settings: Team slides in with ‹ Settings, nothing cut off at 390');
+  await ev("document.querySelector('#setBack').click(), true"); await pause(300);
+  ok(await ev("B.view === 'settings' && document.body.classList.contains('slist') && document.querySelector('#setNav').offsetWidth === 390"), 'phone Settings: ‹ Settings goes back to the list');
   ok(!errors.length, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) { console.log('THREW', e.message, '\nerrors:', errors.join(' || ')); fails.push('threw'); } finally {
   server.kill(); chrome.kill(); await pause(500);

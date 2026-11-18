@@ -201,7 +201,7 @@ function paintLogo(id) {
   const svg = avatarSVG(P(id), { m: 0 }, 'lg_').replace('viewBox="0 0 100 75"', 'viewBox="27 8 46 46"').replace(/ width="400" height="300"/, '');
   if (svg === logoKey) return; logoKey = svg;
   const u = 'data:image/svg+xml,' + encodeURIComponent(svg);
-  $('.logo').src = u; document.querySelector('link[rel=icon]').href = u;
+  document.querySelector('link[rel=icon]').href = u;
 }
 function paintTile(id) {
   const s = S.sq[id], t = tileOf(id); if (!t) return;
@@ -212,7 +212,7 @@ function paintTile(id) {
   el.title = st === 'done' && s.proactive?.length ? `Its own idea: ${s.proactive.join(', ')}${s.note ? `. ${s.note}` : ''}` : s.note || '';
   const cb = t.querySelector('.chatbtn'), n = S.unread[id] || 0;
   cb.textContent = n ? `${n} new` : 'Chat'; cb.classList.toggle('unread', !!n);
-  if (id === leadId()) $('.tabs [data-view=lead]').innerHTML = n ? `Lead <span class="tcount" title="${n} new from the lead">${n}</span>` : 'Lead';
+  if (id === leadId()) window.appCount?.('lead', n);
   paintSubs(id);
   const cw = document.getElementById('cw-' + id);
   if (cw) cw.querySelector('.chead small').textContent = (s.paused ? 'Paused' : statusWord(s, st) || 'Here') + (s.note && st !== 'idle' ? ` · ${s.note}` : '') ;
@@ -855,7 +855,7 @@ async function refreshMeta(id) {
 // Everything the user can do from the header, the lead can do too (agents.mjs room ...).
 async function roomCommand(ev) {
   if (ev.k === 'removed') { document.getElementById('cw-' + ev.id)?.remove(); await load(); return; }
-  const v = String(ev.value ?? '').toLowerCase();
+  let v = String(ev.value ?? '').toLowerCase(); // let: 'review' becomes 'merge' below
   switch (ev.action) {
     case 'slots': if (B.view === 'settings' && !document.activeElement?.closest('#setSlots')) renderSlots(); return;
     case 'defaults': if (B.view === 'settings' && !document.activeElement?.closest('#setDefaults')) renderDefaults(); return;
@@ -867,7 +867,7 @@ async function roomCommand(ev) {
     case 'react': rxUpdate(ev); break;
     case 'chatter': if (['quiet', 'normal', 'lively'].includes(v)) { prefs.chatter = v; paintSound(); } break;
     case 'theme': if (['flat', 'clean'].includes(v)) { prefs.theme = v; savePrefs(); applyTheme(); paintSound(); } break;
-    case 'view': if (v === 'review') v = 'merge'; if (v === 'settings' && ev.id) B.stab = setTab(String(ev.id).toLowerCase()); if (v === 'calendar' && ev.id) setCalMode(String(ev.id).toLowerCase()); if (v === 'chat') { C.want = ev.id || ''; setView('chat'); if (ev.id && B.view === 'chat') chatOpen(ev.id); } else if (['room', 'lead', 'meeting', 'team', 'calendar', 'goals', 'tasks', 'merge', 'files', 'settings'].includes(v)) { setView(v); if (v === 'files' && ev.id) previewByName(ev.id); } else if (v === 'blocked' || v === 'rethink') openStuck(v); else if (v === '1on1' && S.sq[ev.id]) oneOnOne(ev.id); else if (v === 'keys') window.openKeys?.(); else if (v === 'jump') window.openJump?.(); break;
+    case 'view': if (v === 'review') v = 'merge'; if (v === 'settings' && ev.id) B.stab = setTab(String(ev.id).toLowerCase()); if (v === 'calendar' && ev.id) setCalMode(String(ev.id).toLowerCase()); if (v === 'chat') { C.want = ev.id || ''; setView('chat'); if (ev.id && B.view === 'chat') chatOpen(ev.id); } else if (['room', 'lead', 'meeting', 'team', 'calendar', 'goals', 'tasks', 'merge', 'files', 'settings'].includes(v)) { setView(v); if (v === 'files' && ev.id) previewByName(ev.id); } else if (v === 'blocked' || v === 'rethink') openStuck(v); else if (v === '1on1' && S.sq[ev.id]) oneOnOne(ev.id); else if (v === 'keys') window.openKeys?.(); else if (v === 'apps') window.appsOpen?.(); else if (v === 'jump') window.openJump?.(); break;
     case 'fold': case 'unfold': foldGoals(v, ev.action === 'fold'); break;
     case 'chat': if (S.sq[ev.value]) { if (S.office && !S.officeIds.includes(ev.value)) setView('room'); discuss(ev.value, ev.text, false); } break;
     case 'lock': lock(); break;
@@ -1149,7 +1149,6 @@ async function openInbox() {
   $('#inboxBox').classList.add('on');
 }
 $('#inboxBtn').onclick = () => { closeMore(); openInbox(); };
-$('#settingsBtn').onclick = () => { closeMore(); setView('settings'); };
 $('#inboxBox').onclick = (e) => { if (e.target.id === 'inboxBox' || e.target.dataset.a === 'close') $('#inboxBox').classList.remove('on'); };
 const closeMore = () => { $('#morePanel').classList.remove('on'); $('#moreBtn').setAttribute('aria-expanded', 'false'); };
 $('#moreBtn').onclick = (e) => { e.stopPropagation(); const on = $('#morePanel').classList.toggle('on'); $('#moreBtn').setAttribute('aria-expanded', String(on)); };

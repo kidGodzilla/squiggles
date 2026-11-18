@@ -445,7 +445,7 @@ const cmds = {
   remove: () => call(`/squiggles/${a[0]}/remove`, {}),
   // emojis [query]: names from the pack, for react and the page's picker search.
   emojis: async () => { const q = (a[0] || '').toLowerCase(), l = ((await call('/react')).pack || []).filter((n) => n.includes(q)); return l.map((n) => `:${n}:`).join(' ') || 'no match'; },
-  // room radio <fip|fipjazz|...|off> | room volume <0-1> | room voices on|off | room reactions on|off | room chatter quiet|normal|lively | room theme flat|clean | room characters <generator> | room view chat [#team|#lead|#<goal>|@<id>] | room view room|lead|meeting|team|calendar|goals|tasks|merge|review|files|settings | room view files <name> (preview) | room view blocked|rethink | room keys | room view keys|jump | room fold|unfold active|hold|next|done|areas | room view 1on1 <id> | room view calendar week|month | room view settings [room|characters|squiggles|people|sharing|defaults|security] | room chat <id> ["<draft>"] | room lock
+  // room radio <fip|fipjazz|...|off> | room volume <0-1> | room voices on|off | room reactions on|off | room chatter quiet|normal|lively | room theme flat|clean | room characters <generator> | room view chat [#team|#lead|#<goal>|@<id>] | room view room|lead|meeting|team|calendar|goals|tasks|merge|review|files|settings | room view files <name> (preview) | room view apps | room view blocked|rethink | room keys | room view keys|jump | room fold|unfold active|hold|next|done|areas | room view 1on1 <id> | room view calendar week|month | room view settings [room|characters|squiggles|people|sharing|defaults|security] | room chat <id> ["<draft>"] | room lock
   // room passcode set <code>|clear|status|local on|off: optional lock-screen passcode. Once set, changing it asks for the current one.
   room: async () => {
     if (a[0] === 'passcode') {
@@ -456,7 +456,7 @@ const cmds = {
       const r = op === 'status' ? await call('/passcode') : await call('/passcode', b);
       return r.set ? `passcode on${r.localSkips ? ', this Mac skips it' : ''}` : `passcode off${r.sharingOff ? ', sharing off too' : ''}`;
     }
-    // room keys: the shortcut list, from the same table as the page's ? overlay. room view keys opens that overlay, room view jump the ⌘K jump.
+    // room keys: the shortcut list, from the same table as the page's ? overlay. room view keys opens that overlay, room view apps the app menu, room view jump the ⌘K jump.
     if (a[0] === 'keys') {
       const { KEYS } = createRequire(import.meta.url)('../ui/keys.js'), w = Math.max(...KEYS.flatMap(([, r]) => r.map(([k]) => k.length)));
       return KEYS.map(([g, rows]) => `${g}\n${rows.map(([k, d]) => `  ${k.padEnd(w)}  ${d}`).join('\n')}`).join('\n\n');
@@ -548,6 +548,7 @@ if (!cmds[cmd]) {
     'room view blocked|rethink',
     'room keys',
     'room view keys|jump',
+    'room view apps',
     'room fold|unfold active|hold|next|done|areas',
     'room lock',
     'room reload',

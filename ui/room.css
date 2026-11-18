@@ -17,13 +17,8 @@ header { height: calc(52px + env(safe-area-inset-top)); flex: none; display: fle
 header > *, #summary span, #summary button { flex: none; white-space: nowrap }
 #summary { min-width: 0; overflow: hidden }
 header { min-width: 0; overflow-x: clip } /* nothing in the top bar may widen the page */
-/* Tablet: Chat, Room, Tasks, Review, More; More drops Lead, Team, Calendar, Goals, Files below it. Face-only me chip. */
+/* Tablet: face-only me chip. */
 @media (min-width: 761px) and (max-width: 1100px) {
-  header .tabs { position: relative }
-  header .tabs .tmore { display: block }
-  header .tabs [data-view=lead], header .tabs [data-view=team], header .tabs [data-view=calendar], header .tabs [data-view=goals], header .tabs [data-view=files] { display: none; position: absolute; z-index: 50; right: 0; width: 170px; height: 40px; padding: 0 14px; text-align: left; background: var(--panel2); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.4) }
-  header .tabs.open [data-view=lead], header .tabs.open [data-view=team], header .tabs.open [data-view=calendar], header .tabs.open [data-view=goals], header .tabs.open [data-view=files] { display: block }
-  header .tabs [data-view=lead] { top: calc(100% + 6px) } header .tabs [data-view=team] { top: calc(100% + 50px) } header .tabs [data-view=calendar] { top: calc(100% + 94px) } header .tabs [data-view=goals] { top: calc(100% + 138px) } header .tabs [data-view=files] { top: calc(100% + 182px) }
   .chip.me .nm { display: none } .chip.me { padding-right: 4px }
 }
 .more { position: relative }
@@ -41,26 +36,52 @@ header { min-width: 0; overflow-x: clip } /* nothing in the top bar may widen th
 @media (max-width: 1100px) { #summary span:not(.working):not(.blocked):not(.rethink) { display: none } }
 @media (max-width: 760px) {
   header { height: auto; flex-wrap: wrap; row-gap: 8px; padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)) }
-  /* Bottom tab bar: Chat, Room, Tasks, Review, More; More holds Lead, Team, Calendar, Goals, Files above the bar. */
-  :root { --tabh: calc(56px + env(safe-area-inset-bottom)) }
-  body { box-sizing: border-box; padding-bottom: var(--tabh) }
-  header .tabs { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; margin: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; padding: 4px 6px env(safe-area-inset-bottom); border: 0; border-top: 1px solid var(--line); border-radius: 0; background: var(--panel) }
-  header .tabs button { height: 48px; padding: 0; font-size: 13px }
-  header .tabs .tmore { display: block }
-  header .tabs [data-view=lead], header .tabs [data-view=team], header .tabs [data-view=calendar], header .tabs [data-view=goals], header .tabs [data-view=files] { display: none; position: absolute; right: 8px; width: 170px; height: 44px; padding: 0 14px; text-align: left; background: var(--panel2); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.4) }
-  header .tabs.open [data-view=lead], header .tabs.open [data-view=team], header .tabs.open [data-view=calendar], header .tabs.open [data-view=goals], header .tabs.open [data-view=files] { display: block }
-  header .tabs [data-view=lead] { bottom: calc(100% + 200px) } header .tabs [data-view=team] { bottom: calc(100% + 152px) } header .tabs [data-view=calendar] { bottom: calc(100% + 104px) } header .tabs [data-view=goals] { bottom: calc(100% + 56px) } header .tabs [data-view=files] { bottom: calc(100% + 8px) }
+  /* No bottom bar since the app menu: --tabh is only the home-indicator inset now. */
+  :root { --tabh: env(safe-area-inset-bottom, 0px) }
   #summary { margin-left: 0 }
   /* One line at 360+: the menu never wraps; pills shorten, then the name goes, then pills clip before the menu does. */
   header { flex-wrap: nowrap } #summary { flex: 0 1 auto; display: flex; gap: 6px } #summary i { display: none }
-  header:has(#summary > :nth-child(3)) .brand b, header:has(#summary > :nth-child(2)):has(#meBtn:not([hidden])) .brand b { display: none }
+  header:has(#summary > :nth-child(3)) #appName, header:has(#summary > :nth-child(2)):has(#meBtn:not([hidden])) #appName { max-width: 96px; overflow: hidden; text-overflow: ellipsis }
   /* When someone is stuck, the stuck pills win the row; counts like "7 working" go rather than clip mid-word. */
   #summary:has(button) span { display: none }
 }
 #summary i { font-style: normal }
-.brand { display: flex; align-items: center; gap: 9px; cursor: pointer }
-.brand b { font-size: 15px; font-weight: 700; letter-spacing: -.01em }
-.logo { width: 28px; height: 28px; border-radius: 8px; display: block; flex: none } /* the lead, ui/logo-64.png from assets/icon.html */
+/* App menu */
+.apps { display: flex; align-items: center; gap: 6px; min-width: 0 }
+#appsBtn { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: var(--r, 8px) }
+#appsBtn svg { width: 16px; height: 16px; fill: currentColor }
+#appsBtn { color: var(--dim) } #appsBtn:hover, #appsBtn[aria-expanded=true] { color: var(--text); background: var(--panel2) }
+#appName { height: 36px; padding: 0 6px; border: 0; background: none; color: var(--text); font-size: 17px; font-weight: 600; white-space: nowrap; cursor: pointer }
+#appReview { height: 36px; padding: 0 6px; border: 0; background: none; color: var(--dim); font-size: 13px; white-space: nowrap; cursor: pointer }
+#appReview:hover { color: var(--text) }
+@media (pointer: coarse) { #appsBtn { width: 44px; height: 44px } #appName, #appReview { height: 44px } }
+#appsPop { display: none; position: fixed; z-index: 60; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r, 12px); box-shadow: var(--sh-lg, 0 12px 32px rgba(0,0,0,.45)) }
+#appsPop.on { display: block; animation: appsIn 120ms ease-out }
+@keyframes appsIn { from { opacity: 0; translate: 0 4px } }
+@media (prefers-reduced-motion: reduce) { #appsPop.on { animation: none } }
+.agrid { display: grid; grid-template-columns: repeat(4, 96px); gap: 8px }
+.atile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; height: 88px; padding: 0; border: 0; border-radius: var(--r, 10px); background: none; color: var(--text); font-size: 13px; cursor: pointer }
+.atile svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round }
+.atile:hover, .aalso button:hover { background: var(--panel2) }
+.atile.on { background: var(--panel2); font-weight: 600 }
+.atile:focus-visible, .aalso button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.acount { position: absolute; top: 8px; right: 10px; font-size: 13px; font-weight: 600; color: var(--accent) }
+.aalso { display: flex; gap: 4px; margin-top: 8px }
+.aalso button { position: relative; flex: 1; height: 36px; border: 0; border-radius: var(--r, 8px); background: none; color: var(--dim); font-size: 13px; cursor: pointer }
+.aalso button.on { color: var(--text); font-weight: 600; background: var(--panel2) }
+.aalso .acount { position: static; margin-left: 6px }
+.akeys { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; color: var(--dim) }
+.agrab { display: none }
+#appsScrim { display: none; position: fixed; inset: 0; z-index: 59; background: rgba(0,0,0,.4) }
+#appsScrim.on { display: block }
+@media (max-width: 760px) {
+  #appsPop.sheet { left: 0; right: 0; bottom: 0; top: auto; padding: 8px max(16px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); border-width: 1px 0 0; border-radius: 16px 16px 0 0; touch-action: none }
+  #appsPop.sheet .agrab { display: block; width: 36px; height: 4px; margin: 0 auto 12px; border-radius: 2px; background: var(--line) }
+  #appsPop.sheet .agrid { grid-template-columns: repeat(4, 1fr) }
+  #appsPop.sheet .atile { height: auto; min-height: 76px; touch-action: manipulation }
+  #appsPop.sheet .aalso button { height: 44px }
+  #appsPop.sheet .akeys { display: none }
+}
 .sp { flex: 1 }
 #summary { display: flex; gap: 6px; margin-left: 10px; font-size: 12px; color: var(--dim) }
 #summary span, #summary button { padding: 3px 10px; border-radius: 99px; background: var(--panel2); border: 0; font: inherit; color: inherit }
@@ -234,11 +255,6 @@ main { flex: 1; display: flex; min-height: 0 }
 @keyframes toast { 0% { opacity: 0; transform: translateY(6px) } 10%, 80% { opacity: 1; transform: none } 100% { opacity: 0 } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important } }
 
-/* ---------- tabs ---------- */
-.tabs { display: flex; gap: 2px; margin-left: 14px; padding: 3px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line) }
-.tabs button { height: 26px; padding: 0 14px; border-radius: 7px; color: var(--dim); font-size: 12.5px; font-weight: 600 }
-.tabs .tmore { display: none }
-.tabs button.on { background: var(--bg); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.3) }
 .bview { display: none; flex: 1; min-width: 0; min-height: 0; flex-direction: column; gap: 14px; padding: 14px 18px 18px; background: radial-gradient(ellipse at 50% -20%, #232838, var(--bg) 60%) }
 body.v-goals #room, body.v-tasks #room, body.v-merge #room, body.v-files #room, body.v-team #room, body.v-cal #room, body.v-settings #room, body.v-chat #room { display: none } body.v-goals #goalsView, body.v-tasks #tasksView, body.v-merge #mergeView, body.v-files #filesView, body.v-team #teamView, body.v-cal #calView, body.v-settings #setView, body.v-chat #chatView { display: flex }
 .btool { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
@@ -274,7 +290,7 @@ mark { background: rgba(245,192,74,.45); color: inherit; border-radius: 3px; pad
 .g.stale .gt { position: relative }
 .g.stale .gt::after { content: 'still on?'; margin-left: 8px; padding: 0 8px; border: 2px solid #c23b2e; border-radius: 50% / 60%; font-size: 15px; color: #c23b2e; white-space: nowrap; display: inline-block; transform: rotate(-3deg) }
 .g .gn { display: block; font: 12.5px var(--sans); color: #6c7282; margin-top: 2px }
-.g .gn.over { color: #c23b2e } /* overdue goal (t83) */
+.g .gn.over { color: #c23b2e } /* overdue goal */
 /* Goal cards clamp title and note; full text on hover. */
 .g :is(.gtt, .gnote) { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; -webkit-line-clamp: 3 } .g .gnote { -webkit-line-clamp: 2 }
 .g .gmerge { padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 600; border: 1.5px solid currentColor } .g .gmerge.gated { color: #1d3f8f } .g .gmerge.open { color: #22834f }
@@ -412,7 +428,7 @@ body:not(.v-goals):not(.v-tasks):not(.v-merge):not(.v-files):not(.v-team):not(.v
 #ttidy.on { color: var(--text); border-color: var(--accent) }
 #lockBtn { display: flex; align-items: center; gap: 6px } #lockBtn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round }
 .joinbox .locked { margin: -12px 0 18px; color: var(--dim); font-size: 13px } .joinbox .locked:empty { display: none }
-body.locked #chats, body.locked header > nav.tabs { display: none }
+body.locked #chats, body.locked header > .apps { display: none }
 .m.lead .tbl, .fprev .fmd .tbl, .ctext .tbl { overflow-x: auto; margin: 4px 0 10px; border: 1px solid var(--line); border-radius: 10px }
 .m.lead table, .fprev .fmd table, .ctext table { border-collapse: collapse; width: 100%; font-size: 13px }
 .m.lead th, .m.lead td, .fprev .fmd th, .fprev .fmd td, .ctext th, .ctext td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top }
@@ -718,7 +734,6 @@ body.v-one.screen:not(.v-meet) #chats .cw.office { left: auto !important; width:
 .dl2.del { background: rgba(248,81,73,.15) } .dl2.del code, .dl2.del s { color: #ffdcd7 } .dl2.del b { background: rgba(248,81,73,.2) }
 .dl2.dim code { color: #8b949e; font-style: italic } .dnone { padding: 14px; color: #8b949e }
 @media (max-width: 760px) { .dl2 b:first-child { display: none } .dl2 b { width: 32px } .dhunk { padding-left: 46px } }
-.tabs .tcount { display: inline-block; min-width: 16px; margin-left: 4px; padding: 0 5px; border-radius: 99px; background: var(--accent); color: #0d1020; font-size: 11px; line-height: 16px; text-align: center }
 /* Speaker caption when their tile is off screen */
 #speakcap { display: none; position: fixed; z-index: 45; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(560px, calc(100vw - 24px)); box-sizing: border-box; align-items: center; gap: 12px; padding: 10px 14px; background: rgba(16,18,27,.94); backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 36px rgba(0,0,0,.5); cursor: pointer; animation: fadein .2s }
 #speakcap.on { display: flex } #speakcap .capx { flex: none; align-self: flex-start; width: 28px; height: 28px; margin: -4px -6px 0 auto; border: 0; border-radius: 8px; background: none; color: var(--dim); font-size: 18px; line-height: 1; cursor: pointer } #speakcap .capx:hover { background: var(--panel2); color: var(--text) } @media (pointer: coarse) { #speakcap .capx { width: 44px; height: 44px; margin: -10px -12px -10px auto } } #speakcap .tile.mini { width: 64px; height: 48px } #speakcap > div:nth-child(2) { min-width: 0; flex: 1 }
@@ -736,7 +751,7 @@ body.v-one.screen:not(.v-meet) #chats .cw.office { left: auto !important; width:
 #mentions .mf { flex: none; width: 32px; height: 24px; border-radius: 6px; overflow: hidden; display: grid; place-items: center } #mentions .mf svg { width: 100%; height: 100% }
 #mentions b { font-size: 13px } #mentions small { margin-left: auto; color: var(--dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0 }
 
-/* Subagents (t4): temporary helper tiles pinned to the squiggle's tile while an Agent call runs */
+/* Subagents: temporary helper tiles pinned to the squiggle's tile while an Agent call runs */
 .subs { position: absolute; top: 7px; left: 7px; right: 80px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-height: 58%; overflow: hidden; pointer-events: none; z-index: 1 }
 .sub { display: flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; pointer-events: auto; animation: join .4s var(--ease) }
 .sub .tile.mini { width: 34px; height: 26px; border-radius: 7px; border-color: rgba(255,210,74,.55); opacity: .9 }
@@ -825,7 +840,7 @@ body.v-one.screen:not(.v-meet) #chats .cw.office { left: auto !important; width:
 @media (max-width: 760px) { .settabs { flex-wrap: wrap; width: auto } }
 /* Touch targets on Merge, header pills and top tabs: 44px under a finger. Pills keep their look; an invisible 44px box takes the touch. */
 @media (pointer: coarse) {
-  .macts button, .tabs button, #mergeView .btool .chip { min-height: 44px } .mdbox .mlinks a { display: inline-flex; align-items: center; min-height: 44px }
+  .macts button, #mergeView .btool .chip { min-height: 44px } .mdbox .mlinks a { display: inline-flex; align-items: center; min-height: 44px }
   #summary { align-self: stretch; align-items: center; min-height: 44px } #summary button { position: relative } #summary button::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%) }
 }
 /* Quit: inline confirm in the menu, and a notice once the server is off. */
@@ -851,7 +866,7 @@ body.v-one.screen:not(.v-meet) #chats .cw.office { left: auto !important; width:
 .dask { width: min(480px, 92vw); font-size: 13px } .dask p { margin: 10px 0 0 }
 .daskb { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px }
 @media (pointer: coarse) { .daskb .chip, .dask input { height: 44px } }
-@media (pointer: coarse) { #pgD { min-height: 44px } } /* goal due picker (t83) */
+@media (pointer: coarse) { #pgD { min-height: 44px } } /* goal due picker */
 .mbase { color: var(--dim); text-decoration: underline; text-underline-offset: 3px; font-size: inherit } .mbase:hover { color: var(--text) }
 @media (pointer: coarse) { .mbase { min-height: 44px } }
 /* Files */
@@ -944,11 +959,10 @@ html[data-theme=clean] .bview { background: var(--bg) }
 html[data-theme=clean] .overlay { background: rgba(0,0,0,.5); backdrop-filter: none }
 
 /* Tabs (shadcn Tabs): muted list, active trigger lifts */
-html[data-theme=clean] :is(.tabs, .seg) { background: var(--panel2); border: 0; padding: 3px; border-radius: 10px }
-html[data-theme=clean] :is(.tabs, .seg) button { border-radius: 6px; font-size: 13px; font-weight: 500; color: var(--dim) }
-html[data-theme=clean] :is(.tabs, .seg) button.on { background: var(--bg); color: var(--text); box-shadow: var(--sh-sm) }
-@media (prefers-color-scheme: dark) { html[data-theme=clean] :is(.tabs, .seg) button.on { background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px var(--input) } }
-html[data-theme=clean] .tabs .tcount { background: var(--accent); color: var(--on-accent) }
+html[data-theme=clean] .seg { background: var(--panel2); border: 0; padding: 3px; border-radius: 10px }
+html[data-theme=clean] .seg button { border-radius: 6px; font-size: 13px; font-weight: 500; color: var(--dim) }
+html[data-theme=clean] .seg button.on { background: var(--bg); color: var(--text); box-shadow: var(--sh-sm) }
+@media (prefers-color-scheme: dark) { html[data-theme=clean] .seg button.on { background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px var(--input) } }
 
 /* Badge (secondary): header counts */
 html[data-theme=clean] :is(#summary span, #summary button) { border-radius: 6px; padding: 2px 8px; font-size: 12px; font-weight: 500; background: var(--panel2); color: var(--text) }
@@ -1071,7 +1085,7 @@ html[data-theme=clean] .cw form:focus-within { border-color: var(--ring); box-sh
 html[data-theme=clean] .dropping form { border-color: var(--ring); box-shadow: none }
 /* No blue left: popups, toasts, rings, text on filled buttons. */
 html[data-theme=clean] :is(#speakcap, .toast, #pcap) { background: var(--panel); color: var(--text); border: 1px solid var(--line); box-shadow: var(--sh-lg); backdrop-filter: none }
-html[data-theme=clean] :is(.chatbtn:hover, .editbtn:hover, .callbtn:hover, .btn.go, .cta, .cw form .send, .pop .row .go, .macts button.go, .diffp .dh .go, .status.incall, #meetThread .send, .tabs .tcount, .dep .go) { background: var(--accent); color: var(--on-accent) }
+html[data-theme=clean] :is(.chatbtn:hover, .editbtn:hover, .callbtn:hover, .btn.go, .cta, .cw form .send, .pop .row .go, .macts button.go, .diffp .dh .go, .status.incall, #meetThread .send, .dep .go) { background: var(--accent); color: var(--on-accent) }
 html[data-theme=clean] :is(.chatbtn, .editbtn, .callbtn) { background: var(--panel); color: var(--text); border: 1px solid var(--line) }
 html[data-theme=clean] :is(.tile.speaking, body.v-meet .cw.presenting) { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 40%, transparent) }
 html[data-theme=clean] #meetThread .m.lead.pres { border-left-color: var(--ring); background: var(--panel2) }
@@ -1128,7 +1142,6 @@ html[data-theme=clean] .ksel { outline-color: #fff } html[data-theme=clean] .not
 /* Review: picks, asks and blocked at the top of the Review tab; a chat shows only the waiting line. */
 .waitbar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 8px 6px; padding: 6px 6px 6px 12px; min-height: 36px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--dim); font: inherit; font-size: 13px; text-align: left; cursor: pointer }
 .waitbar b { flex: none; padding: 4px 12px; border-radius: 8px; background: var(--accent); color: var(--on-accent, #111); font-weight: 600 }
-.tabs .tn { margin-left: 4px; font-weight: 600; pointer-events: none }
 .rv { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 0 0 18px } .rv:empty { display: none }
 .rvs h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--dim) }
 .rvs .picks { max-height: none; margin: 0 } .rvs .pickh { display: none }
@@ -1205,6 +1218,26 @@ details.usage summary { list-style: none } .usage summary::-webkit-details-marke
 .srow:hover { background: var(--panel2) } .srow b { color: var(--text, inherit); font-weight: 600 } .srow em { font-style: normal; color: var(--text, inherit); overflow-wrap: anywhere }
 @media (max-width: 760px) { .corkcols.stuckv { grid-template-columns: none } .srow { grid-template-columns: 62px 90px minmax(0, 1fr) } .srow span:nth-of-type(3) { text-align: right } .srow em { grid-column: 1 / -1 } }
 @media (pointer: coarse) { .srow { min-height: 44px } #tshow button { min-height: 44px } }
-@media (pointer: coarse) { .addg, .brand { min-height: 44px; display: flex; align-items: center } .cw textarea { min-height: 44px } .msnd input[type=range] { height: 44px } .cw:not(.office) .chead .tile.mini { width: 59px; height: 44px } .cw:not(.office) .chead .who b { display: flex; align-items: center; min-height: 44px; min-width: 44px } } /* 44px targets from the 390 touch audit */
+@media (pointer: coarse) { .addg { min-height: 44px; display: flex; align-items: center } .cw textarea { min-height: 44px } .msnd input[type=range] { height: 44px } .cw:not(.office) .chead .tile.mini { width: 59px; height: 44px } .cw:not(.office) .chead .who b { display: flex; align-items: center; min-height: 44px; min-width: 44px } } /* 44px targets from the 390 touch audit */
 @media (pointer: coarse) { #newForm input, #newForm .templates button, #newForm .btn, #sheetBody .btn, #inboxBody .chip, #keysBox .chip, #jumpBox li, #diffBody summary { min-height: 44px } #ffor { min-width: 44px } #setView input[type=range] { height: 44px } .note .nown { display: grid; place-items: center; min-width: 44px; min-height: 44px; margin: -12px -9px } }
 @media (pointer: coarse) { #setView .ctl { min-height: 44px } }
+
+/* Settings app: a 200px list beside Team, Files and Preferences; on phone the list first, a section slides in. */
+#setNav, #setBack { display: none }
+body.v-sgrp #setNav { display: flex; flex-direction: column; flex: none; width: 200px; gap: 2px; padding: 14px 8px; border-right: 1px solid var(--line); background: var(--panel); overflow: auto }
+#setNav h2 { margin: 4px 10px 10px; font-size: 13px; font-weight: 600; color: var(--dim) }
+#setNav button { padding: 8px 10px; border-radius: 7px; text-align: left; font-size: 14px; color: var(--text) }
+#setNav button:hover { background: color-mix(in srgb, var(--text) 7%, transparent) }
+#setNav button[aria-current=page] { background: color-mix(in srgb, var(--text) 11%, transparent); font-weight: 600 }
+@media (max-width: 760px) {
+  body.v-sgrp main { flex-direction: column }
+  body.v-sgrp #setNav { width: auto; flex: 1; border-right: 0; padding: 14px 12px }
+  #setNav h2 { display: none } /* the app name already says Settings */
+  #setNav button { min-height: 44px; font-size: 16px; padding: 10px 12px }
+  body.v-sgrp:not(.slist) #setNav { display: none }
+  body.slist #setView { display: none }
+  body.v-sgrp:not(.slist) #setBack { display: flex; align-items: center; flex: none; min-height: 44px; padding: 0 14px; color: var(--accent, var(--text)); font-size: 16px; font-weight: 600; border-bottom: 1px solid var(--line) }
+  body.v-sgrp:not(.slist) #teamView, body.v-sgrp:not(.slist) #filesView, body.v-sgrp:not(.slist) #setView { animation: setIn .2s ease-out }
+}
+@keyframes setIn { from { transform: translateX(24px); opacity: 0 } }
+@media (prefers-reduced-motion: reduce) { body.v-sgrp .bview { animation: none !important } }

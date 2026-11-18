@@ -61,7 +61,7 @@ const chRow = (id) => allRows().find((x) => x.id === id) || null;
 // A channel you can see but haven't joined: it opens as a preview with a Join bar; posting joins.
 const unjoined = (id) => !!C.list?.more?.channels?.some((x) => x.id === id);
 const gone = (id) => !!C.br?.rows?.some((x) => x.id === id && x.archived); // archived: read-only, opened from Browse
-const chName = (id) => chRow(id)?.name || C.br?.rows?.find((x) => x.id === id)?.name || (id === 'browse' ? 'Browse channels' : id === 'team' ? '#team' : id === 'lead' ? '#lead' : id.startsWith('dm:') ? S.sq[id.slice(3)]?.name || id.slice(3) : '#' + id.slice(5));
+const chName = (id) => (id === 'lead' ? S.sq[leadId()]?.name || 'Lead' : null) || chRow(id)?.name || C.br?.rows?.find((x) => x.id === id)?.name || (id === 'browse' ? 'Browse channels' : id === 'team' ? '#team' : id === 'lead' ? '#lead' : id.startsWith('dm:') ? S.sq[id.slice(3)]?.name || id.slice(3) : '#' + id.slice(5));
 // The time stays with the note's last word, so a wrapped status row never leaves it alone on a line.
 const tailKeep = (html, time) => { const i = html.lastIndexOf(' '); return i < 0 ? `<span class="nw">${html} ${time}</span>` : `${html.slice(0, i + 1)}<span class="nw">${html.slice(i + 1)} ${time}</span>`; };
 const goalOf = (id) => (id.startsWith('goal:') ? (B.goals?.active || []).find((g) => g.id === id.slice(5)) : null);
@@ -79,12 +79,38 @@ function emptyLine(id) {
 // ---------- sidebar ----------
 // Starred shows once you star something; rows you haven't joined or opened only come up while Jump to has a query.
 const SECTIONS = [['needs', 'Needs you'], ['starred', 'Starred'], ['channels', 'Channels'], ['dms', 'Direct messages']];
+// The Chat tile's count in the app menu: unread across joined, unmuted channels, the open one excepted.
+function chatTotal() {
+  if (!C.list) return;
+  const seen = new Set(); let n = 0;
+  for (const [k] of SECTIONS) for (const r of C.list[k] || []) {
+    if (seen.has(r.id)) continue; seen.add(r.id);
+    if (!r.muted && !(B.view === 'chat' && r.id === C.ch)) n += unreadN(r.id);
+  }
+  window.appCount?.('chat', n);
+}
+// Before Chat has been opened, the menu asks once per open for the list (at most every 30s).
+window.chatUnreadPeek = async () => {
+  if ($('#chatView .csb') || Date.now() - (C.peekAt || 0) < 30000) return chatTotal();
+  C.peekAt = Date.now();
+  const r = await api(`/chat/channels?human=${encodeURIComponent(me().id)}`); if (!r || r.error) return;
+  if (!$('#chatView .csb')) C.list = r;
+  chatTotal();
+};
+// Lead is the top DM, by name . The server keeps it a channel ('lead'); only the list moves it.
+const rowName = (r) => (r.id === 'lead' ? S.sq[leadId()]?.name || 'Lead' : r.name);
+function listSec(k, q) {
+  const pick = (k2) => [...(C.list[k2] || []), ...(q ? C.list.more?.[k2] || [] : [])];
+  const lead = pick('channels').filter((r) => r.id === 'lead');
+  return k === 'channels' ? pick(k).filter((r) => r.id !== 'lead') : k === 'dms' ? [...lead, ...pick(k)] : pick(k);
+}
 function paintList() {
+  chatTotal();
   const el = $('#clist'); if (!el || !C.list) return;
-  const q = $('#cjump').value.trim().toLowerCase(), hit = (r) => !q || r.name.toLowerCase().replace(/^#/, '').includes(q.replace(/^[#@]/, ''));
+  const q = $('#cjump').value.trim().toLowerCase(), secRows = (k) => listSec(k, q), hit = (r) => !q || rowName(r).toLowerCase().replace(/^#/, '').includes(q.replace(/^[#@]/, ''));
   let any = false;
   el.innerHTML = SECTIONS.map(([k, label]) => {
-    const rows = [...(C.list[k] || []), ...(q ? C.list.more?.[k] || [] : [])].filter(hit); if (!rows.length && (k === 'needs' || k === 'starred' || q)) return '';
+    const rows = secRows(k).filter(hit); if (!rows.length && (k === 'needs' || k === 'starred' || q)) return '';
     any ||= rows.length > 0;
     const shut = !q && C.fold[k], none = k === 'channels' && !q && !C.list.channels.some((r) => r.goal) ? (C.list.more?.channels?.length ? '<button type="button" class="cmk" data-browse="1">Browse channels</button>' : '<p class="cnone">Goal channels appear when a goal is active.</p>') : '';
     const add = k === 'channels' ? '<button type="button" class="cadd" data-make="" title="Create channel" aria-label="Create channel"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>' : '';
@@ -95,7 +121,7 @@ function paintList() {
 function rowHtml(r) {
   const word = r.status && r.status !== 'idle' ? r.status : r.kind === 'squiggle' ? r.status : '';
   const n = r.muted || r.id === C.ch ? '' : countWord(r.id); // muted: no count (spec section 3)
-  return `<li class="cli"><button type="button" class="crow${r.id === C.ch ? ' on' : ''}${word === 'blocked' ? ' bad' : ''}${r.muted ? ' mute' : ''}${n ? ' unread' : ''}" data-ch="${esc(r.id)}"${r.id === C.ch ? ' aria-current="true"' : ''}${n ? ` aria-label="${esc(r.name)}, ${n} unread"` : ''}><span class="cn">${esc(r.name)}</span>${n ? `<span class="ccount">${n}</span>` : ''}${word ? `<span class="cw8">${esc(word)}</span>` : ''}${unjoined(r.id) ? '<span class="cw8">Not joined</span>' : ''}${r.muted ? '<span class="cw8">Muted</span>' : ''}</button><button type="button" class="cmore" data-more="${esc(r.id)}" title="More" aria-label="More for ${esc(r.name)}" aria-haspopup="menu" tabindex="-1">⋯</button></li>`;
+  return `<li class="cli"><button type="button" class="crow${r.id === C.ch ? ' on' : ''}${word === 'blocked' ? ' bad' : ''}${r.muted ? ' mute' : ''}${n ? ' unread' : ''}" data-ch="${esc(r.id)}"${r.id === C.ch ? ' aria-current="true"' : ''}${n ? ` aria-label="${esc(rowName(r))}, ${n} unread"` : ''}><span class="cn">${esc(rowName(r))}</span>${n ? `<span class="ccount">${n}</span>` : ''}${word ? `<span class="cw8">${esc(word)}</span>` : ''}${unjoined(r.id) ? '<span class="cw8">Not joined</span>' : ''}${r.muted ? '<span class="cw8">Muted</span>' : ''}</button><button type="button" class="cmore" data-more="${esc(r.id)}" title="More" aria-label="More for ${esc(rowName(r))}" aria-haspopup="menu" tabindex="-1">⋯</button></li>`;
 }
 
 // ---------- row menus ----------
@@ -305,7 +331,7 @@ function paintHead() {
   else {
     const sid = id === 'lead' ? leadId() : id.slice(3), s = S.sq[sid];
     // The 1:1 header's words: Paused, status word or Here, then the note while not idle.
-    if (s) { const st = s.status || 'idle'; sub = (s.paused ? 'Paused' : statusWord(s, st) || 'Here') + (s.note && st !== 'idle' ? ` · ${s.note}` : ''); short = sub.length > 40 ? (s.paused ? 'Paused' : statusWord(s, st) || 'Here') : ''; btn = 'Open 1:1'; }
+    if (s) { const st = s.status || 'idle'; sub = (s.paused ? 'Paused' : statusWord(s, st) || 'Here') + (s.note && st !== 'idle' ? ` · ${s.note}` : ''); short = sub.length > 40 ? (s.paused ? 'Paused' : statusWord(s, st) || 'Here') : ''; btn = id === 'lead' ? 'Open office' : 'Open 1:1'; }
     else sub = 'Person';
   }
   $('#csub').innerHTML = short ? `<span class="sw">${esc(sub)}</span><span class="sn">${esc(short)}</span>` : esc(sub); $('#copen').hidden = !btn; $('#copen').textContent = btn;

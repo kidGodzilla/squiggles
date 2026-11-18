@@ -98,7 +98,7 @@ try {
   // ';;' splits a view into steps with a pause between, so a board can render before its popup opens
   const views = [...['room', 'lead', 'team', 'goals', 'tasks', 'merge', 'calendar', 'files'].map((v) => [v, nav(v)]),
     ...SET_TABS.map((t) => ['settings ' + t, `setView('settings'); B.stab = '${t}'; paintSetTab()`]),
-    ['tab bar More', "document.querySelector('.tabs .tmore').click()"], ['More menu', "document.querySelector('#moreBtn').click()"],
+    ['app menu', "document.getElementById('appsBtn').click()"], ['More menu', "document.querySelector('#moreBtn').click()"],
     ['chat', "setView('room'); openChat('ada')"], ['squiggle sheet', "openSheet('ada')"], ['new squiggle', 'openNew()'], ['inbox', 'openInbox()'],
     ['goal popup', `${nav('goals')};; editGoal(${first('[data-goal]')})`],
     ['task popup', "openTaskNote('t3')"], ['diff', `${nav('merge')};; openDiff('t3')`], ['meeting form', `${nav('calendar')};; editMeeting(${first('#calAdd')})`],

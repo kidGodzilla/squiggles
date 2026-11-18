@@ -18,8 +18,7 @@
 </head>
 <body class="locked">
 <header>
-  <div class="brand"><img class="logo" src="/ui/logo-64.png" alt=""><b>Squiggles</b></div>
-  <nav class="tabs"><button data-view="chat" title="Channels and direct messages with people and squiggles">Chat</button><button data-view="room" class="on">Room</button><button data-view="lead" title="The lead's office: just the two of you, everyone else quiet">Lead</button><button data-view="team" title="Everyone on the team: what they care about, what they guard, how they run">Team</button><button data-view="calendar" title="Meetings with squiggles and goal due dates">Calendar</button><button data-view="goals">Goals</button><button data-view="tasks">Tasks</button><button data-view="merge" title="Picks, asks and branches waiting for you">Review</button><button data-view="files" title="Shared files: your drops and the research folders">Files</button><button type="button" class="tmore" aria-expanded="false">More</button></nav>
+  <div class="apps"><button type="button" id="appsBtn" aria-label="Apps" aria-haspopup="true" aria-expanded="false" title="Apps"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="1" width="4" height="4"/><rect x="6" y="1" width="4" height="4"/><rect x="11" y="1" width="4" height="4"/><rect x="1" y="6" width="4" height="4"/><rect x="6" y="6" width="4" height="4"/><rect x="11" y="6" width="4" height="4"/><rect x="1" y="11" width="4" height="4"/><rect x="6" y="11" width="4" height="4"/><rect x="11" y="11" width="4" height="4"/></svg></button><button type="button" id="appName">Chat</button><button type="button" id="appReview" hidden></button></div>
   <div id="summary"></div>
   <button class="chip asksb" id="asksBtn" hidden></button>
   <div class="sp"></div>
@@ -35,7 +34,6 @@
         <label class="ctl"><span>Chatter</span><select data-snd="chatter"><option value="quiet">Quiet</option><option value="normal" selected>Some chatter</option><option value="lively">Lively</option></select></label>
       </div>
       <button class="chip" id="lockBtn" title="Lock: back to the splash, sound off (the team keeps working)"><svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>Lock</button>
-      <button class="chip" id="settingsBtn" title="Settings: characters and more">Settings</button>
       <button class="chip" id="inboxBtn" title="Notes dropped in the inbox folder for the lead">Inbox</button>
       <button class="chip" id="keysBtn" title="Keyboard shortcuts (?)">Shortcuts</button>
       <button class="chip primary" id="newBtn">New squiggle</button>
@@ -50,6 +48,8 @@
 <div id="limit" class="limitbar"></div>
 <div id="meetOn" class="limitbar meeton"><span id="meetOnT"></span><button class="chip" id="meetOnJoin">Join</button></div>
 <main>
+  <nav id="setNav" aria-label="Settings"><h2>Settings</h2><button type="button" data-sec="team">Team</button><button type="button" data-sec="files">Files</button><button type="button" data-sec="prefs">Preferences</button></nav>
+  <button type="button" id="setBack">‹ Settings</button>
   <section id="room">
     <div id="present">
       <div class="pwin">
@@ -94,7 +94,7 @@
   </section>
   <section id="setView" class="bview">
     <div class="sets">
-      <h1>Settings</h1>
+      <h1>Preferences</h1>
       <nav class="settabs" role="tablist" aria-label="Settings"><button type="button" role="tab" data-stab="room">Room</button><button type="button" role="tab" data-stab="characters">Characters</button><button type="button" role="tab" data-stab="squiggles">Squiggles</button><button type="button" role="tab" data-stab="people">People</button><button type="button" role="tab" data-stab="sharing">Sharing</button><button type="button" role="tab" data-stab="defaults">Defaults</button><button type="button" role="tab" data-stab="security">Security</button></nav>
       <section class="setcard" role="tabpanel" data-stab="room">
         <h2>Room</h2>
@@ -227,6 +227,7 @@
 <script src="/ui/room.js"></script>
 <script src="/ui/chat.js"></script>
 <script src="/ui/board.js"></script>
+<script src="/ui/apps.js"></script>
 <script src="/ui/settings.js"></script>
 <script src="/ui/files.js"></script>
 <script src="/ui/asks.js"></script>

@@ -2,7 +2,9 @@
 // Single keys only fire outside text fields and popups; Esc and the chat keys are handled where they live.
 const KEYS = [
   ['Get around', [
-    ['1–9', 'Tabs, in nav order'],
+    ['⌘ /', 'Apps menu'],
+    ['⌘ 1–7', 'Chat, Room, Calendar, Goals, Tasks, Review, Settings'],
+    ['1–8', 'Chat, Room, Lead, Team, Calendar, Goals, Tasks, Review'],
     [',', 'Settings'],
     ['⌘ K', 'Jump to a squiggle: Enter opens its 1:1, ⌘ Enter its chat'],
     ['[ ]', 'Previous / next squiggle, in a 1:1'],
@@ -108,11 +110,10 @@ if (typeof document === 'object') {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (typing(document.activeElement)) return;
     if (help().classList.contains('on')) { if (k === '?' || k === 'Escape') { e.preventDefault(); closeKeys(); } return; }
-    if (document.querySelector('.overlay.on, .pop.on, #morePanel.on')) return;
+    if (document.querySelector('.overlay.on, .pop.on, #morePanel.on, #appsPop.on')) return;
     if (B.view !== ksel?.view) ksel = null;
-    const tabs = [...document.querySelectorAll('.tabs button[data-view]')];
     let act;
-    if (/^[1-9]$/.test(k) && tabs[k - 1]) act = () => tabs[k - 1].click();
+    if (/^[1-8]$/.test(k)) act = () => { const v = OLD_KEYS[k - 1]; if (v !== B.view) setView(v); };
     else if (k === ',') act = () => setView('settings');
     else if ((k === '[' || k === ']') && office) act = () => step(k === ']' ? 1 : -1);
     else if (k === 'c') act = () => {
@@ -132,8 +133,7 @@ if (typeof document === 'object') {
 
   // Tooltips name the key: "Tasks (6)", "Settings (,)", "More (m)". Desktop only.
   if (matchMedia('(hover: hover)').matches) {
-    document.querySelectorAll('.tabs button[data-view]').forEach((b, i) => { if (i < 9) b.title = `${b.textContent.trim()} (${i + 1})${b.title ? `\n${b.title}` : ''}`; });
-    document.getElementById('settingsBtn').title = 'Settings (,)';
+    document.getElementById('appsBtn').title = `Apps (${navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl '}/)`;
     document.getElementById('moreBtn').title = 'More (m)';
   }
   window.openKeys = openKeys; // room view keys

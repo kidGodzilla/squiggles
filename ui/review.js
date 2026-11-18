@@ -51,7 +51,7 @@ function paintReview() {
     + (ran.length ? `<details class="rvs rvran"><summary>Ran today (${ran.length})</summary>${ran.map(askDone).join('')}</details>` : '');
   if (box.dataset.html !== html) { const open = ['.rvran', '.rvhost'].filter((s) => box.querySelector(s)?.open); box.innerHTML = html; box.dataset.html = html; open.forEach((s) => { const d = box.querySelector(s); if (d) d.open = true; }); window.linkTasks?.(box); }
   const n = al.length + p.length + a.length + wa.length;
-  document.querySelectorAll('[data-view="merge"]').forEach((b) => { b.innerHTML = `Review${n ? ` <b class="tn">${n}</b>` : ''}`; });
+  window.appCount?.('merge', n);
 }
 function paintApprovals() { paintReview(); document.querySelectorAll('.cw').forEach(paintWaitBar); window.paintChatLive?.(); }
 // This page reads no merges from it, and listing them takes 20 to 50 s on a busy Mac: those waits filled the browser's connections
