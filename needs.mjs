@@ -22,3 +22,13 @@ const WORD = { alert: 'Alert', ask: 'Run', watch: 'Watch', pick: 'Pick', merge: 
 export const describeNeeds = (l) => l.length
   ? l.map((n) => `${WORD[n.kind]}  ${n.kind === 'blocked' ? n.id : `${n.id}  ${n.by}`}  ${String(n.text).split('\n')[0]}${n.options ? `  [${n.options.join(' | ')}]` : ''}${n.shipped ? `  (shipped by ${n.shipped.join(', ')})` : ''}`).join('\n')
   : 'nothing needs you';
+// Ask the owner: a Review item as the opening of a message to whoever filed it. The page's Ask button
+// (aboutLine in ui/review.js, same shape) and `tell <id> --about <item>` both start the message with it.
+const ONE = (s, n = 90) => { const l = String(s || '').split('\n')[0].trim(); return l.length > n ? `${l.slice(0, n - 1)}…` : l; };
+export const aboutText = (it) => it.kind === 'blocked' ? `About your blocked status (${ONE(it.text)}): ` : `About ${it.id}${it.text ? ` (${ONE(it.text)})` : ''}: `;
+// Finds an item by id among what waits on the owner, then the board's tasks. Null when none has it.
+export function findAbout(id, { needs = [], tasks = [] } = {}) {
+  const n = needs.find((x) => x.id === id && x.kind !== 'blocked'); if (n) return { kind: n.kind, id, by: n.by, text: n.text };
+  const t = tasks.find((x) => x.id === id); if (t) return { kind: 'task', id, by: t.owner, text: t.title };
+  return null;
+}

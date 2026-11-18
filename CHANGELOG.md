@@ -5,6 +5,9 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 ## 0.1.2 (unreleased)
 
 ### Added
+- Chat opens a conversation at its first unread line (New), else the newest, and coming back to Chat lands there again.
+- Picks: Later sets a pick aside for 3 hours in one click (`pick later <id> [when]` for 30m, 2h, tonight, tomorrow or HH:MM); it comes back on its own.
+- Review: every item has an Ask <owner> button that opens their 1:1 with the item quoted; `tell <id> --about <pick, ask, watch or task id>` does the same from the terminal.
 - App menu: one button replaces the tab row (a popover on desktop, a bottom sheet on phone, ⌘1 to ⌘7, ⌘/ to open). Settings holds Team, Files and Preferences behind one list. Lead is Chat's top direct message with Open office. "N to review" after the app name opens Review.
 - Dream wakes: once a week a squiggle's scheduled wake checks its notes (charter, journal, task notes) against its transcript and fixes the wrong ones; `wake <id> dream` or Dream now runs one. Big ideas: `suggest --big` files a larger change the team backs or challenges on their dream wakes (`suggestion back`), and the lead gets a weekly digest of the ripe ones to bring you.
 - Chat: Slack-like channels (#team, #lead, one per goal) and direct messages with people and squiggles. It's the default view.

@@ -384,6 +384,23 @@ try {
   await ev("document.querySelector('#appReview').click(), true"); await pause(400);
   ok(await ev("B.view === 'merge' && document.querySelector('#appReview').hidden"), 'Review count: clicking it opens Review');
   await ev("setView('chat'), true"); await pause(200);
+  // Where a channel opens, as Slack does: the first unread line with its New line, else the newest line; coming back to Chat too.
+  ok(await ev(`(async () => {
+    const real = loadStream, wait = (ms) => new Promise((r) => setTimeout(r, ms)), el = document.querySelector('#cstream'), base = Date.now() - 3600e3;
+    const msgs = Array.from({ length: 60 }, (_, i) => ({ kind: 'msg', from: { kind: 'squiggle', id: 'ada' }, text: 'Line ' + i + ' of a long thread, long enough to wrap and fill the stream.', ts: base + i * 60e3 }));
+    loadStream = () => {}; C.cache.set('dm:ada', msgs); C.list.recent = { ...C.list.recent, 'dm:ada': msgs.map((m) => m.ts) };
+    const open = async (mark) => { C.read['dm:ada'] = mark; chatOpen('team'); chatOpen('dm:ada'); await wait(150); };
+    try {
+      await open(msgs[29].ts);
+      const nl = el.querySelector('.cnewl'), off = nl && nl.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      if (!nl || off < 0 || off > 80 || atBottom(el)) return 'unread: New line at ' + off + ', at bottom ' + atBottom(el);
+      await open(msgs[59].ts);
+      if (el.querySelector('.cnewl') || !atBottom(el)) return 'read: not at the newest line';
+      el.scrollTop = 0; setView('tasks'); setView('chat'); await wait(300);
+      if (C.ch !== 'dm:ada' || !atBottom(el)) return 'back to Chat: ' + C.ch + ' at ' + el.scrollTop + ' of ' + el.scrollHeight;
+      return true;
+    } finally { loadStream = real; C.cache.delete('dm:ada'); chatOpen('team'); }
+  })()`) === true, 'Chat opens a channel at its first unread line (New), else at the newest line, and coming back to Chat does the same');
   // Every tile opens its app; room view <app> opens each one, lead and old team/files too; no tab row.
   ok(await ev("(async () => { const want = { chat: 'chat', room: 'room', calendar: 'calendar', goals: 'goals', tasks: 'tasks', merge: 'merge', settings: null }; const bad = []; for (const k of Object.keys(want)) { setView('chat'); document.querySelector('#appsBtn').click(); document.querySelector('#appsPop [data-app=' + k + ']').click(); await new Promise((r) => setTimeout(r, 150)); if (want[k] ? B.view !== want[k] : !SEC_OF[B.view]) bad.push(k); } setView('chat'); return bad.join() || 'ok' })()") === 'ok', 'App menu: every tile opens its app');
   ok(await ev("(async () => { const bad = []; for (const v of ['room', 'lead', 'team', 'files', 'settings', 'calendar', 'goals', 'tasks', 'review', 'chat']) { await roomCommand({ action: 'view', value: v }); if (B.view !== (v === 'review' ? 'merge' : v)) bad.push(v); } return (bad.join() || 'ok') + (document.querySelector('nav.tabs, #tabs') ? ' tabs' : '') })()") === 'ok', 'room view <app> opens every app, lead, team and files included; no tab row');

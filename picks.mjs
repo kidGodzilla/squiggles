@@ -1,6 +1,7 @@
 // Picks: a squiggle's question for the owner with fixed options, gathered in one card in the lead's chat instead of
 // separate messages. The owner taps an option (or the lead relays their word: pick <id> <option>); the asker hears the answer.
 // State in picks.json: open picks, and answered or dropped ones for a week.
+// Later: the owner sets an open pick aside until a time; it leaves the waiting list and comes back on its own.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -39,8 +40,35 @@ export function createPicks({ file, now = () => Date.now() }) {
     if (p.status !== 'open') throw err(`${p.id} is already ${p.status}`, 409);
     Object.assign(p, { status: 'dropped', droppedBy: by, ended: now() }); save(s); return p;
   }
-  const list = ({ all = false } = {}) => load().picks.filter((p) => all || p.status === 'open');
-  return { ask, pick, drop, list };
+  // when: 'now' brings it back; else see laterUntil.
+  function later(id, when, { by = 'owner' } = {}) {
+    const s = load(), p = find(s, String(id));
+    if (p.status !== 'open') throw err(`${p.id} is already ${p.status}`, 409);
+    if (String(when || '').trim().toLowerCase() === 'now') { delete p.later; delete p.laterBy; }
+    else Object.assign(p, { later: laterUntil(when, now()), laterBy: by });
+    save(s); return p;
+  }
+  // Picks whose later time has passed come back: clears the field, returns them (the server repaints the page).
+  function wake() {
+    const s = load(), back = s.picks.filter((p) => p.status === 'open' && p.later && p.later <= now());
+    if (back.length) { back.forEach((p) => { delete p.later; delete p.laterBy; }); save(s); }
+    return back;
+  }
+  const away = (p) => p.later > now();
+  // Default: what waits on the owner now. later: the open ones set aside. all: everything kept.
+  const list = ({ all = false, later: l = false } = {}) => load().picks.filter((p) => all || (p.status === 'open' && (l ? away(p) : !away(p))));
+  return { ask, pick, drop, later, wake, list };
 }
 
-export const describePicks = (ps) => ps.length ? ps.map((p) => `${p.id}  ${p.by}  ${p.status === 'open' ? '' : `${p.status}${p.answer ? `: ${p.answer}` : ''}  `}${p.question}${p.task ? `  (${p.task})` : ''}${p.why ? `\n    why: ${p.why}` : ''}\n${p.options.map((o, i) => `    ${i + 1}. ${o.label}${o.image ? `  ${o.image}` : ''}`).join('\n')}`).join('\n') : 'no picks waiting';
+// '2h', '30m', '1d', 'tomorrow' (9:00 next day), 'tonight' (18:00) or 'HH:MM' (its next time). Default: 3 hours.
+export function laterUntil(when, t = Date.now()) {
+  const w = String(when ?? '').trim().toLowerCase() || '3h', d = new Date(t);
+  let m;
+  if ((m = /^(\d+)\s*(m|min|h|hr|d|day)s?$/.exec(w))) { const ms = +m[1] * { m: 6e4, min: 6e4, h: 36e5, hr: 36e5, d: 864e5, day: 864e5 }[m[2]]; if (ms > 0 && ms <= 14 * 864e5) return t + ms; }
+  else if (w === 'tomorrow') return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 9).getTime();
+  else if (w === 'tonight') { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 18).getTime(); return x > t ? x : x + 864e5; }
+  else if ((m = /^(\d{1,2}):(\d{2})$/.exec(w)) && +m[1] < 24 && +m[2] < 60) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate(), +m[1], +m[2]).getTime(); return x > t ? x : x + 864e5; }
+  throw err('later: 30m, 2h, 1d (up to 14 days), tonight, tomorrow, HH:MM or now');
+}
+const backAt = (ms) => new Date(ms).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+export const describePicks = (ps) => ps.length ? ps.map((p) => `${p.id}  ${p.by}  ${p.status === 'open' ? (p.later ? `later, back ${backAt(p.later)}  ` : '') : `${p.status}${p.answer ? `: ${p.answer}` : ''}  `}${p.question}${p.task ? `  (${p.task})` : ''}${p.why ? `\n    why: ${p.why}` : ''}\n${p.options.map((o, i) => `    ${i + 1}. ${o.label}${o.image ? `  ${o.image}` : ''}`).join('\n')}`).join('\n') : 'no picks waiting';

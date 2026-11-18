@@ -82,7 +82,7 @@ function askCard(a) {
     ${a.why ? `<p class="askwhy">${esc(a.why)}</p>` : ''}
     ${askWarn(c, d.hidden, r)}
     <pre class="askcmd"><code>${c.html}</code></pre>
-    <div class="askb"><button class="chip" data-a="copy">Copy</button>${run}<button class="chip" data-a="deny">Deny</button></div>
+    <div class="askb"><button class="chip" data-a="copy">Copy</button>${run}<button class="chip" data-a="deny">Deny</button>${askOwner(a.by, 'ask', a.id, a.why || a.cmd)}</div>
   </div>`;
 }
 function askDone(a) {

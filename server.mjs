@@ -1334,6 +1334,7 @@ function alertEscalate() {
   for (const n of fresh) macAlert(`Serious alert: ${loadSquiggle(n.by)?.name || n.by || 'unowned'}`, `${n.text} (${n.id}). Open 2 hours. In the Review tab.`, false, true);
 }
 setInterval(() => { try { alertEscalate(); } catch (e) { console.error('alerts', e.message); } }, 60000);
+setInterval(() => { try { if (picks.wake().length) broadcast('*room', { k: 'room', action: 'picks' }); } catch (e) { console.error('picks later:', e.message); } }, 60000); // picks set for later come back
 setInterval(ideasDigest, 600000); // weekly big-ideas digest, checked every 10 minutes
 function meetingSoon(now) {
   const warned = new Set(persisted['*warned'] || []);
@@ -2012,7 +2013,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/stuck' && req.method === 'GET') return json(res, stuckNow());
     if (url.pathname === '/api/needs' && req.method === 'GET') return json(res, needsList({ asks: asks.list({}), picks: picks.list({}), merges: url.searchParams.get('merges') === '0' ? [] : await board.merges().catch(() => []), squiggles: listSquiggles().map(view), tasks: board.view(), watches: watches.list({}) }));
-    if (url.pathname === '/api/picks' && req.method === 'GET') return json(res, picks.list({ all: url.searchParams.get('all') === '1' }));
+    if (url.pathname === '/api/picks' && req.method === 'GET') return json(res, picks.list({ all: url.searchParams.get('all') === '1', later: url.searchParams.get('later') === '1' }));
     if (url.pathname === '/api/picks' && req.method === 'POST') {
       const b = await body(req, res), who = await callerSquiggle(req), lead = !!(who && loadSquiggle(who)?.lead);
       const owner = () => { pass.session(req, 'answering a pick'); return 'owner'; };
@@ -2023,17 +2024,17 @@ const server = http.createServer(async (req, res) => {
           const p = picks.ask({ by: who, question: b.question, options: b.options, task: b.task, why: b.why });
           broadcast('*room', { k: 'room', action: 'picks' }); return json(res, p);
         }
-        if (b.op === 'pick' || b.op === 'drop') {
+        if (b.op === 'pick' || b.op === 'drop' || b.op === 'later') {
           let by = who;
           if (!who) { try { by = owner(); } catch (e) { return json(res, { error: e.message, ...(e.unlock && { unlock: true }) }, e.code || 403); } }
           const cur = picks.list({ all: true }).find((x) => x.id === String(b.id || ''));
-          if (who && !lead && (b.op === 'pick' || cur?.by !== who)) return json(res, { error: b.op === 'pick' ? `${User} picks, in the Review tab` : `${b.id} isn't yours to drop` }, 403);
-          const p = b.op === 'pick' ? picks.pick(String(b.id || ''), b.option, { by }) : picks.drop(String(b.id || ''), { by });
+          if (who && !lead && (b.op !== 'drop' || cur?.by !== who)) return json(res, { error: b.op === 'pick' ? `${User} picks, in the Review tab` : b.op === 'later' ? `${User} sets a pick for later, in the Review tab` : `${b.id} isn't yours to drop` }, 403);
+          const p = b.op === 'pick' ? picks.pick(String(b.id || ''), b.option, { by }) : b.op === 'later' ? picks.later(String(b.id || ''), b.when, { by }) : picks.drop(String(b.id || ''), { by });
           broadcast('*room', { k: 'room', action: 'picks' });
           if (p.status === 'picked') try { send(p.by, `${User} picked "${p.answer}" for ${p.id}${p.task ? ` (${p.task})` : ''}: ${p.question}`, 'harness'); } catch (e) { console.error('pick answer', p.id, e.message); }
           return json(res, p);
         }
-        return json(res, { error: 'op must be ask, pick or drop' }, 400);
+        return json(res, { error: 'op must be ask, pick, later or drop' }, 400);
       } catch (e) { return json(res, { error: e.message }, e.code || 400); }
     }
     if (url.pathname === '/api/files' && req.method === 'GET') return json(res, { files: files.list(url.searchParams.get('q') || '') });

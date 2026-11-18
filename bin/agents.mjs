@@ -69,6 +69,15 @@ const cmds = {
     const i = a.indexOf('--image'), img = i >= 0 ? a.splice(i, 2)[1] : '';
     // --pin x,y, repeatable: marks spots on the picture on that squiggle's shared screen, which goes with the message.
     const pins = []; for (let j; (j = a.indexOf('--pin')) >= 0;) pins.push(a.splice(j, 2)[1]);
+    // --about <item>: the message opens with the Review item (pick, ask, watch, merge or task), as the page's Ask button does.
+    const ab = a.indexOf('--about'), about = ab >= 0 ? a.splice(ab, 2)[1] : '';
+    if (about) {
+      const { findAbout, aboutText } = await import('../needs.mjs'), got = async (p) => { try { const r = await call(p); return r?.error ? null : r; } catch { return null; } };
+      const [needs, board] = await Promise.all([got('/needs?merges=0'), got('/board')]);
+      const it = findAbout(about, { needs: needs || [], tasks: board?.tasks?.tasks || board?.tasks || [] });
+      if (!it) throw new Error(`no Review item or task ${about}`);
+      a[1] = aboutText(it) + (a[1] || '');
+    }
     if (pins.length) { const { parsePin } = await import('../pins.mjs'); return call(`/squiggles/${a[0]}/send`, { text: a[1] || '', pins: pins.map((p, n) => parsePin(p, n + 1)) }); }
     if (!img) return call(`/squiggles/${a[0]}/send`, { text: a[1] });
     return call(`/squiggles/${a[0]}/send`, { text: a[1] || '', images: [await imageUrl(img)] });
@@ -218,8 +227,8 @@ const cmds = {
     throw new Error('watch add "<read-only command>" [--every 30m] [--timeout 10m] [--added] [--ignore <regex>] [--cwd <dir>] [--task <id>] | watch drop <id>');
   },
   // Picks: picks [all] | pick ask "<question>" "<option>" "<option>"... [--why "<context>"] [--images <path>,<path>] [--task <id>]
-  // | pick <id> <option number or label> (the owner's word, relayed by the lead) | pick drop <id>.
-  picks: async () => (await import('../picks.mjs')).describePicks(await call(`/picks${a[0] === 'all' ? '?all=1' : ''}`)),
+  // | pick <id> <option number or label> (the owner's word, relayed by the lead) | pick later <id> [when] (set aside, comes back) | pick drop <id>.
+  picks: async () => { const { describePicks } = await import('../picks.mjs'); if (a[0] === 'all') return describePicks(await call('/picks?all=1')); const [now, later] = await Promise.all([call('/picks'), call('/picks?later=1')]); return [now.length || !later.length ? describePicks(now) : '', later.length ? `set for later:\n${describePicks(later)}` : ''].filter(Boolean).join('\n'); },
   pick: async () => {
     const [op, ...rest] = a, flag = (n) => { const i = rest.indexOf(n); return i < 0 ? undefined : rest.splice(i, 2)[1]; };
     if (op === 'ask') {
@@ -229,7 +238,8 @@ const cmds = {
       return `${r.id} filed: ${loadConfig().userName || 'the user'} sees it in the Review tab. You hear the answer.`;
     }
     if (op === 'drop') { const r = await call('/picks', { op: 'drop', id: rest[0] }); return `${r.id} dropped`; }
-    if (!op) throw new Error('pick ask "<question>" "<option>" "<option>" [--why "<context>"] [--images a.png,b.png] [--task <id>] | pick <id> <option> | pick drop <id>');
+    if (op === 'later') { const r = await call('/picks', { op: 'later', id: rest[0], when: rest.slice(1).join(' ') }); return r.later ? `${r.id} set for later: back ${new Date(r.later).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : `${r.id} is back on Review`; }
+    if (!op) throw new Error('pick ask "<question>" "<option>" "<option>" [--why "<context>"] [--images a.png,b.png] [--task <id>] | pick <id> <option> | pick later <id> [when: 3h default, or 30m|2h|1d|tonight|tomorrow|HH:MM|now] | pick drop <id>');
     const r = await call('/picks', { op: 'pick', id: op, option: rest.join(' ') }); return `${r.id}: ${r.answer}. ${r.by} is told.`;
   },
   ask: async () => {
@@ -532,7 +542,7 @@ if (!cmds[cmd]) {
     'stuck',
     'usage [days]',
     'wake <id> [why|dream]',
-    'tell <id> <text> [--image <path>] [--pin x,y]...',
+    'tell <id> <text> [--image <path>] [--pin x,y]... [--about <item: pick, ask, watch or task id>]',
     'stop <id>',
     'clear <id>',
     'remove <id>',
@@ -597,6 +607,7 @@ if (!cmds[cmd]) {
     'picks [all]',
     'pick ask "<question>" "<option>" "<option>" [--why "<context>"] [--images a,b] [--task <id>]',
     'pick <id> <option>',
+    'pick later <id> [when: 3h default, or 30m|2h|1d|tonight|tomorrow|HH:MM|now]',
     'pick drop <id>',
     'files [query]',
     'file add <path> [for <id>]',

@@ -1,7 +1,7 @@
 // The Needs you list keeps only what waits on the user.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { needsList, describeNeeds, alertWake } from '../needs.mjs';
+import { needsList, describeNeeds, alertWake, aboutText, findAbout } from '../needs.mjs';
 
 test('needs: asks, open picks, shipped merges, blocked squiggles', () => {
   const l = needsList({
@@ -51,4 +51,15 @@ test('needs: a pending watch waits on you, with what the card needs to approve i
   assert.deepEqual(l.map((n) => `${n.kind}:${n.id}`), ['watch:wt1']);
   assert.equal(l[0].by, 'logs'); assert.equal(l[0].cmd, 'ls'); assert.equal(l[0].hash, 'h1'); assert.equal(l[0].every, 6e5); assert.equal(l[0].runsFor, 'codex');
   assert.match(describeNeeds(l), /^Watch {2}wt1 {2}logs {2}count files/);
+});
+// Ask <owner> and tell --about open the message with the item.
+test('findAbout finds a Review item or a task, and aboutText opens the message with it', () => {
+  const needs = [{ kind: 'pick', id: 'p9', by: 'ux', text: 'Which mock?\nmore' }, { kind: 'blocked', id: 'ops', by: 'ops', text: 'Need a key' }];
+  const tasks = [{ id: 't5', owner: 'builder', title: 'Fix the thing' }];
+  assert.equal(aboutText(findAbout('p9', { needs, tasks })), 'About p9 (Which mock?): ');
+  assert.deepEqual(findAbout('t5', { needs, tasks }), { kind: 'task', id: 't5', by: 'builder', text: 'Fix the thing' });
+  assert.equal(findAbout('ops', { needs, tasks }), null); // a blocked squiggle is not an item id
+  assert.equal(findAbout('x1', { needs }), null);
+  assert.equal(aboutText({ kind: 'blocked', id: 'ops', text: 'Need a key' }), 'About your blocked status (Need a key): ');
+  assert.equal(aboutText({ kind: 'ask', id: 'a1', text: 'x'.repeat(200) }).length, 'About a1 (): '.length + 90);
 });

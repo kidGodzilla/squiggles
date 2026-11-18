@@ -2,7 +2,7 @@
 // a sidebar of channels and DMs, the selected stream, a composer that wakes only who the post routes to.
 // Cached per channel so a switch paints at once and refreshes in place; drafts and scroll kept per channel.
 // CLI: room view chat [channel], channels, read <channel> [n], post <channel> "<text>".
-const C = { list: null, ch: '', cache: new Map(), scroll: {}, fresh: 0, rt: 0, lt: 0, seq: 0, shown: '' };
+const C = { list: null, ch: '', cache: new Map(), fresh: 0, rt: 0, lt: 0, seq: 0, shown: '' };
 const CK = { fold: 'agents.chat.fold', ch: 'agents.chat.ch', read: 'agents.chat.read' };
 const cget = (k, d) => { try { return JSON.parse(localStorage[k] || '') ?? d; } catch { return d; } };
 const cset = (k, v) => { try { localStorage[k] = JSON.stringify(v); } catch {} };
@@ -417,27 +417,34 @@ function msgHtml(m, head, bar = true) {
 }
 const skeleton = () => [0, 1, 2].map((i) => `<div class="cm head cskel"><span class="cav"></span><div class="cb"><i style="width:${[22, 30, 18][i]}%"></i><i style="width:${[78, 54, 66][i]}%"></i>${i === 1 ? '<i style="width:40%"></i>' : ''}</div></div>`).join('');
 const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+// Opening a channel lands where Slack does: on the first unread line (New), or with nothing unread on the
+// newest line. Late arrivals (the fresh read after a cached paint, the unread list, images) land it again until the
+// reader scrolls, taps or types in the stream, or 3 seconds pass.
+const landing = () => !!C.land && C.land.ch === C.ch && Date.now() < C.land.until;
+function landStream(el) {
+  const nl = el.querySelector('.cnewl');
+  if (nl) el.scrollTop += nl.getBoundingClientRect().top - el.getBoundingClientRect().top - 40; else el.scrollTop = el.scrollHeight;
+}
 function paintStream(keep) {
   if (C.ch === 'browse') return; // the stream area holds Browse
   const el = $('#cstream'), id = C.ch, c = C.cache.get(id);
   const msgs = c ? [...c, ...csends.of(id).map(asMsg)] : null;
   const html = msgs ? streamHtml(msgs) : skeleton();
-  if (msgs && C.placed !== id) keep = false; // the first lines after the skeleton place the view as an open does (New line, saved scroll)
+  if (msgs && C.placed !== id) keep = false; // the first lines after the skeleton land the view as an open does
   if (html === C.shown && keep) return; // nothing changed: no repaint, no layout shift
   const stick = !keep || atBottom(el), before = el.scrollHeight - el.scrollTop, oldN = Number(el.dataset.n || 0);
   // Folded status runs a reader opened stay open across a refresh.
   const open = new Set([...el.querySelectorAll('.cfold.open')].map((f) => f.querySelector('.cstn')?.textContent));
   el.innerHTML = html; C.shown = html; linkTasks(el); paintChatRx(el); el.dataset.n = msgs?.length || 0; el.setAttribute('aria-busy', String(!msgs));
   el.querySelectorAll('.cfold').forEach((f) => { if (open.has(f.querySelector('.cstn')?.textContent)) { f.classList.add('open'); f.querySelector('div').hidden = false; f.querySelector('.cmore').textContent = f.dataset.t || 'Hide status lines'; } });
-  const nl = !keep && el.querySelector('.cnewl');
-  if (nl) el.scrollTop += nl.getBoundingClientRect().top - el.getBoundingClientRect().top - 40; // open at the first unread line
-  else if (!keep) { const s = C.scroll[id]; el.scrollTop = s == null ? el.scrollHeight : s === -1 ? el.scrollHeight : s; }
+  if (!keep) C.land = { ch: id, until: Date.now() + 3000 };
+  if (landing()) landStream(el);
   else if (stick) el.scrollTop = el.scrollHeight;
   else { el.scrollTop = el.scrollHeight - before; const n = (msgs?.length || 0) - oldN; if (n > 0) newPill(n); }
   if (msgs) C.placed = id;
-  // An image that loads late grows the stream: re-pin if the reader was at the bottom (the 1:1 does the same).
+  // An image that loads late grows the stream: land again, or re-pin if the reader was at the bottom (the 1:1 does the same).
   C.stuck = atBottom(el);
-  for (const i of el.querySelectorAll('img')) if (!i.complete) i.addEventListener('load', () => { if (C.stuck) el.scrollTop = el.scrollHeight; }, { once: true });
+  for (const i of el.querySelectorAll('img')) if (!i.complete) i.addEventListener('load', () => { if (landing()) landStream(el); else if (C.stuck) el.scrollTop = el.scrollHeight; }, { once: true });
 }
 function newPill(n) { C.fresh += n; const b = $('#cnew'); b.textContent = `${C.fresh} new message${C.fresh === 1 ? '' : 's'} ↓`; b.hidden = false; }
 async function loadStream(id = C.ch) {
@@ -587,13 +594,13 @@ function chatOpen(id, nav, list) {
   id ||= C.ch || cget(CK.ch, '') || 'team';
   if (!$('#chatView .csb')) chatBuild();
   const el = $('#cstream');
-  if (C.ch && C.ch !== id) { C.scroll[C.ch] = atBottom(el) ? -1 : el.scrollTop; saveDraft(); }
-  const changed = C.ch !== id; if (changed && C.det && ['thread', 'channel'].includes(C.det.kind)) detClose();
+  if (C.ch && C.ch !== id) saveDraft();
+  const changed = C.ch !== id, again = C.again; C.again = false; if (changed && C.det && ['thread', 'channel'].includes(C.det.kind)) detClose();
   if (changed) { clearTimeout(C.nlt); C.nlt = 0; C.nl = null; }
   C.ch = id; cset(CK.ch, id); C.fresh = 0; $('#cnew').hidden = true;
   const reveal = !list && !$('#chatView').classList.contains('open');
   $('#chatView').classList.toggle('open', !list);
-  if (!changed && reveal) { C.nl = null; readOpen(); C.shown = ''; paintStream(false); } // a phone tapping the channel it last had opens it as a fresh open does (New line, read)
+  if (!changed && (reveal || again)) { clearTimeout(C.nlt); C.nlt = 0; C.nl = null; readOpen(); C.shown = ''; paintStream(false); } // coming back to Chat, or a phone tapping the channel it last had, opens it as a fresh open does (New line, read)
   if (changed) { readOpen(); const ta = $('#cta'); ta.value = draftGet(dkey(id)); ta.placeholder = placeholder(id); C.size(); hideAsk(); C.shown = ''; paintStream(false); }
   // Jump to is a way in, not a filter that sticks: opening a conversation (and coming back to Chat) empties it.
   $('#cjump').value = '';
@@ -603,7 +610,7 @@ function chatOpen(id, nav, list) {
   if (matchMedia('(pointer: fine)').matches && changed) $('#cta').focus({ preventScroll: true });
 }
 // A phone lands on the list (spec "Phone": screen 1 is the sidebar) unless the URL names a conversation.
-function chatShow() { if (!$('#chatView .csb')) chatBuild(); loadChannels(); chatOpen(C.want || C.ch, undefined, CPHONE.matches && !C.want); C.want = ''; }
+function chatShow() { if (!$('#chatView .csb')) chatBuild(); C.again = true; loadChannels(); chatOpen(C.want || C.ch, undefined, CPHONE.matches && !C.want); C.want = ''; }
 
 // ---------- composer ----------
 // The box is the 1:1's (room.js): growTa sizing, keepDraft's store, wireAttach images, wireMic dictation.
@@ -659,7 +666,7 @@ const chatPush = () => (CPHONE.matches && !$('#chatView').classList.contains('op
 // The URL names the conversation only while it's on screen: a phone on the list has no ch.
 const chatUrlOpen = () => !CPHONE.matches || !!$('#chatView')?.classList.contains('open');
 function chatBack() {
-  const v = $('#chatView'), el = $('#cstream'); if (C.ch) C.scroll[C.ch] = atBottom(el) ? -1 : el.scrollTop;
+  const v = $('#chatView');
   if (history.state?.cpush) return history.back(); // popstate lands on ?view=chat with no ch: chatShow paints the list
   v.classList.remove('open'); syncUrl(); if (!CPHONE.matches) $('#cjump').focus({ preventScroll: true });
 }
@@ -730,6 +737,7 @@ function chatBuild() {
   v.querySelector('.cvback').onclick = chatBack;
   $('#csearch').onclick = () => { const on = !v.classList.contains('searching'); v.classList.toggle('searching', on); $('#csearch').setAttribute('aria-expanded', String(on)); if (on) $('#cjump').focus(); else { $('#cjump').value = ''; $('#cjump').blur(); paintList(); } };
   phoneWire(v, st);
+  for (const e of ['wheel', 'touchstart', 'keydown', 'pointerdown']) st.addEventListener(e, () => { C.land = null; }, { passive: true }); // the reader moved: stop landing
   st.onscroll = () => { C.stuck = atBottom(st); if (C.stuck) { C.fresh = 0; $('#cnew').hidden = true; } newWatch(st); };
   st.onclick = (e) => {
     if (C.ch === 'browse') return browseClick(e);

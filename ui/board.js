@@ -371,7 +371,7 @@ function renderMerges() {
       <td class="mrepo" title="${esc([m.repo, ...(m.others || []).map((o) => o.repo)].join('\n'))}">${esc([m.repo, ...(m.others || []).map((o) => o.repo)].map(repoName).join(' + '))}</td>
       <td class="mab">${ab}</td>
       <td class="mres ${m.error ? 'bad' : m.result ? '' : 'none'}" title="${esc(m.error || m.result)}">${m.error ? esc(m.error) : m.result ? esc(m.result) : 'No test result'}</td>
-      <td class="mown">${m.owner ? `<button class="mowner" data-a="owner" title="Discuss with ${esc(ownerName(m.owner))}">${face(m.owner, 'mg' + m.id + '_')}</button>` : ''}</td>
+      <td class="mown">${m.owner ? `<button class="mowner" data-a="owner" title="Ask ${esc(ownerName(m.owner))}">${face(m.owner, 'mg' + m.id + '_')}</button>` : ''}</td>
       <td class="macts">${acts}</td>
     </tr>${open ? `<tr class="mdet"><td colspan="7"><div class="mdbox">
       ${askLine(m)}
@@ -385,7 +385,7 @@ function renderMerges() {
       ${m.sha ? `<dt>Reviewed commit</dt><dd><code>${esc(m.sha)}</code>${m.shipped?.length ? `, shipped by ${m.shipped.map((x) => `${esc(ownerName(x.by))} ${esc(x.date)}`).join(', ')}` : ''}</dd>` : ''}
       ${m.log?.length ? `<dt>Commits</dt><dd><code class="mlog">${esc(m.log.join('\n'))}</code></dd>` : ''}</dl>
       ${m.desktop || m.compare ? `<p class="mlinks">${m.desktop ? `<a href="${esc(m.desktop)}">Open in GitHub Desktop</a>` : ''}${m.compare ? `<a href="${esc(m.compare)}" target="_blank" rel="noopener">View on GitHub</a>` : m.desktop ? '<span title="The branch is not on GitHub; nobody pushes it from here">Not on GitHub yet</span>' : ''}</p>` : ''}
-      <div class="macts mdacts">${m.owner ? `<button data-a="owner">Discuss with ${esc(ownerName(m.owner))}</button>` : ''}${acts}</div></div></td></tr>` : ''}`;
+      <div class="macts mdacts">${m.owner ? `<button data-a="owner">Ask ${esc(ownerName(m.owner))}</button>` : ''}${acts}</div></div></td></tr>` : ''}`;
   };
   $('#mq').innerHTML = `<table class="mtab"><thead><tr><th class="mid">Task</th><th>Title</th><th class="mrepo">Repo</th><th class="mab">Commits</th><th class="mres">Test result</th><th class="mown">Owner</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table>` + afterHtml() + worktreesHtml();
   fitDetail(); linkTasks($('#mq')); linkTasks($('#rv'));
