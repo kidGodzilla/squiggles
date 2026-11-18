@@ -1,6 +1,6 @@
 // App menu: one 9-square button replaces the tab row.
 // Desktop: a popover under the button. Phone (760px or less): a bottom sheet. Same tiles, same keys.
-// Lead, Team and Files also sit on one line under the grid Lead is Chat's top DM too.
+// Lead, Team and Files also sit on one line under the grid; Lead is Chat's top DM too.
 // "N to review" after the app name opens Review; it only ever means the user has something to decide.
 const APPS = [
   ['chat', 'Chat', '<path d="M4 5.5h16v10H9l-5 4v-14z"/>'],
