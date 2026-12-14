@@ -384,7 +384,7 @@ function renderMerges() {
       <dt>Test result</dt><dd>${esc(m.error || m.result || 'None on the note')}</dd><dt>In review</dt><dd>since ${esc(m.reviewed || '')} (${m.age <= 0 ? 'today' : `${m.age}d`})${m.owner ? `, by ${esc(ownerName(m.owner))}` : ''}</dd>
       ${m.sha ? `<dt>Reviewed commit</dt><dd><code>${esc(m.sha)}</code>${m.shipped?.length ? `, shipped by ${m.shipped.map((x) => `${esc(ownerName(x.by))} ${esc(x.date)}`).join(', ')}` : ''}</dd>` : ''}
       ${m.log?.length ? `<dt>Commits</dt><dd><code class="mlog">${esc(m.log.join('\n'))}</code></dd>` : ''}</dl>
-      ${m.desktop || m.compare ? `<p class="mlinks">${m.desktop ? `<a href="${esc(m.desktop)}">Open in GitHub Desktop</a>` : ''}${m.compare ? `<a href="${esc(m.compare)}" target="_blank" rel="noopener">View on GitHub</a>` : m.desktop ? '<span title="The branch is not on GitHub; nobody pushes it from here">Not on GitHub yet</span>' : ''}</p>` : ''}
+      ${m.desktop || m.compare ? `<p class="mlinks">${m.desktop ? `<a href="${esc(m.desktop)}">Open in GitHub Desktop</a>` : ''}${m.compare ? `<a href="${esc(m.compare)}" target="_blank" rel="noopener">View on GitHub</a>` : m.desktop ? '<span title="The branch is not on GitHub">Not on GitHub yet</span><button class="quiet" data-a="push" title="Push this branch to GitHub: fast-forward only, never main on a gated repo">Push</button>' : ''}</p>` : ''}
       <div class="macts mdacts">${m.owner ? `<button data-a="owner">Ask ${esc(ownerName(m.owner))}</button>` : ''}${acts}</div></div></td></tr>` : ''}`;
   };
   $('#mq').innerHTML = `<table class="mtab"><thead><tr><th class="mid">Task</th><th>Title</th><th class="mrepo">Repo</th><th class="mab">Commits</th><th class="mres">Test result</th><th class="mown">Owner</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table>` + afterHtml() + worktreesHtml();
@@ -513,6 +513,13 @@ $('#mergeView').onclick = async (e) => {
     const b = prompt(`Merge ${m.branch} into which branch? "auto" picks the one it was cut from.`, m.base); if (!b || !b.trim() || b.trim() === m.base) return;
     const r = await api('/tasks', { op: 'base', id, branch: b.trim() }); if (r?.error) return toast(r.error);
     toast(`${id} merges into ${r.base || 'the default branch'}`); return loadMerges();
+  }
+  // Push: the branch to its GitHub origin through the server's checks (push.mjs). CLI: push <repo> <branch>.
+  if (a === 'push') {
+    e.target.disabled = true; e.target.textContent = 'Pushing';
+    const r = await unlocked(() => api('/push', { repo: m.repo, branch: m.branch }), 'Unlock pushes').catch(() => ({ error: 'Push request failed' }));
+    if (r?.error) toast(r.error); else if (r) toast(r.ok ? `${m.branch}: ${r.result}` : `${m.branch} not pushed: ${r.result}`);
+    return loadMerges();
   }
   if (a === 'merge') return mergeBranch(m, e.target);
   if (a === 'need' || a === 'after') { const r = await api('/tasks', { op: a === 'need' ? 'needs' : 'after', id, act: e.target.checked ? 'done' : 'undo', n: e.target.dataset.n }); if (r?.error) toast(r.error); else if (a === 'after') { const t = B.tasks.find((x) => x.id === id); if (t && r?.id) { t.after = r.after; renderMerges(); } } return a === 'after' ? loadBoard() : loadMerges(); }

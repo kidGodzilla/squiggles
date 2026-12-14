@@ -11,7 +11,7 @@ export const DIRS = ['downloads', 'desktop', 'documents'];
 // Home folders no squiggle or pre-check may Read, Edit or Write (claude --disallowedTools). Bash, Grep and Glob go through
 // claude/guard.mjs; Read's hook checks peers only (peerReason), so this list is its home fence.
 export const HOME_FENCE = ['Downloads', 'Desktop', 'Documents', '.ssh'].flatMap((d) => [`Read(~/${d}/**)`, `Edit(~/${d}/**)`, `Write(~/${d}/**)`]);
-export const REASONS = { dirs: 'Downloads, Desktop and Documents are off limits', ssh: '~/.ssh is off limits', push: 'git push is off limits: squiggles commit, you push',
+export const REASONS = { dirs: 'Downloads, Desktop and Documents are off limits', ssh: '~/.ssh is off limits', push: 'git push is off limits: push through the room (push <repo> [branch])',
   watches: 'watches.json is written only by the watch commands: reading it is fine',
   squiggle: 'squiggle.json is written only by the server: use bin/agents.mjs, or ask the lead. Reading it is fine',
   roomFile: 'room.json is written only by the server: set the passcode from the page. Reading it is fine',

@@ -26,7 +26,8 @@ import { reportHoldMs, reportsText, reportLines, away } from './focus.mjs';
 import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
 import { HOME_FENCE } from './fence.mjs';
-import { sender, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner } from './gates.mjs';
+import { sender, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
+import { createPush, jsonlLog, Refused as PushRefused } from './push.mjs';
 import { wantsPrecheck, precheckPrompt, runPrecheck, PRECHECK_MODEL } from './precheck.mjs';
 import { burns, burnDue, BURN_TEXT } from './burn.mjs';
 import { createWaits, bgStarted, bgEnded, ownRuns } from './waits.mjs';
@@ -184,6 +185,8 @@ function emit(id, ev, stored) {
   const line = `data: ${JSON.stringify({ id, ev })}\n\n`;
   for (const res of clients) res.write(line);
 }
+// Push to GitHub: the fence refuses git push, so squiggles push through here (push.mjs). Every attempt: runs/pushes.jsonl.
+const pusher = createPush({ data: DATA, log: jsonlLog(path.join(RUNS, 'pushes.jsonl')), goals: () => board.goals() });
 const board = createBoard(DATA, () => {
   const line = `data: ${JSON.stringify({ id: '*board', ev: { k: 'board' } })}\n\n`;
   for (const res of clients) res.write(line);
@@ -2071,6 +2074,14 @@ const server = http.createServer(async (req, res) => {
         return json(res, cur);
       }
       return json(res, meetings.op(b));
+    }
+    // Push: one branch to its GitHub origin, fast-forward only, with every check in push.mjs. `by` is the caller.
+    if (url.pathname === '/api/push' && req.method === 'POST') {
+      const b = await body(req, res), c = await callerSquiggle(req);
+      const no = pushRefusal({ caller: c, page: await pass.page(req), passcode: !!roomCfg().passcode?.hash });
+      if (no) return json(res, { error: no.error, ...(no.unlock && { unlock: true }) }, no.status);
+      try { return json(res, await pusher.push({ repo: b.repo, branch: b.branch, by: c || 'owner' })); }
+      catch (e) { return json(res, { error: e.message }, e instanceof PushRefused ? 403 : 500); }
     }
     if (url.pathname === '/api/merges' && req.method === 'GET') return json(res, await board.merges());
     if (url.pathname === '/api/worktrees' && req.method === 'GET') return json(res, await board.worktrees());

@@ -143,6 +143,11 @@ export function humansRefusal({ id, caller = '', lead = false, page = false, pas
   return caller || page ? null : passcode ? UNLOCK : NOCODE;
 }
 
+// Push to GitHub (push.mjs): any squiggle pushes its own work; the page or an unlocked terminal as the owner.
+export function pushRefusal({ caller = '', page = false, passcode = true }) {
+  return caller || page ? null : passcode ? UNLOCK : NOCODE;
+}
+
 // Reload stays open: it asks first on a page in use, and any squiggle building the UI needs it.
 export function roomRefusal({ action, caller = '', lead = false, page = false, passcode = true }) {
   if (action === 'reload') return null;

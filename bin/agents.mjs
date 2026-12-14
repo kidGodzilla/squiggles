@@ -14,7 +14,7 @@ const afterMerge = async () => {
 const [cmd, ...a] = process.argv.slice(2);
 
 // Your terminal unlocks squiggle settings, charters, hiring, stopping, clearing and removing, quitting, deleting shared files and sharing; merges stay browser-only.
-const UNLOCKS = /^\/(squiggles(\/[^/]+\/(update|stop|clear|remove))?|files|quit|slots|share|watches|humans|room|peers|tasks)$/;
+const UNLOCKS = /^\/(squiggles(\/[^/]+\/(update|stop|clear|remove))?|files|quit|slots|share|watches|humans|room|peers|push|tasks)$/;
 // A local picture as the data URL the room takes (tell and post --image).
 const imageUrl = async (img) => {
   const { readFileSync } = await import('node:fs'), { resolve, extname, basename } = await import('node:path');
@@ -338,6 +338,14 @@ const cmds = {
     if (a[0] === 'diff') { const d = await call(`/merges/${a[1]}/diff`); return `${d.log.join('\n')}\n\n${d.stat}\n\n${d.diff}`; }
     const r = await call('/merges', { op: 'merge', id: a[0], by: process.env.AGENTS_ID || 'owner' }); if (!r.merged?.length) return `${r.id} already on ${r.base}, task done`; return `${r.id} merged into ${r.merged?.length > 1 ? r.merged.map((d) => `${d.repo} ${d.base} at ${d.sha}`).join(', ') : `${r.base} at ${r.sha}`}, branch ${r.branch} deleted, task done`;
   },
+  // push <repo> [branch]: the server pushes one branch to the repo's GitHub origin, fast-forward only (push.mjs);
+  // git push itself stays fenced. repo: a folder under home (squiggles, ~/app). Default branch: the checked-out one.
+  push: async () => {
+    if (!a[0] || a.length > 2) throw new Error('usage: push <repo> [branch]');
+    const r = await call('/push', { repo: a[0], ...(a[1] && { branch: a[1] }) });
+    if (!r.ok) process.exitCode = 1;
+    return `${r.repo}:${r.branch}  ${r.ok ? r.result : `not pushed: ${r.result}`}${r.commits?.length ? '\n' + r.commits.map((c) => `  ${c}`).join('\n') : ''}`;
+  },
   // call <meeting-url> [until <time>] | call status | call leave: the lead joins a call through ~/claude-in-call
   call: async () => {
     if (a[0] === 'leave') return call('/call', { op: 'leave' });
@@ -654,6 +662,7 @@ if (!cmds[cmd]) {
     'meet now <id,id> ["topic"] [--presenters <id,id>]',
     'meet merges',
     'merges [refresh]',
+    'push <repo> [branch]',
     'worktrees [check]',
     'task worktree <id> [repo]',
     'task base <id> <branch>|auto',
