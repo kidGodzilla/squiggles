@@ -25,6 +25,100 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - Chat's composer matches the 1:1: images, dictation, one draft per conversation, `c` and Esc. A squiggle's direct message shows its waiting bar, activity line and reactions.
 - A typed message shows at once, in the 1:1 and Chat alike: Sending, Still sending when the room is busy, Sent, or Not sent with Try again.
 - Chat rows have a menu (right-click, Shift-F10 or ⋯): Star, Mute, Copy link, Open 1:1, and Leave channel or Close conversation with Undo.
+- `screen status|allow|windows|capture` reads this Mac's windows through a small ScreenCaptureKit helper app. Only `allow` shows the macOS prompt. A locked Mac says so instead of returning a blank picture. Captures go after 24 h.
+- `screen window <app>|--display` pins one window's picture on the shared screen. The whole display is shared only when named. `--live 2m` keeps the window live, with a new frame every 3 s while the page shows it, for up to 10 minutes.
+- `screen annotate <picture> --ring n,x,y` draws numbered blue rings on a copy and shows it on the shared screen.
+- `tell --pin x,y` marks spots on the picture on a squiggle's shared screen. The pins and the picture go to the squiggle together.
+- Squiggles sharing a checkout commit only their own work: a pre-commit check refuses staged lines that were already uncommitted when the turn started, or that another squiggle wrote during it, with Edit, Write or Bash (sed, heredocs, scripts). When two squiggles' Bash calls overlap in one checkout, neither is credited. Installed only in repos with no hooks of their own.
+- Stuck work: `stuck`, the Tasks tab's Stuck filter and the lead's wakes list what stopped moving, oldest first: blocked, waiting, doing or review notes with no status change, week-old todos a person asked for, steps around a review that sit, parents whose parts all finished, and notes whose owner is paused.
+- Burn mode (Settings, Room, or `burn on|off`): Claude squiggles that wake hourly or more often start again as soon as a turn ends, skipping the stagger, the quiet skip and the pre-check. Turns at once still applies. The page or the lead turns it on.
+- `upgrade check` and Settings, Room, Check for updates: see if you're behind, what changed, and what would block the upgrade, without pulling anything.
+- Wake times: a squiggle can wake at set times ("9:00, 13:00, 17:00") or work in daily windows ("weekdays 9:00-11:00") instead of every N minutes. A window keeps starting wakes while they end DONE; any other end closes it until tomorrow. Set it in the squiggle sheet or with `set <id> wakes`.
+- A merge step stays one line in Review; its full steps go behind More (`task needs|after <id> more <n> --file <path>`), which opens them as formatted text with a button that wakes the task's owner to walk you through them in its 1:1. Backticked commands in a step read as code.
+- Private column in Settings and `private <id> on|off` (you and the lead only).
+- Cuddly emoji in reactions: 320 from olivvybee's pack, with search in the picker and an `emojis [query]` command. The pack in `ui/emoji` is CC-BY-NC-SA (non-commercial, share-alike), not Apache-2.0; its licence and credits sit beside it.
+- Usage: `usage [days]` and a line on the Team tab show the weekly Claude limit, each squiggle's share of Claude use, what each limit week finished, and turns that produced nothing.
+- Emoji reactions in chats: tap + under a message (or the chip itself, to take it back) to react, and squiggles react with `react <chat> <emoji> [words]`. Reactions wake nobody. Settings turns them off for the whole room (`room reactions on|off`).
+- Watches: a squiggle files a read-only check (`watch add "<command>" --every 30m`), you approve the exact text on the Team tab, and the room runs it on schedule and wakes the squiggle only when the output changes. Drop one there or with `watch drop`. Nothing else checks that a command only reads, so read it before you approve.
+- Quiet wakes: a scheduled wake is skipped when the last turn ended IDLE or WAITING and nothing it would act on (its open notes, untold suggestion answers, its charter) has changed. A real wake still runs every 6 hours. Squiggles that watch outside things can be set to always wake (squiggle sheet, set by the user or the lead).
+- Pre-check: when a scheduled wake isn't skipped but the last turn ended IDLE or WAITING, a small Sonnet session first reads the squiggle's charter, notes and journal tail with read-only tools and answers WAKE or DEFER. DEFER skips the wake; WAKE runs it with what the check found. Anything unclear wakes, and a real wake still runs every 12 hours. Claude squiggles only.
+- Review tab (was Merge): picks, asks to run and blocked squiggles sit at the top, branches below, with a count on the tab. Chats no longer fill with approval cards; they show one line, how many wait and a Review button. Also `needs` on the CLI, `GET /api/needs` and `room view review`.
+- Every Review item carries a plain ask the user can read cold: `task move <id> review ... --ask "<words>"`, an ask's why and a pick's question plus `--why` need 12+ words, or the server refuses a squiggle's item. A merge row shows the ask in place of its title; `task edit <id> ask` fixes one. Names on Review items open that squiggle's 1:1 and task ids link.
+- Serious alerts: `task add ... --alert serious` marks a note Serious alert and wakes its owner at once. If it is still open 2 hours later it leads the Review tab and `needs` and pops one Mac notification.
+- Tasks: a Waiting status for work held up by someone outside the team (a customer, a vendor). It needs a note saying who or what; the sheet asks for it, and dragging a note to Waiting opens the sheet. `wait add --until waiting` works too.
+- Keyboard shortcuts: `?` lists them (also `room keys`), ⌘K jumps to a squiggle, 1–9 switch tabs, `j k` move through Tasks, Merge and Team, `[ ]` and Alt ↑ ↓ step between 1:1s, `n` adds a note, goal or meeting. Tooltips name each key.
+- Squiggles can run on Cursor models (`cursor` in config.json): one `cursor-agent` run per turn, resuming its chat, with its own slot. Like Pi, Cursor runs every tool call without asking; a hook keeps it out of Downloads, Desktop and Documents, and Cursor turns are refused until it's installed.
+- Squiggles can run on Pi: list the models in config `pi` and pick one per squiggle (Settings > Squiggles or `set <id> model`). Each keeps one pi process and session between turns, can be steered mid-turn, and has its own Turns at once row. Pi has no approval step: every tool call runs as you, and Permissions doesn't apply. A hook keeps it out of Downloads, Desktop and Documents, but not reliably.
+- Share without Tailscale: Settings > Sharing > Cloudflare and `share cloudflare on|off|status` open a public Cloudflare quick tunnel link (`"cloudflare": true` in config.json; needs `cloudflared`). Reopens after a restart at a new link.
+- The app icon, favicon and header logo are your lead in a rounded square, and follow its look when you change it. New workspaces' lead starts with the face on the shipped icon.
+- Clean theme: a plain black and white look in the style of shadcn/ui that follows your system light or dark mode. Settings > Room > Theme, or `room theme flat|clean`. Flat stays the default; each browser keeps its own choice.
+- Provider slots: at most a set number of turns run at once per provider (`slots` in room.json; defaults 24 Claude, 4 Codex; 0 means no cap). A turn over the cap waits in line and starts when one ends: you first, then the lead, then squiggles, then scheduled wakes. The lead and you never wait. `GET /api/slots` shows the line; the lead or the unlocked page changes caps with `POST /api/slots`.
+- Waits on a task's status: `wait add "<what>" --task <id> --until done` wakes the squiggle when the task gets there, or if it leaves the board. Up to 7 days; durations take `d`.
+- From your terminal, a change that needs an unlocked room (squiggle settings, charters, hiring, quitting, deleting shared files) asks for the passcode, makes the change, then locks again.
+- Proactive: a squiggle that finishes a note it filed itself in a turn nobody asked for (stamped by the server) shows "Proactive" instead of Done (tile, Team, 1:1, header count, toast, `list`), and the lead's team report says which notes were its own idea.
+- Waits: a squiggle running a long job files `wait add "<what>" --file <path>|--pid <pid> [--host user@host] [--for 4h]` and ends with WAITING; the harness checks it every 2 minutes (fixed probes, never the squiggle's own command) and wakes it with the result. WAITING without an open wait counts as BLOCKED. `waits`, `wait drop <id>`; the squiggle sheet lists them under Waiting on with Drop.
+- Trust per squiggle (Low, Medium, High, Very high) in Settings, the squiggle sheet and `set <id> trust <level>`: sets how far it acts on its own ideas. Low only suggests (the server refuses its own `task add`); only the user or the lead can change it.
+- Notes filed in a turn the user or the lead started are marked `asked` and don't count as Proactive; `task add ... --asked [owner|lead]` marks one filed later.
+- Calendar on desktop: week hour grid and a month view, with a Week/Month switch kept in the URL. `room view calendar week|month`.
+- `notes <query>`: search every journal and charter, research/, files/ and docs/ for what was already written down. Squiggles are told to check it before researching again.
+- Chat links `[Name](1on1:<id>)` open that squiggle's 1:1; the lead and squiggle prompts say how to use them.
+- `load [days]`: your actions per day (merges, asks, messages) beside tasks shipped, how long the lead waited on harness calls, and server stalls. Goals shows today against the past 6 days.
+- Cost ledger: each finished turn adds a row to `runs/cost.jsonl` (dollars for Claude, tokens for other providers). `cost [days]` sums it per squiggle; Team shows each one's spend over 7 days.
+- `runs/stalls.jsonl` logs event-loop stalls over 1s: duration, CPU time (near 0 means the process was paused), requests in flight and slow background work, including each slow git call by repo and subcommand.
+- `task ship <id> [note]`: a reviewer's sign-off pinned to the commit they saw. Merge takes the reviewed commit, and a branch that moved after review is refused until it's moved to review again. The Merge tab shows the reviewed commit and who shipped it.
+- A message sent mid-turn shows at once that it landed and what the squiggle is doing; the squiggle answers it first.
+- Images in squiggle messages render inline: a path under the data dir's files/ or research/, or `![alt](path)`. Other paths and web URLs stay text.
+- Restart counts down 10s on an open page, with Restart now and Not yet; Not yet lets work go on until you step away. `restart now|later|status`, and a Restart item in the menu.
+- Merge steps name their owner (`task needs|after <id> add "Ada: <step>"`, or Owner for you); untagged ones are refused and `tag <n> <owner>` fixes old ones. Each squiggle is told its steps on review or merge, and the Merge tab says whose each step is.
+- Squiggle sheet: Look lists every character style; Avataaars adds hair, clothes and colour pickers.
+- Two more character styles, Notionists and Lorelei (CC0 art via DiceBear's parts): `look <id> notionists|lorelei` or the room's character setting. Both talk; Lorelei has no desk.
+- Ask cards: pending asks show inline where they were filed, in the lead's chat and the filer's 1:1, with Copy, Run and Deny, plus an asks count in the header; ran asks fold to one line. Hidden characters, padding and risky shapes are spelled out; Run confirms with the exact command and shows only on the room's own computer. Squiggles are told to file an ask when auto mode blocks a write.
+- Command approvals (groundwork): a squiggle files a command auto mode blocked with `ask run "<cmd>" "<why>"`; `asks` lists them, `ask show`/`ask deny` inspect or refuse. Only an unlocked browser on the room's own computer can run one, once, for the exact command shown; secrets are masked in the output sent back. Page buttons come later.
+- Files preview: click a file to see images, PDFs, markdown and text inline (first 512 KB), with Open and Download; anything else offers Download. `room view files <name>` opens one.
+- Files tab (More > Files, `room view files`): list and search shared files and research, add by picking or dropping (optionally for a squiggle), delete your drops.
+- A review branch cut from another branch merges into that branch, not main: detected on `task move <id> review`, shown on the Merge tab (Base, with Change) and in `tasks`; set it with `task base <id> <branch>|auto`. Merge no longer needs the base checked out, only the review branch not checked out.
+- Files: `files [query]` lists the shared drop folder plus `research/` and any `fileSources` folders, newest first, searching names and text; `file add <path> [for <id>]` (never overwrites; `for` puts a note on that squiggle's pile) and `file rm <name>` (drop folder only). Squiggles are told where shared files live.
+- A blocked note saying "for review <meeting id or title>" joins that meeting's agenda under "Deferred here" (listing, calendar, wake message, meeting view).
+- Shared screen plays videos (`screen file` with .mp4, .m4v, .mov or .webm): it fills the share area, the server streams the file and seeking works.
+- Goal due dates: set in the goal editor or `goal due <id> <YYYY-MM-DD>|clear`; cards say days left, or overdue in red.
+- Goals: click a column heading or Areas to fold it to its heading and count; each browser remembers. CLI: `room fold|unfold active|hold|next|done|areas`.
+- Every server exit writes its cause to `runs/shutdowns.log`: restart or quit and who asked, the signal and parent, or the crash.
+- Peer rooms (off by default; needs Share the room): leads of two Squiggles rooms can message each other. `peer on`, `peer invite [name]` gives a one-time code for the other room's `peer join '<code>'`, then `peer send <name> "<text>"`. Incoming messages need the pair's key and reach the lead fenced as untrusted.
+- Settings > Sharing > Peers: turn linking on, invite, paste a code, see and remove peers.
+- Merge tab flags branches that conflict with the base: lists the files, disables Merge, and pre-fills Send back.
+- Areas: a goal can be an ongoing area (`goal kind <id> area`), shown in a strip above the Goals columns; areas never go to Done or get a "still on?". The strip shows short names (full title on hover).
+- `calendar [from] [to] [calendar]` reads this Mac's calendars (iCloud, Google, Exchange) through EventKit, read-only; `calendar allow` asks macOS once. Needs Xcode command line tools.
+- Settings tabs: Room, Characters, Squiggles, People, Sharing, Defaults, Security; `?tab=` and `room view settings <tab>` open one.
+- Team defaults: model, effort and wake cadence new squiggles start with, set in Settings or `defaults [model|effort|every <value>]`. Fable and models below Sonnet 5.5 are refused.
+- Settings (Menu > Settings, `?view=settings`, `room view settings`): Room sound, Sharing (only when tailnet is on), People, a Squiggles table (model, effort, wakes, pack, paused) and a character pack tester.
+- Avataaars characters: `look <id> avataaars` (or `room characters avataaars`) draws a seeded Avataaars person that talks and blinks. Credits in THIRD-PARTY-NOTICES.md.
+- Images in chat: paste, drop or pick them in a 1:1 or meeting thread; squiggles see them. `tell <id> <text> --image <path>` sends one from the CLI. Saved in the data dir under files/.
+- @mentions: type @ in a chat to pick a squiggle or person; the mentioned squiggle gets the message and its reply posts back in that chat.
+- The speaker stays visible: their tile scrolls into view, or a caption shows their face and words.
+- Owner faces on Merge and Tasks open a 1:1 with the item drafted.
+- Phone: the lead's unread count shows on the Lead tab.
+- Meetings are one shared thread with one presenter at a time; `meet now` takes `--presenters`.
+- Show and tell meetings (`meeting edit <id> showtell on`) build each presenter's agenda from their work since the last one.
+- Shared screen beside a 1:1: `screen diff <task>|url <url>|file <path>|off` pins a diff, page or file next to the chat; diffs show a file list, line numbers and coloured hunks.
+- The sharer's camera opens their 1:1.
+- More > Inbox lists notes waiting for the lead and ones it has read.
+- Browser setting (Off or Claude in Chrome) in the squiggle sheet.
+- Subagents show as temporary helper tiles on their squiggle's tile; `list` names them.
+- Merge review: `meet merges` has squiggles with branches in review present them, most urgent first.
+- Merge needs: `task needs <id> add "<what>"` lists steps beyond the merge button; the Merge tab flags them and ticks them off.
+- Worktrees belong to tasks: `task worktree <id> [repo]` makes `~/wt/<repo>-<id>` (`AGENTS_WT` overrides); merge, done and drop remove clean ones; `worktrees [check]` lists them and notes orphans for the lead.
+- Task ids in chats, journals and notes are links; hovering or tapping shows the task, clicking opens it on the board.
+- A chat's header face and name open that squiggle's 1:1.
+- Suggestions: squiggles file things outside their tasks with `suggest "<one line>"`; the lead accepts one as a task or declines it with a reason (`suggestions`, `suggestion accept|decline`), on the board too, and the author hears back at its next wake.
+- `look <id> <character|auto|shuffle>` sets a squiggle's character; looks take a generator (`cast:Puff`), and `room characters <generator>` sets the room default, saved in room.json.
+
+- Quit in the menu (and `quit [now]` in the CLI). Quit waits for working turns or stops them now; the login item stays off until Squiggles.app is opened.
+- After-merge list beside needs: `task after <id> add|done|undo|drop|clear` for the user's own steps after merging (a one-time migration). Shown on the Merge tab and in `merges` until ticked. A needs line starting "After" is refused.
+- Shared prompt: no routine deploy or self-check chores in review notes or needs; checking your own work after a merge is the squiggle's job.
+- Merge merges every goal repo carrying the task's branch (Repo shows "api + web"; detail lists "Also merges"). `repo:branch` accepts a goal repo's bare name.
+- Picks: `pick ask "<question>" "<option>" "<option>" [--images a,b] [--task <id>]` files a choice for the user; open picks collect on one card above the lead chat composer, options as buttons (images shown when they live in files/ or research/). A tap answers and the asker is told; the lead relays a spoken answer with `pick <id> <option>`. `picks [all]`, `pick drop <id>`. Answering needs the room passcode.
+- Settings > Defaults > Turns at once, and `slots`, set how many turns each provider runs at once.
+- Review lists watches waiting for approval, with the command, folder, schedule and reason, plus Approve and Drop. They count on the Review tab, in a chat's waiting line and in `needs`.
 
 ### Security
 - The screen reader answers only launches the room server starts, with a one-use token; `screen status|windows|capture` now go through the server, for this Mac and Claude squiggles only.
@@ -126,101 +220,6 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - The private-data fence reads respelled shell forms: `function f {`, `x+=1` and `x[0]=1` before a program, a folder inside `${p:-...}`, a program fed through `xargs -I{} {}`, `| sh >| file`, and a program after `x=$(date)` or a `case` pattern.
 - The private-data fence refuses a script fed in by xargs (`xargs sh`, `xargs -I{} sh -c '{} box'`), reads xargs flags clustered ahead of the mark (`-0I{}`), and stays fast on a long run of `function` words, so a slow check can't fail open.
 
-### Added
-- `screen status|allow|windows|capture` reads this Mac's windows through a small ScreenCaptureKit helper app. Only `allow` shows the macOS prompt. A locked Mac says so instead of returning a blank picture. Captures go after 24 h.
-- `screen window <app>|--display` pins one window's picture on the shared screen. The whole display is shared only when named. `--live 2m` keeps the window live, with a new frame every 3 s while the page shows it, for up to 10 minutes.
-- `screen annotate <picture> --ring n,x,y` draws numbered blue rings on a copy and shows it on the shared screen.
-- `tell --pin x,y` marks spots on the picture on a squiggle's shared screen. The pins and the picture go to the squiggle together.
-- Squiggles sharing a checkout commit only their own work: a pre-commit check refuses staged lines that were already uncommitted when the turn started, or that another squiggle wrote during it, with Edit, Write or Bash (sed, heredocs, scripts). When two squiggles' Bash calls overlap in one checkout, neither is credited. Installed only in repos with no hooks of their own.
-- Stuck work: `stuck`, the Tasks tab's Stuck filter and the lead's wakes list what stopped moving, oldest first: blocked, waiting, doing or review notes with no status change, week-old todos a person asked for, steps around a review that sit, parents whose parts all finished, and notes whose owner is paused.
-- Burn mode (Settings, Room, or `burn on|off`): Claude squiggles that wake hourly or more often start again as soon as a turn ends, skipping the stagger, the quiet skip and the pre-check. Turns at once still applies. The page or the lead turns it on.
-- `upgrade check` and Settings, Room, Check for updates: see if you're behind, what changed, and what would block the upgrade, without pulling anything.
-- Wake times: a squiggle can wake at set times ("9:00, 13:00, 17:00") or work in daily windows ("weekdays 9:00-11:00") instead of every N minutes. A window keeps starting wakes while they end DONE; any other end closes it until tomorrow. Set it in the squiggle sheet or with `set <id> wakes`.
-- A merge step stays one line in Review; its full steps go behind More (`task needs|after <id> more <n> --file <path>`), which opens them as formatted text with a button that wakes the task's owner to walk you through them in its 1:1. Backticked commands in a step read as code.
-- Private column in Settings and `private <id> on|off` (you and the lead only).
-- Cuddly emoji in reactions: 320 from olivvybee's pack, with search in the picker and an `emojis [query]` command. The pack in `ui/emoji` is CC-BY-NC-SA (non-commercial, share-alike), not Apache-2.0; its licence and credits sit beside it.
-- Usage: `usage [days]` and a line on the Team tab show the weekly Claude limit, each squiggle's share of Claude use, what each limit week finished, and turns that produced nothing.
-- Emoji reactions in chats: tap + under a message (or the chip itself, to take it back) to react, and squiggles react with `react <chat> <emoji> [words]`. Reactions wake nobody. Settings turns them off for the whole room (`room reactions on|off`).
-- Watches: a squiggle files a read-only check (`watch add "<command>" --every 30m`), you approve the exact text on the Team tab, and the room runs it on schedule and wakes the squiggle only when the output changes. Drop one there or with `watch drop`. Nothing else checks that a command only reads, so read it before you approve.
-- Quiet wakes: a scheduled wake is skipped when the last turn ended IDLE or WAITING and nothing it would act on (its open notes, untold suggestion answers, its charter) has changed. A real wake still runs every 6 hours. Squiggles that watch outside things can be set to always wake (squiggle sheet, set by the user or the lead).
-- Pre-check: when a scheduled wake isn't skipped but the last turn ended IDLE or WAITING, a small Sonnet session first reads the squiggle's charter, notes and journal tail with read-only tools and answers WAKE or DEFER. DEFER skips the wake; WAKE runs it with what the check found. Anything unclear wakes, and a real wake still runs every 12 hours. Claude squiggles only.
-- Review tab (was Merge): picks, asks to run and blocked squiggles sit at the top, branches below, with a count on the tab. Chats no longer fill with approval cards; they show one line, how many wait and a Review button. Also `needs` on the CLI, `GET /api/needs` and `room view review`.
-- Every Review item carries a plain ask the user can read cold: `task move <id> review ... --ask "<words>"`, an ask's why and a pick's question plus `--why` need 12+ words, or the server refuses a squiggle's item. A merge row shows the ask in place of its title; `task edit <id> ask` fixes one. Names on Review items open that squiggle's 1:1 and task ids link.
-- Serious alerts: `task add ... --alert serious` marks a note Serious alert and wakes its owner at once. If it is still open 2 hours later it leads the Review tab and `needs` and pops one Mac notification.
-- Tasks: a Waiting status for work held up by someone outside the team (a customer, a vendor). It needs a note saying who or what; the sheet asks for it, and dragging a note to Waiting opens the sheet. `wait add --until waiting` works too.
-- Keyboard shortcuts: `?` lists them (also `room keys`), ⌘K jumps to a squiggle, 1–9 switch tabs, `j k` move through Tasks, Merge and Team, `[ ]` and Alt ↑ ↓ step between 1:1s, `n` adds a note, goal or meeting. Tooltips name each key.
-- Squiggles can run on Cursor models (`cursor` in config.json): one `cursor-agent` run per turn, resuming its chat, with its own slot. Like Pi, Cursor runs every tool call without asking; a hook keeps it out of Downloads, Desktop and Documents, and Cursor turns are refused until it's installed.
-- Squiggles can run on Pi: list the models in config `pi` and pick one per squiggle (Settings > Squiggles or `set <id> model`). Each keeps one pi process and session between turns, can be steered mid-turn, and has its own Turns at once row. Pi has no approval step: every tool call runs as you, and Permissions doesn't apply. A hook keeps it out of Downloads, Desktop and Documents, but not reliably.
-- Share without Tailscale: Settings > Sharing > Cloudflare and `share cloudflare on|off|status` open a public Cloudflare quick tunnel link (`"cloudflare": true` in config.json; needs `cloudflared`). Reopens after a restart at a new link.
-- The app icon, favicon and header logo are your lead in a rounded square, and follow its look when you change it. New workspaces' lead starts with the face on the shipped icon.
-- Clean theme: a plain black and white look in the style of shadcn/ui that follows your system light or dark mode. Settings > Room > Theme, or `room theme flat|clean`. Flat stays the default; each browser keeps its own choice.
-- Provider slots: at most a set number of turns run at once per provider (`slots` in room.json; defaults 24 Claude, 4 Codex; 0 means no cap). A turn over the cap waits in line and starts when one ends: you first, then the lead, then squiggles, then scheduled wakes. The lead and you never wait. `GET /api/slots` shows the line; the lead or the unlocked page changes caps with `POST /api/slots`.
-- Waits on a task's status: `wait add "<what>" --task <id> --until done` wakes the squiggle when the task gets there, or if it leaves the board. Up to 7 days; durations take `d`.
-- From your terminal, a change that needs an unlocked room (squiggle settings, charters, hiring, quitting, deleting shared files) asks for the passcode, makes the change, then locks again.
-- Proactive: a squiggle that finishes a note it filed itself in a turn nobody asked for (stamped by the server) shows "Proactive" instead of Done (tile, Team, 1:1, header count, toast, `list`), and the lead's team report says which notes were its own idea.
-- Waits: a squiggle running a long job files `wait add "<what>" --file <path>|--pid <pid> [--host user@host] [--for 4h]` and ends with WAITING; the harness checks it every 2 minutes (fixed probes, never the squiggle's own command) and wakes it with the result. WAITING without an open wait counts as BLOCKED. `waits`, `wait drop <id>`; the squiggle sheet lists them under Waiting on with Drop.
-- Trust per squiggle (Low, Medium, High, Very high) in Settings, the squiggle sheet and `set <id> trust <level>`: sets how far it acts on its own ideas. Low only suggests (the server refuses its own `task add`); only the user or the lead can change it.
-- Notes filed in a turn the user or the lead started are marked `asked` and don't count as Proactive; `task add ... --asked [owner|lead]` marks one filed later.
-- Calendar on desktop: week hour grid and a month view, with a Week/Month switch kept in the URL. `room view calendar week|month`.
-- `notes <query>`: search every journal and charter, research/, files/ and docs/ for what was already written down. Squiggles are told to check it before researching again.
-- Chat links `[Name](1on1:<id>)` open that squiggle's 1:1; the lead and squiggle prompts say how to use them.
-- `load [days]`: your actions per day (merges, asks, messages) beside tasks shipped, how long the lead waited on harness calls, and server stalls. Goals shows today against the past 6 days.
-- Cost ledger: each finished turn adds a row to `runs/cost.jsonl` (dollars for Claude, tokens for other providers). `cost [days]` sums it per squiggle; Team shows each one's spend over 7 days.
-- `runs/stalls.jsonl` logs event-loop stalls over 1s: duration, CPU time (near 0 means the process was paused), requests in flight and slow background work, including each slow git call by repo and subcommand.
-- `task ship <id> [note]`: a reviewer's sign-off pinned to the commit they saw. Merge takes the reviewed commit, and a branch that moved after review is refused until it's moved to review again. The Merge tab shows the reviewed commit and who shipped it.
-- A message sent mid-turn shows at once that it landed and what the squiggle is doing; the squiggle answers it first.
-- Images in squiggle messages render inline: a path under the data dir's files/ or research/, or `![alt](path)`. Other paths and web URLs stay text.
-- Restart counts down 10s on an open page, with Restart now and Not yet; Not yet lets work go on until you step away. `restart now|later|status`, and a Restart item in the menu.
-- Merge steps name their owner (`task needs|after <id> add "Ada: <step>"`, or Owner for you); untagged ones are refused and `tag <n> <owner>` fixes old ones. Each squiggle is told its steps on review or merge, and the Merge tab says whose each step is.
-- Squiggle sheet: Look lists every character style; Avataaars adds hair, clothes and colour pickers.
-- Two more character styles, Notionists and Lorelei (CC0 art via DiceBear's parts): `look <id> notionists|lorelei` or the room's character setting. Both talk; Lorelei has no desk.
-- Ask cards: pending asks show inline where they were filed, in the lead's chat and the filer's 1:1, with Copy, Run and Deny, plus an asks count in the header; ran asks fold to one line. Hidden characters, padding and risky shapes are spelled out; Run confirms with the exact command and shows only on the room's own computer. Squiggles are told to file an ask when auto mode blocks a write.
-- Command approvals (groundwork): a squiggle files a command auto mode blocked with `ask run "<cmd>" "<why>"`; `asks` lists them, `ask show`/`ask deny` inspect or refuse. Only an unlocked browser on the room's own computer can run one, once, for the exact command shown; secrets are masked in the output sent back. Page buttons come later.
-- Files preview: click a file to see images, PDFs, markdown and text inline (first 512 KB), with Open and Download; anything else offers Download. `room view files <name>` opens one.
-- Files tab (More > Files, `room view files`): list and search shared files and research, add by picking or dropping (optionally for a squiggle), delete your drops.
-- A review branch cut from another branch merges into that branch, not main: detected on `task move <id> review`, shown on the Merge tab (Base, with Change) and in `tasks`; set it with `task base <id> <branch>|auto`. Merge no longer needs the base checked out, only the review branch not checked out.
-- Files: `files [query]` lists the shared drop folder plus `research/` and any `fileSources` folders, newest first, searching names and text; `file add <path> [for <id>]` (never overwrites; `for` puts a note on that squiggle's pile) and `file rm <name>` (drop folder only). Squiggles are told where shared files live.
-- A blocked note saying "for review <meeting id or title>" joins that meeting's agenda under "Deferred here" (listing, calendar, wake message, meeting view).
-- Shared screen plays videos (`screen file` with .mp4, .m4v, .mov or .webm): it fills the share area, the server streams the file and seeking works.
-- Goal due dates: set in the goal editor or `goal due <id> <YYYY-MM-DD>|clear`; cards say days left, or overdue in red.
-- Goals: click a column heading or Areas to fold it to its heading and count; each browser remembers. CLI: `room fold|unfold active|hold|next|done|areas`.
-- Every server exit writes its cause to `runs/shutdowns.log`: restart or quit and who asked, the signal and parent, or the crash.
-- Peer rooms (off by default; needs Share the room): leads of two Squiggles rooms can message each other. `peer on`, `peer invite [name]` gives a one-time code for the other room's `peer join '<code>'`, then `peer send <name> "<text>"`. Incoming messages need the pair's key and reach the lead fenced as untrusted.
-- Settings > Sharing > Peers: turn linking on, invite, paste a code, see and remove peers.
-- Merge tab flags branches that conflict with the base: lists the files, disables Merge, and pre-fills Send back.
-- Areas: a goal can be an ongoing area (`goal kind <id> area`), shown in a strip above the Goals columns; areas never go to Done or get a "still on?". The strip shows short names (full title on hover).
-- `calendar [from] [to] [calendar]` reads this Mac's calendars (iCloud, Google, Exchange) through EventKit, read-only; `calendar allow` asks macOS once. Needs Xcode command line tools.
-- Settings tabs: Room, Characters, Squiggles, People, Sharing, Defaults, Security; `?tab=` and `room view settings <tab>` open one.
-- Team defaults: model, effort and wake cadence new squiggles start with, set in Settings or `defaults [model|effort|every <value>]`. Fable and models below Sonnet 5.5 are refused.
-- Settings (Menu > Settings, `?view=settings`, `room view settings`): Room sound, Sharing (only when tailnet is on), People, a Squiggles table (model, effort, wakes, pack, paused) and a character pack tester.
-- Avataaars characters: `look <id> avataaars` (or `room characters avataaars`) draws a seeded Avataaars person that talks and blinks. Credits in THIRD-PARTY-NOTICES.md.
-- Images in chat: paste, drop or pick them in a 1:1 or meeting thread; squiggles see them. `tell <id> <text> --image <path>` sends one from the CLI. Saved in the data dir under files/.
-- @mentions: type @ in a chat to pick a squiggle or person; the mentioned squiggle gets the message and its reply posts back in that chat.
-- The speaker stays visible: their tile scrolls into view, or a caption shows their face and words.
-- Owner faces on Merge and Tasks open a 1:1 with the item drafted.
-- Phone: the lead's unread count shows on the Lead tab.
-- Meetings are one shared thread with one presenter at a time; `meet now` takes `--presenters`.
-- Show and tell meetings (`meeting edit <id> showtell on`) build each presenter's agenda from their work since the last one.
-- Shared screen beside a 1:1: `screen diff <task>|url <url>|file <path>|off` pins a diff, page or file next to the chat; diffs show a file list, line numbers and coloured hunks.
-- The sharer's camera opens their 1:1.
-- More > Inbox lists notes waiting for the lead and ones it has read.
-- Browser setting (Off or Claude in Chrome) in the squiggle sheet.
-- Subagents show as temporary helper tiles on their squiggle's tile; `list` names them.
-- Merge review: `meet merges` has squiggles with branches in review present them, most urgent first.
-- Merge needs: `task needs <id> add "<what>"` lists steps beyond the merge button; the Merge tab flags them and ticks them off.
-- Worktrees belong to tasks: `task worktree <id> [repo]` makes `~/wt/<repo>-<id>` (`AGENTS_WT` overrides); merge, done and drop remove clean ones; `worktrees [check]` lists them and notes orphans for the lead.
-- Task ids in chats, journals and notes are links; hovering or tapping shows the task, clicking opens it on the board.
-- A chat's header face and name open that squiggle's 1:1.
-- Suggestions: squiggles file things outside their tasks with `suggest "<one line>"`; the lead accepts one as a task or declines it with a reason (`suggestions`, `suggestion accept|decline`), on the board too, and the author hears back at its next wake.
-- `look <id> <character|auto|shuffle>` sets a squiggle's character; looks take a generator (`cast:Puff`), and `room characters <generator>` sets the room default, saved in room.json.
-
-- Quit in the menu (and `quit [now]` in the CLI). Quit waits for working turns or stops them now; the login item stays off until Squiggles.app is opened.
-- After-merge list beside needs: `task after <id> add|done|undo|drop|clear` for the user's own steps after merging (a one-time migration). Shown on the Merge tab and in `merges` until ticked. A needs line starting "After" is refused.
-- Shared prompt: no routine deploy or self-check chores in review notes or needs; checking your own work after a merge is the squiggle's job.
-- Merge merges every goal repo carrying the task's branch (Repo shows "api + web"; detail lists "Also merges"). `repo:branch` accepts a goal repo's bare name.
-- Picks: `pick ask "<question>" "<option>" "<option>" [--images a,b] [--task <id>]` files a choice for the user; open picks collect on one card above the lead chat composer, options as buttons (images shown when they live in files/ or research/). A tap answers and the asker is told; the lead relays a spoken answer with `pick <id> <option>`. `picks [all]`, `pick drop <id>`. Answering needs the room passcode.
-- Settings > Defaults > Turns at once, and `slots`, set how many turns each provider runs at once.
-- Review lists watches waiting for approval, with the command, folder, schedule and reason, plus Approve and Drop. They count on the Review tab, in a chat's waiting line and in `needs`.
 ### Changed
 - Squiggle builds run two at a time: `xcodebuild` and `gradle` wait for a free slot (at most 15 minutes), and `./gradlew` gets two workers.
 - Merge steps must be jobs: the board refuses a step that opens with approve or sign off, and points to `pick ask` for a yes or no.
