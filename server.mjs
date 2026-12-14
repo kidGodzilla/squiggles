@@ -2,6 +2,7 @@
 // run as a long-lived `claude -p` stream-json process. The lead is the only one the user talks to.
 import { dreamDue, dreamPrompt } from './dream.mjs';
 import { ideasDue, ideasBrief } from './ideas.mjs';
+import { resolveBin, guardSpawn } from './bins.mjs';
 import http from 'node:http';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -314,7 +315,8 @@ const launchSig = (s) => JSON.stringify([!!s.chrome, modelFor(s), s.permissionMo
 // Build cap: bin/builds holds xcodebuild and gradle to two at once; ./gradlew can't be caught by PATH, so its workers are capped instead.
 const BUILDS = path.join(ROOT, 'bin', 'builds');
 const buildEnv = () => ({ PATH: `${BUILDS}:${process.env.PATH}`, AGENTS_BUILDS: BUILDS, GRADLE_OPTS: [process.env.GRADLE_OPTS, '-Dorg.gradle.workers.max=2'].filter(Boolean).join(' ') });
-const lowPriority = (s, proc) => { if (!s.lead && proc.pid) try { os.setPriority(proc.pid, 10); } catch {} };
+// Also guards the spawn: a missing CLI fails that squiggle's turn, not the server.
+const lowPriority = (s, proc) => { guardSpawn(proc, (text) => emit(s.id, { k: 'log', text })); if (!s.lead && proc.pid) try { os.setPriority(proc.pid, 10); } catch {} };
 function launch(s) {
   const r = R(s.id); r.sig = launchSig(s);
   // MCP servers: only the ones in its mcp field; a bad saved value means none.
@@ -344,7 +346,7 @@ function launch(s) {
   r.resumedFrom = r.sessionId || null;
 
   // CLAUDE_ENV_FILE runs before each Bash command: nvm's Node, not Homebrew's.
-  const proc = spawn('claude', args, { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA, CLAUDE_ENV_FILE: path.join(ROOT, 'bin', 'squiggle-env.sh'), ...mcp.env } });
+  const proc = spawn(resolveBin('claude'), args, { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA, CLAUDE_ENV_FILE: path.join(ROOT, 'bin', 'squiggle-env.sh'), ...mcp.env } });
   lowPriority(s, proc);
   r.proc = proc;
   let buf = '', lastText = '';
@@ -431,7 +433,7 @@ const providerOf = (s) => providerFor(s, CONFIG);
 const shortEv = (s) => (typeof s === 'string' ? s.slice(0, 6000) : '');
 // The ChatGPT app bundles a newer Codex CLI than ~/.local/bin; older CLIs reject current models on ChatGPT sign-in.
 const CODEX_APP_BIN = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
-const codexBin = () => process.env.CODEX_BIN || (fs.existsSync(CODEX_APP_BIN) ? CODEX_APP_BIN : 'codex');
+const codexBin = () => process.env.CODEX_BIN || (fs.existsSync(CODEX_APP_BIN) ? CODEX_APP_BIN : resolveBin('codex'));
 // "Selected model is at capacity" is transient: wait, then resume the thread (3, 6, 12 minutes); a fourth failure is an error.
 function capacityRetry(s) {
   const r = R(s.id), n = r.capTries = (r.capTries || 0) + 1, min = 3 * 2 ** (n - 1);
@@ -545,7 +547,7 @@ function piServer(s) {
   if (!r.piSession) { r.piSession = crypto.randomUUID(); saveState(); }
   const ext = (Array.isArray(CONFIG.piExtensions) ? CONFIG.piExtensions : []).map((e) => home(String(e)));
   // --no-extensions: discovered extensions could wrap every tool; pi/guard.ts fences Downloads, Desktop and Documents like claude's --disallowedTools.
-  const proc = spawn(process.env.PI_BIN || 'pi', ['--mode', 'rpc', '--no-approve', '--model', s.model, '--models', s.model, '--session-id', r.piSession,
+  const proc = spawn(process.env.PI_BIN || resolveBin('pi'), ['--mode', 'rpc', '--no-approve', '--model', s.model, '--models', s.model, '--session-id', r.piSession,
     '--no-extensions', ...ext.flatMap((e) => ['-e', e]), '-e', path.join(ROOT, 'pi', 'guard.ts'),
     '--no-skills', '--no-prompt-templates', '--no-mcp', '--append-system-prompt', systemPrompt(s)],
   { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, SQUIGGLES_HOME: DATA } });
@@ -614,9 +616,10 @@ function cursorTurn(s, prompt) {
   const r = R(s.id), cap = s.maxTurns ?? 40;
   if (r.cx) { r.cx.on = null; r.cx.proc.kill('SIGTERM'); r.cx = null; } // the squiggle moved off Codex or Pi
   if (!r.cursorSession) prompt = `${systemPrompt(s)}\n\n---\n\n${prompt}`;
-  const proc = spawn(process.env.CURSOR_BIN || 'cursor-agent', ['-p', '--output-format', 'stream-json', '--model', s.model, '--force', '--trust',
+  const proc = spawn(process.env.CURSOR_BIN || resolveBin('cursor-agent'), ['-p', '--output-format', 'stream-json', '--model', s.model, '--force', '--trust',
     '--workspace', home(s.cwd), ...(r.cursorSession ? ['--resume', r.cursorSession] : []), '--', prompt],
   { cwd: home(s.cwd), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } });
+  lowPriority(s, proc);
   let lastText = '', ended = false, stopped = false, done = null, errText = '';
   const end = (text, err, subtype) => {
     if (ended) return; ended = true; r.proc = null; turnEnded(s, text, err, subtype);
