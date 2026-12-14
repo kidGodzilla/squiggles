@@ -410,8 +410,16 @@ const stepHis = (x) => !x.who || x.who === 'owner';
 // Backticked commands read as code. A step with full steps gets More: a modal with them as markdown.
 const stepText = (t) => esc(t).replace(/`([^`\n]+)`/g, '<code>$1</code>');
 const stepMore = (x, k) => x.more ? (B.smore.set(k, x), `<button class="mmore" type="button" data-more="${esc(k)}" aria-haspopup="dialog">More</button>`) : '';
+// Every open step reaches its owner: a squiggle's step asks that squiggle, the user's asks the task's owner who filed it.
+// Same Ask chip and message line as the Review items (review.js aboutLine); its document handler opens the chat.
+function stepAsk(x, a, id, n) {
+  const to = x.who && x.who !== 'owner' ? x.who : (B.tasks.find((t) => t.id === id) || B.merges.find((m) => m.id === id))?.owner;
+  if (x.done || !S.sq?.[to]) return '';
+  let l = x.t.replace(/`/g, ''); if (l.length > 90) l = `${l.slice(0, 89)}…`;
+  return `<button class="mmore" type="button" data-about="${esc(`About ${id}, ${a === 'need' ? 'before' : 'after'}-merge step ${n} (${l}): `)}" data-to="${esc(to)}">Ask ${esc(S.sq[to].name || to)}</button>`;
+}
 const stepGuide = (k) => { const [id, a, n] = k.split(':'), o = B.tasks.find((t) => t.id === id)?.owner; return S.sq[o] ? { id, a, n, o, name: S.sq[o].name } : null; };
-const stepsHtml = (l, a, h, id) => l?.length ? `<div class="mneeds"><h5>${h}${l.some((x) => !x.done) ? '' : ': all done'}</h5>${l.map((x, i) => `<div class="mstep ${x.done ? 'done' : ''} ${stepHis(x) ? '' : 'theirs'}"><label class="mtick"><input type="checkbox" data-a="${a}" data-n="${i + 1}" ${x.done ? 'checked' : ''} aria-label="${x.done ? 'Not done' : 'Done'}: ${esc(x.t)}" title="${x.done ? 'Not done' : 'Mark done'}"></label><span><b class="mwho">${esc(stepWho(x))}${x.done ? ', done' : stepHis(x) ? '' : ', waiting'}:</b> ${stepText(x.t)}${stepMore(x, `${id}:${a}:${i + 1}`)}</span></div>`).join('')}</div>` : '';
+const stepsHtml = (l, a, h, id) => l?.length ? `<div class="mneeds"><h5>${h}${l.some((x) => !x.done) ? '' : ': all done'}</h5>${l.map((x, i) => `<div class="mstep ${x.done ? 'done' : ''} ${stepHis(x) ? '' : 'theirs'}"><label class="mtick"><input type="checkbox" data-a="${a}" data-n="${i + 1}" ${x.done ? 'checked' : ''} aria-label="${x.done ? 'Not done' : 'Done'}: ${esc(x.t)}" title="${x.done ? 'Not done' : 'Mark done'}"></label><span><b class="mwho">${esc(stepWho(x))}${x.done ? ', done' : stepHis(x) ? '' : ', waiting'}:</b> ${stepText(x.t)}${stepMore(x, `${id}:${a}:${i + 1}`)}${stepAsk(x, a, id, i + 1)}</span></div>`).join('')}</div>` : '';
 // The modal's button wakes the task's owner to walk the user through the full steps in its 1:1.
 function openStep(el, k) {
   const x = B.smore.get(k), g = stepGuide(k); if (!x) return;
@@ -485,6 +493,7 @@ $('#mergeView').onclick = async (e) => {
   // Buttons in the expanded row (the only ones on phone) belong to the row above it.
   const a = e.target.closest('[data-a]')?.dataset.a, det = e.target.closest('.mdet'), row = e.target.closest('[data-merge]') || (a && det?.previousElementSibling);
   const more = e.target.closest('[data-more]'); if (more) return openStep(more, more.dataset.more);
+  if (e.target.closest('[data-about]')) return; // review.js opens the owner's chat
   if (!row) return;
   // An After merging box opens to its full title; selecting text to read it doesn't toggle.
   if (!a && e.target.closest('.mabox')) { if (e.target.closest('label') || getSelection().toString()) return; const id = row.dataset.merge; B.aopen.has(id) ? B.aopen.delete(id) : B.aopen.add(id); return renderMerges(); }

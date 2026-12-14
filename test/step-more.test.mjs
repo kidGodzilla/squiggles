@@ -25,8 +25,8 @@ test('full steps are stored on a step, cleared with empty text, and refused on a
 
 // The real render functions from ui/board.js against a stub page.
 const src = fs.readFileSync(new URL('../ui/board.js', import.meta.url), 'utf8');
-const lines = ['stepWho', 'stepHis', 'stepText', 'stepMore', 'stepsHtml'].map((n) => new RegExp(`^const ${n} = .*$`, 'm').exec(src)[0]).join('\n');
-const B0 = { smore: new Map() };
+const lines = ['stepWho', 'stepHis', 'stepText', 'stepMore', 'stepsHtml'].map((n) => new RegExp(`^const ${n} = .*$`, 'm').exec(src)[0]).join('\n') + '\n' + /^function stepAsk\(.*?^}$/ms.exec(src)[0];
+const B0 = { smore: new Map(), tasks: [], merges: [] };
 const render = () => new Function('esc', 'B', 'S', `${lines}; return stepsHtml;`)((s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'), B0, { sq: {} });
 const steps = [{ t: 'Check the wallet pass, 5 minutes', done: false, who: 'owner', more: '1) Open `https://x/invite`.\n2) Tap Add.' }, { t: 'Sync R2', done: false, who: 'ops' }];
 

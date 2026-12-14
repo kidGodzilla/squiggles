@@ -52,6 +52,7 @@ if (port === 4317) throw new Error('refusing live port');
 const server = spawn(process.execPath, ['server.mjs'], { cwd: app, stdio: 'ignore', env: { ...process.env, HOME: dir, SQUIGGLES_HOME: data, PORT: String(port), PATH: `${stubs}:${process.env.PATH}` } });
 const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--use-mock-keychain', `--remote-debugging-port=${cport}`, `--user-data-dir=${path.join(dir, 'chrome')}`, '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
 const fails = [], errors = [], ok = (c, msg) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${msg}`); if (!c) fails.push(msg); };
+const okEmpty = (why, msg) => ok(why === '', why ? `${msg}: ${why}` : msg); // a check that returns '' or what it saw
 try {
   let up = false;
   for (let i = 0; i < 200 && !up; i++) { up = await fetch(`${base}/api/humans`).then((r) => r.ok).catch(() => false); if (!up) await pause(200); }
@@ -111,6 +112,8 @@ try {
   await shot('1440-dark-pdf-drop');
   await ev("chatOpen('dm:iris'), true"); await pause(400);
   ok(await ev("(() => { document.querySelector('#cta').blur(); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true })); const f = document.activeElement?.id === 'cta'; document.querySelector('#cta').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return f && document.activeElement?.id !== 'cta' })()"), 'c focuses Chat\'s box, Esc leaves it');
+  // After-merge steps reach their owner: the user's step asks the task's owner, a squiggle's step asks that squiggle; done steps get none.
+  okEmpty(await ev("(async () => { B.tasks.push({ id: 't9', title: 'Ship footer', status: 'done', owner: 'iris', after: [{ t: 'You: run `npm run seed`', who: 'owner' }, { t: 'Ada: sync the CDN', who: 'ada' }, { t: 'You: old', who: 'owner', done: true }] }); renderMerges(); const bs = [...document.querySelectorAll('#mq .mabox [data-about]')]; const names = bs.map((b) => b.textContent).join(','); bs[0]?.click(); await new Promise((r) => setTimeout(r, 300)); const ta = document.querySelector('#cta'), ok1 = C.ch === 'dm:iris' && ta.value === 'About t9, after-merge step 1 (You: run npm run seed): '; ta.value = ''; ta.dispatchEvent(new Event('input')); B.tasks.pop(); renderMerges(); chatOpen('dm:iris'); return names === 'Ask Iris,Ask Ada' && ok1 ? '' : `${names} ${C.ch} ${B.view}` })()"), 'After-merge steps: Ask <owner> opens their DM with the step in the box');
   ok(await ev("(() => { discuss('ada', 'About the footer pick'); const ok1 = C.ch === 'dm:ada' && document.querySelector('#cta').value === 'About the footer pick' && B.view === 'chat'; const ta = document.querySelector('#cta'); ta.value = ''; ta.dispatchEvent(new Event('input')); chatOpen('dm:iris'); return ok1 })()"), 'Discuss while in Chat puts the item in that squiggle\'s DM box');
   await shot('1440-composer');
   ok(await ev(`(async () => {
