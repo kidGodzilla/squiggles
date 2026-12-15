@@ -148,3 +148,21 @@ test('ownRuns counts background Bash and live subagents as a wait', async () => 
   assert.equal(ownRuns({ subs: { a1: { desc: 'x' }, a2: { desc: 'y' } } }), 2);
   assert.equal(ownRuns({ bg: {}, subs: {} }), 0);
 });
+
+test('waitingOn: pending asks, open picks and waits ended this turn count as WAITING', async () => {
+  const { waitingOn } = await import('../waits.mjs');
+  const since = 1000;
+  assert.equal(waitingOn({ by: 'ann', since }), '');
+  assert.equal(waitingOn({ by: 'ann', since, asks: [{ id: 'a222', by: 'ann', status: 'pending' }] }), 'ask a222');
+  assert.equal(waitingOn({ by: 'ann', since, asks: [{ id: 'a222', by: 'ann', status: 'done' }, { id: 'a9', by: 'bo', status: 'pending' }] }), '');
+  assert.equal(waitingOn({ by: 'ann', since, picks: [{ id: 'p5', by: 'ann', status: 'open' }] }), 'pick p5');
+  assert.equal(waitingOn({ by: 'ann', since, picks: [{ id: 'p5', by: 'ann', status: 'picked' }] }), '');
+  assert.equal(waitingOn({ by: 'bo', since, waits: [{ id: 'w1079', by: 'bo', status: 'done', ended: 1500 }] }), 'wait w1079');
+  assert.equal(waitingOn({ by: 'bo', since, waits: [{ id: 'w1078', by: 'bo', status: 'done', ended: 500 }] }), '');
+  assert.equal(waitingOn({ by: 'bo', since, waits: [{ id: 'w1080', by: 'bo', status: 'waiting' }] }), 'wait w1080');
+  // The server's lastWake is an ISO date; waits end in ms.
+  const iso = new Date(1000).toISOString();
+  assert.equal(waitingOn({ by: 'bo', since: iso, waits: [{ id: 'w1', by: 'bo', status: 'done', ended: 1500 }] }), 'wait w1');
+  assert.equal(waitingOn({ by: 'bo', since: iso, waits: [{ id: 'w1', by: 'bo', status: 'done', ended: 500 }] }), '');
+  assert.equal(waitingOn({ by: 'bo', since: iso, waits: [{ id: 'w1', by: 'bo', status: 'dropped', ended: 1500 }] }), '');
+});

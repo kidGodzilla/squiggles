@@ -9,8 +9,13 @@ import { promisify } from 'node:util';
 
 const today = () => new Date(Date.now()).toISOString().slice(0, 10); // Date.now, so tests can set the clock
 const TIERS = ['active', 'hold', 'todo', 'done'];
-// waiting: on someone outside the team (customer, vendor), said in the note; blocked is for the user or the team.
+// waiting: on someone outside the team (customer, vendor), said in the note; blocked is for a teammate.
 const STATUSES = ['todo', 'doing', 'review', 'waiting', 'blocked', 'done'];
+// Blocked isn't a way to reach the user (config.userName, or "the user"): what they do goes where Review shows it.
+const namesUser = (text, name) => [name, 'the user'].filter(Boolean).some((n) => new RegExp(`(?<![\\p{L}\\p{N}_])${String(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'iu').test(String(text || '')));
+const blockedRule = (name) => `blocked isn't for reaching ${name || 'the user'}: move it to waiting "${name || 'the user'}" and file what they do where Review shows it (task needs/after for a step, ask run for a command, pick ask for a decision)`;
+// A BLOCKED turn report naming the user ends idle and says where requests go.
+export const blockedReport = (st, name) => st?.status === 'blocked' && namesUser(st.note, name) ? { ...st, status: 'idle', note: `not BLOCKED: ${blockedRule(name)} | ${st.note}` } : st;
 // Merge policy per goal. gated: a branch per task, merged from the Review tab. open: commit to main. Missing means gated.
 const MERGE = ['gated', 'open'];
 const expand = (p) => String(p || '').replace(/^~(?=$|\/)/, os.homedir());
@@ -157,7 +162,7 @@ export const askedFor = (t) => !!t.asked;
 export const ownIdeas = (tasks, id, since) => { const t0 = Date.parse(since) || 0; return tasks.filter((t) => t.owner === id && t.by === id && t.idea && !askedFor(t) && t.status === 'done' && (t.finishedAt || 0) >= t0).map((t) => t.id); };
 export function similar(a, b) { const x = words(a), y = words(b); if (!x.size || !y.size) return false; let i = 0; for (const w of x) if (y.has(w)) i++; return i / (x.size + y.size - i) >= 0.5; }
 const freeze = (o) => { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) freeze(v); } return o; };
-export function createBoard(root, onChange, { onConflict, whoIs, onSteps } = {}) {
+export function createBoard(root, onChange, { userName, onConflict, whoIs, onSteps } = {}) {
   const GOALS = path.join(root, 'goals.json'), TASKS = path.join(root, 'tasks.json');
   const read = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
   const goals = () => { const g = read(GOALS, {}); for (const t of TIERS) { g[t] = g[t] || []; for (const x of g[t]) x.merge = x.merge === 'open' ? 'open' : 'gated'; } return g; };
@@ -289,7 +294,7 @@ export function createBoard(root, onChange, { onConflict, whoIs, onSteps } = {})
     task.repo = repo; task.branch = have?.branch || br; task.worktrees = [...new Set([...(task.worktrees || []), p])]; task.confirmed = today();
     saveTasks(t); return { ...task, path: p, created: !have };
   }
-  function taskOp({ op, id, title, goal, owner, status, note, by, asked, idea, parent, split, titles, branch, act, text, n, who, repo: repoArg, evidence, why, ask, needAsk, alert, size }) {
+  function taskOp({ op, id, title, goal, owner, status, note, by, asked, idea, parent, split, titles, branch, act, text, n, who, repo: repoArg, evidence, why, ask, needAsk, bySquiggle, alert, size }) {
     const t = tasks();
     // Suggestions: a squiggle notices something outside its task and files it for the lead, unowned and off every goal.
     // Similar titles (open or declined) count as the same suggestion. accept turns it into a normal task; decline closes it.
@@ -367,6 +372,7 @@ export function createBoard(root, onChange, { onConflict, whoIs, onSteps } = {})
         if (task.shipped && JSON.stringify(task.tips || {}) !== was) delete task.shipped; // a sign-off covers the commit it saw
         try { const b = detectBase(task.repo, task.branch); if (b !== baseOf(task.repo)) task.base = b; else delete task.base; } catch {}
       } else if (branch) Object.assign(task, resolveBranch(branch, task.goal ? TIERS.flatMap((x) => goals()[x]).find((g) => g.id === task.goal) : null));
+      if (status === 'blocked' && bySquiggle && namesUser(note ?? task.note, userName)) throw new Error(blockedRule(userName));
       // The ask: what this is, why, and what the user decides, readable cold. Squiggles can't put a branch in review without one.
       if (ask !== undefined) { if (String(ask).trim()) task.ask = String(ask).trim(); else delete task.ask; }
       if (status === 'review' && needAsk && !plainAsk(task.ask)) throw new Error(ASK_RULE);

@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import vm from 'node:vm';
-import { createBoard, ownIdeas, plainAsk, ASK_WORDS } from './board.mjs';
+import { createBoard, ownIdeas, plainAsk, ASK_WORDS, blockedReport } from './board.mjs';
 import { createReactions, findMessage, packNames } from './reactions.mjs';
 import { createFiles } from './files.mjs';
 import { holdGate } from './hold.mjs';
@@ -31,7 +31,7 @@ import { sender, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefu
 import { createPush, jsonlLog, Refused as PushRefused } from './push.mjs';
 import { wantsPrecheck, precheckPrompt, runPrecheck, PRECHECK_MODEL } from './precheck.mjs';
 import { burns, burnDue, BURN_TEXT } from './burn.mjs';
-import { createWaits, bgStarted, bgEnded, ownRuns } from './waits.mjs';
+import { createWaits, bgStarted, bgEnded, ownRuns, waitingOn } from './waits.mjs';
 import { createWatches } from './watches.mjs';
 import { mimeFor } from './mime.mjs';
 import { trustLevel, trustOf, trustRules, updateRefusal, createRefusal, squiggleSlug, quitRefusal, slotsRefusal, shareRefusal, unshareRefusal, fileRmRefusal, fileBy, charterDiff, charterEdit, charterStart } from './trust.mjs';
@@ -191,7 +191,7 @@ const pusher = createPush({ data: DATA, log: jsonlLog(path.join(RUNS, 'pushes.js
 const board = createBoard(DATA, () => {
   const line = `data: ${JSON.stringify({ id: '*board', ev: { k: 'board' } })}\n\n`;
   for (const res of clients) res.write(line);
-}, { onConflict: ({ id, owner, title, note }) => { // the owner hears at once (a wake, or a message if it's mid-turn)
+}, { userName: CONFIG.userName, onConflict: ({ id, owner, title, note }) => { // the owner hears at once (a wake, or a message if it's mid-turn)
   const s = owner && loadSquiggle(owner); if (!s || s.paused) return;
   send(owner, `The merge listing sent ${id} "${String(title).slice(0, 80)}" back to doing: ${note}. If you're idle, fix it now, journal it and end with a status line.`, 'harness');
 }, whoIs: (w, namesOnly) => { // a merge step's owner tag: a squiggle, or the user ('owner', 'me' or their name)
@@ -405,7 +405,7 @@ function launch(s) {
   proc.on('exit', (code) => {
     if (r.proc !== proc) return; // replaced by a relaunch
     r.proc = null; r.compacting = false;
-    if (ownRuns(r) && r.status === 'waiting') setStatus(s.id, 'blocked', `background run ended with the process: ${r.note || ''}`);
+    if (ownRuns(r) && r.status === 'waiting') setStatus(s.id, 'idle', `background run ended with the process; next wake picks it up: ${r.note || ''}`);
     for (const t of Object.keys(r.subs || {})) subEnd(s.id, t, 'stopped');
     delete r.bg; delete r.bgUse;
     if (r.status === 'working') setStatus(s.id, code ? 'error' : 'idle', code ? `exited ${code}` : '');
@@ -906,8 +906,10 @@ function turnEnded(s, text, isError, subtype) {
     : subtype === 'interrupted' ? { status: 'idle', note: 'stopped' }
     : subtype === 'error_max_turns' ? { status: 'error', note: `hit the turn cap (${s.maxTurns ?? 40}); ${lastSaved(s)}; fresh process next wake` }
     : isError ? { status: 'error', note: failNote(text) } : statusLine(text) || { status: 'idle', note: '' };
-  // WAITING needs a wait the harness checks, or a background run or subagent of its own the CLI wakes it from.
-  if (st.status === 'waiting' && subtype !== 'capacity') { let open = []; try { open = waits.list({ by: s.id }); } catch {} if (!open.length && !ownRuns(R(s.id))) Object.assign(st, { status: 'blocked', note: `said WAITING but filed no wait: ${st.note}` }); }
+  // A BLOCKED report naming the user isn't a status they read: it ends idle and says where requests go.
+  Object.assign(st, blockedReport(st, CONFIG.userName));
+  // WAITING needs a wait the harness checks, an ask or pick the user answers, or a background run or subagent of its own the CLI wakes it from.
+  if (st.status === 'waiting' && subtype !== 'capacity') { let on = ''; try { on = waitingOn({ by: s.id, since: R(s.id).lastWake, waits: waits.list({ all: true, by: s.id }), asks: asks.list(), picks: picks.list({ all: true }) }); } catch {} if (!on && !ownRuns(R(s.id))) Object.assign(st, { status: 'blocked', note: `said WAITING but filed no wait: ${st.note}` }); }
   R(s.id).lastEnd = now();
   // What the next scheduled wake compares against (quiet.mjs). Only a turn that ended on its own status line counts.
   Object.assign(R(s.id), { endStatus: ownEnd(isError, subtype, limited) ? st.status : '', quietSig: quietSigOf(s) });
@@ -1934,7 +1936,7 @@ const server = http.createServer(async (req, res) => {
       // Low trust: that squiggle suggests, never files its own ideas (a note for the user's or the lead's ask is fine).
       if (b.op === 'add') { const c = await callerSquiggle(req), cs = c && loadSquiggle(c); if (cs && !b.asked && R(c).asked?.length) b.asked = R(c).asked[0]; if (cs && !b.asked) b.idea = true; else delete b.idea; if (cs && !cs.lead && !b.asked && trustOf(cs) === 'low') return json(res, { error: `${cs.name}'s trust is Low: suggest it instead` }, 403); if (cs && !cs.lead && trustOf(cs) === 'low' && !askSeen({ claim: b.asked, turn: R(c).asked, seen: R(c).askedBy, leadId: listSquiggles().find((x) => x.lead)?.id, peers: listSquiggles().map((x) => x.id) })) return json(res, { error: `${cs.name}'s trust is Low and ${b.asked} hasn't asked lately: suggest it instead` }, 403); }
       // A squiggle's review needs an ask the user can read cold; the user and the UI aren't held to it.
-      b.needAsk = b.op === 'move' && b.status === 'review' && !!(await callerSquiggle(req));
+      b.bySquiggle = b.op === 'move' && !!(await callerSquiggle(req)); b.needAsk = b.bySquiggle && b.status === 'review';
       const r = await board.taskOp(b);
       if (b.op === 'add' && r.alert === 'serious' && r.owner && loadSquiggle(r.owner) && !loadSquiggle(r.owner).paused) try { send(r.owner, alertWake(r, (r.by && loadSquiggle(r.by)?.name) || r.by, USER), 'harness'); } catch (e) { console.error('alert wake', r.id, e.message); }
       // A new suggestion rides along with the next team report to the lead; it never wakes anyone on its own.

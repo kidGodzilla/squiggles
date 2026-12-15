@@ -131,6 +131,7 @@
 .cbox { display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); transition: border-color 120ms var(--ease, ease) }
 .cbox:focus-within { border-color: var(--ring, var(--accent)) }
 .cbox .mwrap { flex: 1; min-width: 0; position: relative; display: grid } /* grid stacks the mention mirror under the textarea */
+#cta::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis } /* one line when empty */
 #cta { display: block; width: 100%; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: 16px/1.4 var(--sans); padding: 5px 0; max-height: calc(16px * 1.4 * 8 + 10px) }
 .cbox .mmirror { font: 16px/1.4 var(--sans); padding: 5px 0 }
 /* The 1:1's attach and dictate buttons (room.js wireAttach, wireMic), sized to the box. */

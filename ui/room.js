@@ -743,7 +743,7 @@ function keepDraft(ta, key) {
 // Composer height follows its text (max 140). Sizing a hidden textarea reads scrollHeight 0 and pinned it at 0px, cutting off
 // the placeholder: skip while hidden, and size again when it shows or its width changes.
 function growTa(ta) {
-  const size = () => { if (!ta.clientWidth) return; ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; };
+  const size = () => { if (!ta.clientWidth) return; const ph = ta.placeholder; if (!ta.value) ta.placeholder = ''; ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; ta.placeholder = ph; }; // sized by the value: a long placeholder never grows an empty box
   let w = 0; new ResizeObserver(() => { if (ta.clientWidth !== w) { w = ta.clientWidth; size(); } }).observe(ta);
   return size;
 }

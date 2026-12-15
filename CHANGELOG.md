@@ -249,7 +249,8 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - Every editor popup is a dialog: a title, a close button, a dimmed page behind it, only the body scrolls, and the footer keeps delete on the left and save on the right. On phones it is a bottom sheet. The task peek stays beside its note.
 - README shows a screenshot of the room.
 - `restart` is refused when no server code or `config.json` changed since the server started (UI changes need only `room reload`, prompts the next wake). `restart force` restarts anyway.
-- Squiggle shells use nvm's Node (the repo's `.nvmrc`, else nvm's default) ahead of Homebrew's. No change without nvm.
+- Squiggle shells use nvm's Node ahead of Homebrew's: the nearest `.nvmrc` (this folder or a parent), the newest of its major when that patch isn't installed, else nvm's default. No change without nvm.
+- Blocked is for teammates: a squiggle can't move a task to blocked naming you, and a BLOCKED report naming you ends idle. What you do goes on Review (a merge step, `ask run` or `pick ask`) with the task in waiting.
 - Squiggle prompt: ask only for the user's decisions, check before redoing an irreversible step, declined suggestions stay declined, copy ids from their source, fix or switch off a check that keeps failing.
 - Squiggle prompt: propose the next useful thing with `suggest` when the board is empty, and batch blocked commands into one ask.
 - Squiggles other than the lead run at lower CPU priority (nice 10), so a busy Mac keeps the lead and the page quick.
@@ -284,6 +285,8 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- WAITING on a pending ask, an open pick or a wait that ended mid-turn no longer shows as blocked; a background run lost when its process exits leaves the squiggle idle, not blocked.
+- Chat's empty composer stays one line however long its placeholder is.
 - A missing provider CLI (codex, pi, cursor-agent) fails that squiggle's turn with a "could not start" log instead of crashing the room. CLIs are looked up on PATH, then in ~/.local/bin, /opt/homebrew/bin and /usr/local/bin, so a login item with a short PATH still finds them.
 - A broken edit to fence.mjs or a guard no longer locks out every squiggle and the lead: when the working guard doesn't load or throws, the committed one answers. A squiggle commit of guards that don't answer is refused.
 - On touch screens every control is at least 44px: the brand, add goal, chat composer and header, volume sliders, settings controls, new squiggle form, sheet buttons, close chips, jump list, diff and note owner. `node bin/touch-audit.mjs` checks every view and popup at 390 px on a temp room; `--shots <dir>` saves one screenshot per view, and a failing run names its views.

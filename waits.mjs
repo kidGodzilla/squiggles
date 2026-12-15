@@ -125,6 +125,17 @@ export function bgEnded(ev) {
   if (ev.subtype === 'task_notification' || (ev.subtype === 'task_updated' && /^(completed|failed|killed|stopped)$/.test(ev.patch?.status || ''))) return ev.task_id || '';
   return '';
 }
+// What makes a WAITING end legitimate: an open wait, or an answer the harness will bring back on its own: a pending ask
+// (the user runs it, the output comes back as a message), an open pick, or a wait that ended during this turn (its result
+// wakes the squiggle; a dropped one wakes nobody). since: the turn's start, ms or an ISO date. Returns what it waits on, '' when nothing.
+export function waitingOn({ by, since = 0, waits = [], asks = [], picks = [] } = {}) {
+  const from = typeof since === 'number' ? since : Date.parse(since) || 0;
+  const w = waits.find((x) => x.by === by && (x.status === 'waiting' || (x.status !== 'dropped' && (x.ended || 0) >= from)));
+  if (w) return `wait ${w.id}`;
+  const a = asks.find((x) => x.by === by && x.status === 'pending'); if (a) return `ask ${a.id}`;
+  const p = picks.find((x) => x.by === by && x.status === 'open'); if (p) return `pick ${p.id}`;
+  return '';
+}
 // Runs of its own the CLI wakes the agent from: background Bash and subagents still going when the turn ends
 // (a background Agent; a foreground one has finished by then).
 export const ownRuns = (r = {}) => Object.keys(r.bg || {}).length + Object.keys(r.subs || {}).length;
