@@ -45,6 +45,7 @@ const H = {
     ...['Ada · DONE] header fixed', 'Iris · DONE] spec linked', 'Bo · IDLE] nothing new'].map((r, i) => [{ k: 'user', from: 'harness', text: `Team reports:\n[${r}`, ts: at(13 + i * 3) }, { k: 'say', text: 'Handled.\n\nIDLE: nothing else', ts: at(14 + i * 3) }, { k: 'end', status: 'idle', ts: at(15 + i * 3) }]).flat()],
 };
 for (const [id, evs] of Object.entries(H)) fs.writeFileSync(path.join(runs, `${id}.jsonl`), evs.map((e) => JSON.stringify(e)).join('\n') + '\n');
+fs.writeFileSync(path.join(runs, 'uploads.json'), JSON.stringify({ uploads: [{ repo: path.join(dir, 'site-repo'), base: 'main', by: 'owner', status: 'failed', why: 'main on GitHub has commits this checkout lacks: pull or rebase first (no force pushes)' }] }));
 const stubs = path.join(dir, 'stubs'); fs.mkdirSync(stubs);
 fs.writeFileSync(path.join(stubs, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
 const port = await freePort(), base = `http://127.0.0.1:${port}`, cport = await freePort();
@@ -459,6 +460,18 @@ try {
   ok(await ev("(() => { const b = document.querySelector('#setBack'); return B.view === 'team' && document.querySelector('#setNav').offsetWidth === 0 && b.offsetHeight >= 44 && b.textContent === '‹ Settings' && document.querySelector('#teamView').offsetWidth === 390 && document.documentElement.scrollWidth <= 390 })()"), 'phone Settings: Team slides in with ‹ Settings, nothing cut off at 390');
   await ev("document.querySelector('#setBack').click(), true"); await pause(300);
   ok(await ev("B.view === 'settings' && document.body.classList.contains('slist') && document.querySelector('#setNav').offsetWidth === 390"), 'phone Settings: ‹ Settings goes back to the list');
+  // A merge that didn't reach GitHub is on the Review tab with its reason and Retry.
+  for (const [w, h, mobile] of [[390, 844, true], [1440, 900, false]]) {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile }); await ev("setView('merge'), true"); await pause(900); await shot(`${w}-merge-uploads`);
+    const u = await ev("(() => { const r = document.querySelector('#mup .mupl.bad'), b = r?.querySelector('button'); return !r ? 'no upload row' : !/site-repo.*not on GitHub: main on GitHub has commits/.test(r.textContent) ? r.textContent : b?.textContent !== 'Retry' ? 'no Retry' : r.getBoundingClientRect().right > innerWidth || document.documentElement.scrollWidth > innerWidth ? 'cut off' : '' })()"); okEmpty(u, `${w}: Review tab lists a failed upload with Retry`);
+  }
+  // A passcode, skipped by this computer's browser: the page opens, and Retry still asks for it.
+  const passOp = (b) => fetch(`${base}/api/passcode`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json());
+  await passOp({ op: 'set', code: 'shots-code-4321' }); const skips = await passOp({ op: 'local', on: true, old: 'shots-code-4321' }); okEmpty(skips.error || '', 'a passcode is set and this browser skips it');
+  await ev("document.querySelector('#mup [data-upload]').click(), true"); await pause(800);
+  ok(await ev("!!document.querySelector('#dask.on #daskCode')"), 'Retry asks for the passcode on a locked page');
+  await ev("document.querySelector('#daskCode').value = 'shots-code-4321', document.querySelector('#daskForm').requestSubmit(), true"); await pause(1500);
+  okEmpty(await ev("(() => { const r = document.querySelector('#mup .mupl.bad'); return r && /does not exist/.test(r.textContent) && r.querySelector('button').textContent === 'Retry' && !r.querySelector('button').disabled ? '' : document.querySelector('#mup').textContent || 'empty' })()"), 'Retry runs again and shows the new reason');
   ok(!errors.length, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) { console.log('THREW', e.message, '\nerrors:', errors.join(' || ')); fails.push('threw'); } finally {
   server.kill(); chrome.kill(); await pause(500);

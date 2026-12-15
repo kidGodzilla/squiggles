@@ -1,6 +1,7 @@
 // Squiggles push their commits to GitHub through the server, since the fence refuses `git push` (REASONS.push).
 // The CLI (`push <repo> [branch]`) and the Merge tab's Push button call POST /api/push; this runs it.
-// One branch, fast-forward only, to a GitHub origin, never main/master of a gated-only repo.
+// One branch, fast-forward only, to a GitHub origin, never main/master of a gated-only repo. The one exception is
+// pushMerged: the server's own upload after a merge the user or the lead approved (uploads.mjs). /api/push never reaches it.
 // Every check fails closed. git runs with a fixed argv (no shell), a timeout, no prompts, no hooks and none of the repo's
 // own config that could run a command or reroute the push. Every attempt, refused or not, is a line in runs/pushes.jsonl.
 import fs from 'node:fs';
@@ -24,8 +25,10 @@ const lower = (p) => p.toLowerCase();
 const inside = (p, dir) => lower(p) === lower(dir) || lower(p).startsWith(lower(dir).replace(/\/$/, '') + '/');
 const repoKey = (p, home) => { const x = String(p || '').trim().replace(/^~(?=\/|$)/, home); try { return lower(fs.realpathSync.native(x)); } catch { return lower(path.resolve(x)); } };
 
+export const MAIN = /^(main|master)$/;
 class Refused extends Error {}
-const no = (m) => { throw new Refused(m); };
+const no = (m, more) => { throw Object.assign(new Refused(m), more); };
+const NOWHERE = { nowhere: true }; // no GitHub origin: after a merge that's nothing to upload, not a failure
 
 // git with a fixed argv, no shell, no prompts, nothing from the server's own GIT_* environment.
 export function gitEnv(env = process.env) {
@@ -44,7 +47,7 @@ export function mainLocked(top, goals = {}, home = os.homedir()) {
 }
 
 // Resolves and checks everything; pushes; returns { ok, repo, branch, from, to, commits, result }. A refusal throws Refused.
-export function createPush({ home = os.homedir(), data, log, gitHub = isGitHub, goals = () => ({}), localMs = 15e3, netMs = 120e3, now = () => new Date() } = {}) {
+export function createPush({ home = os.homedir(), data, log, gitHub = isGitHub, goals = () => ({}), localMs = 15e3, netMs = 120e3, waitMs = 180e3, now = () => new Date() } = {}) {
   const busy = new Set();
   const realHome = fs.realpathSync.native(home);
   const fencedRoots = [data].filter(Boolean).map((p) => { try { return fs.realpathSync.native(p); } catch { return p; } });
@@ -83,20 +86,20 @@ export function createPush({ home = os.homedir(), data, log, gitHub = isGitHub, 
   async function originOf(top) {
     const urls = await run(top, ['remote', 'get-url', '--push', '--all', 'origin'], localMs);
     const fetchUrl = await run(top, ['remote', 'get-url', 'origin'], localMs);
-    if (urls.code || fetchUrl.code) no(`${top} has no origin remote`);
+    if (urls.code || fetchUrl.code) no(`${top} has no origin remote`, NOWHERE);
     const list = urls.out.split('\n').filter(Boolean);
     if (list.length !== 1) no(`origin in ${top} pushes to ${list.length} URLs: it must be exactly one GitHub repo`);
     for (const u of [list[0], fetchUrl.out]) {
-      if (/^dokku@/i.test(u)) no(`origin in ${top} is a dokku remote (${u}): this pushes to GitHub only, never a deploy remote`);
-      if (!gitHub(u)) no(`origin in ${top} is ${u}, not a GitHub repo: this pushes to GitHub only`);
+      if (/^dokku@/i.test(u)) no(`origin in ${top} is a dokku remote (${u}): this pushes to GitHub only, never a deploy remote`, NOWHERE);
+      if (!gitHub(u)) no(`origin in ${top} is ${u}, not a GitHub repo: this pushes to GitHub only`, NOWHERE);
     }
     if (list[0] !== fetchUrl.out) no(`origin in ${top} fetches from ${fetchUrl.out} but pushes to ${list[0]}: they must match`);
     return list[0];
   }
 
-  async function branchOf(top, branch) {
+  async function branchOf(top, branch, merged) {
     const head = await run(top, ['symbolic-ref', '-q', '--short', 'HEAD'], localMs);
-    if (head.code || !head.out) no(`${top} has a detached HEAD: check out a branch first`);
+    if ((head.code || !head.out) && !merged) no(`${top} has a detached HEAD: check out a branch first`);
     const b = String(branch ?? '').trim() || head.out;
     if (/^\+|^refs\/|:|^--?/.test(b) || !BRANCH.test(b)) no(`${b} is not a branch name this pushes: one plain branch, no +, :, refs/ or flags`);
     const ok = await run(top, ['check-ref-format', `refs/heads/${b}`], localMs);
@@ -106,18 +109,20 @@ export function createPush({ home = os.homedir(), data, log, gitHub = isGitHub, 
     return { branch: b, to: sha.out };
   }
 
-  async function push({ repo, branch, by = 'unknown' }) {
-    const at = now().toISOString(), rec = { at, by: String(by).slice(0, 40), repo: String(repo ?? '').slice(0, 300), branch: String(branch ?? '').slice(0, 200) };
+  async function send({ repo, branch, by = 'unknown' }, merged = false) {
+    const at = now().toISOString(), rec = { at, by: String(by).slice(0, 40), repo: String(repo ?? '').slice(0, 300), branch: String(branch ?? '').slice(0, 200), ...(merged && { merged: true }) };
     const write = (x) => { try { log?.({ ...rec, ...x }); } catch {} return { ...rec, ...x }; };
     let key = '';
     try {
+      if (merged && !MAIN.test(branch || '')) no('only main or master uploads after a merge');
       const top = await resolveRepo(repo); rec.repo = top;
+      for (const end = Date.now() + waitMs; merged && busy.has(lower(top)) && Date.now() < end;) await new Promise((r) => setTimeout(r, 100)); // another branch is going up: wait it out
       if (busy.has(lower(top))) no(`${top} is already pushing`);
       busy.add((key = lower(top)));
       await checkConfig(top);
       const origin = await originOf(top);
-      const { branch: b, to } = await branchOf(top, branch); rec.branch = b;
-      if (/^(main|master)$/.test(b)) { const why = mainLocked(top, goals(), realHome); if (why) no(`${b} is never pushed on ${path.basename(top)} (${why}): commit on a branch per task and push that`); }
+      const { branch: b, to } = await branchOf(top, branch, merged); rec.branch = b;
+      if (!merged && MAIN.test(b)) { const why = mainLocked(top, goals(), realHome); if (why) no(`${b} is never pushed on ${path.basename(top)} (${why}): commit on a branch per task and push that`); }
       // What GitHub has now. A branch it lacks is new: nothing to fast-forward.
       const ls = await run(top, ['ls-remote', '--heads', '--', 'origin', `refs/heads/${b}`], netMs);
       if (ls.code) no(`can't reach origin for ${top}: ${ls.killed ? 'timed out' : ls.err.split('\n').pop() || `exit ${ls.code}`}`);
@@ -146,7 +151,9 @@ export function createPush({ home = os.homedir(), data, log, gitHub = isGitHub, 
       write({ ok: false, result: `error: ${e.message}` }); throw e;
     } finally { if (key) busy.delete(key); }
   }
-  return { push };
+  // Is everything on this branch on GitHub, as far as the checkout knows? A push from anywhere on this Mac moves origin/<b>.
+  async function level(repo, b) { return !(await run(await resolveRepo(repo), ['merge-base', '--is-ancestor', `refs/heads/${b}`, `refs/remotes/origin/${b}`], localMs)).code; }
+  return { push: (o) => send(o), pushMerged: (o) => send(o, true), level };
 }
 export { Refused };
 // One JSON line per attempt (who, repo, branch, commits, result), in runs/pushes.jsonl.

@@ -510,6 +510,9 @@ html[data-theme=clean] .mrow .mres { color: var(--dim) } html[data-theme=clean] 
 .mdbox dl { display: grid; grid-template-columns: 100px 1fr; gap: 4px 12px; margin: 0; font-size: 12.5px } .mdbox dt { color: var(--dim) } .mdbox dd { margin: 0; word-break: break-word }
 .mdbox .mlinks { display: flex; align-items: center; gap: 16px; margin: 10px 0 0; font-size: 12.5px } .mdbox .mlinks a { color: var(--accent) } .mdbox .mlinks span { color: var(--dim) }
 .mdbox code { font: 12px var(--mono) } .mdbox .mlog { white-space: pre-wrap; color: var(--dim) }
+#mup:empty { display: none } #mup { margin: 0 0 14px } /* merges not on GitHub yet */
+.mupl { display: flex; align-items: center; gap: 10px; margin: 8px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 12.5px } .mupl b { font-weight: 600 } .mupl span { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--dim) }
+.mupl.bad { border-color: rgba(217,162,74,.45) } .mupl.bad span { color: inherit } @media (pointer: coarse) { .mupl button { min-height: 44px } }
 .mq:has(.wth) > .empty { flex: none; padding: 28px 0 } .wth { margin: 10px 2px 0; font-size: 13px; font-weight: 600 } .wth span { margin-left: 6px; color: var(--dim); font-weight: 400 }
 .wtab th:nth-child(1) { width: 92px } .wtab th:nth-child(2) { width: auto } .wtab th:nth-child(3) { width: 30% } .wtab th:nth-child(4) { width: 22% } .wtab th:nth-child(5) { width: 56px }
 .wtab td code { font: 12px var(--mono) } .wtab .wst { color: var(--dim) } .wtab .mid .mtag { margin-left: 0 }

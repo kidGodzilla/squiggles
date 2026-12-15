@@ -28,7 +28,8 @@ import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
 import { HOME_FENCE } from './fence.mjs';
 import { sender, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
-import { createPush, jsonlLog, Refused as PushRefused } from './push.mjs';
+import { createUploads } from './uploads.mjs';
+import { MAIN, createPush, jsonlLog, Refused as PushRefused } from './push.mjs';
 import { wantsPrecheck, precheckPrompt, runPrecheck, PRECHECK_MODEL } from './precheck.mjs';
 import { burns, burnDue, BURN_TEXT } from './burn.mjs';
 import { createWaits, bgStarted, bgEnded, ownRuns, waitingOn } from './waits.mjs';
@@ -188,10 +189,18 @@ function emit(id, ev, stored) {
 }
 // Push to GitHub: the fence refuses git push, so squiggles push through here (push.mjs). Every attempt: runs/pushes.jsonl.
 const pusher = createPush({ data: DATA, log: jsonlLog(path.join(RUNS, 'pushes.jsonl')), goals: () => board.goals() });
-const board = createBoard(DATA, () => {
+const boardChanged = () => {
   const line = `data: ${JSON.stringify({ id: '*board', ev: { k: 'board' } })}\n\n`;
   for (const res of clients) res.write(line);
-}, { userName: CONFIG.userName, onConflict: ({ id, owner, title, note }) => { // the owner hears at once (a wake, or a message if it's mid-turn)
+};
+// With `uploads on`, a merge uploads its repo's main in the background, so Merge answers at once. A failure stays in runs/uploads.json.
+const uploads = createUploads({ file: path.join(RUNS, 'uploads.json'), ...pusher, onChange: boardChanged });
+async function mergeAndUpload(id, by, gated) {
+  const up = (l) => roomCfg().uploads !== 'on' ? [] : l.filter((d) => d.repo && MAIN.test(d.base || '')).map((d) => { uploads.start({ repo: d.repo, base: d.base, by, gated }).catch((e) => console.error('upload', d.repo, e.message)); return { repo: d.repo, base: d.base }; });
+  try { const r = await board.merge(id, by); return { ...r, uploading: up(r.merged?.length ? r.merged : [r]) }; } // already on main: that main still goes up
+  catch (e) { up(e.merged || []); throw e; }
+}
+const board = createBoard(DATA, boardChanged, { userName: CONFIG.userName, onConflict: ({ id, owner, title, note }) => { // the owner hears at once (a wake, or a message if it's mid-turn)
   const s = owner && loadSquiggle(owner); if (!s || s.paused) return;
   send(owner, `The merge listing sent ${id} "${String(title).slice(0, 80)}" back to doing: ${note}. If you're idle, fix it now, journal it and end with a status line.`, 'harness');
 }, whoIs: (w, namesOnly) => { // a merge step's owner tag: a squiggle, or the user ('owner', 'me' or their name)
@@ -991,7 +1000,7 @@ function removeSquiggle(id) {
   return `${s.name} removed (archived in squiggles/.archive)`;
 }
 // POST /api/room broadcasts only these actions and fields, as strings: no forged events, nothing that breaks the page.
-const ROOM_FIELDS = { radio: [], volume: [], voices: [], chatter: [], theme: [], reactions: [], burn: [], characters: [], view: ['id'], fold: [], unfold: [], chat: ['text'], lock: [], reload: [] };
+const ROOM_FIELDS = { radio: [], volume: [], voices: [], chatter: [], theme: [], reactions: [], burn: [], uploads: [], characters: [], view: ['id'], fold: [], unfold: [], chat: ['text'], lock: [], reload: [] };
 const roomEvent = (raw) => {
   const action = raw?.action;
   if (action === 'react') return { error: 'reactions go through /api/react' };
@@ -1591,11 +1600,11 @@ async function reactionsFor(req) {
   const shut = (chat) => !!peerRefusal({ owner: chat, closed: loadSquiggle(chat)?.private === true, caller: c, lead });
   return Object.fromEntries(Object.entries(reactions.all()).filter(([k]) => !shut(k.slice(0, k.lastIndexOf(':')))));
 }
-async function merger(req, b) {
+async function merger(req, b, what = 'merge gated work', press = 'Merge') {
   const id = await callerSquiggle(req);
-  if (id) return loadSquiggle(id)?.lead ? { by: id } : { error: `${id} can't merge gated work: ${USER} presses Merge on the Review tab` };
+  if (id) return loadSquiggle(id)?.lead ? { by: id } : { error: `${id} can't ${what}: ${USER} presses ${press} on the Review tab` };
   let why; try { pass.session(req); return { by: String(b.by || 'owner').slice(0, 40) }; } catch (e) { why = e; }
-  if (!/Mozilla\//.test(req.headers['user-agent'] || '')) return { error: `Only ${USER} and the lead merge gated work: ${USER} presses Merge on the Review tab` };
+  if (!/Mozilla\//.test(req.headers['user-agent'] || '')) return { error: `Only ${USER} and the lead can ${what}: ${USER} presses ${press} on the Review tab` };
   return { error: why.message, ...(why.unlock && { unlock: true }) };
 }
 const peers = createPeers(path.join(DATA, 'peers.json'));
@@ -1792,10 +1801,10 @@ const server = http.createServer(async (req, res) => {
       if (no) return json(res, { error: no.error, ...(no.unlock && { unlock: true }) }, no.status);
       const b = roomEvent(raw);
       if (b.error) return json(res, { error: b.error }, 400);
-      if (b.action === 'burn') { // every frequent Claude squiggle back to back until off (burn.mjs)
+      if (b.action === 'burn' || b.action === 'uploads') { // burn: every frequent Claude squiggle back to back until off (burn.mjs). uploads: merges go up to GitHub (uploads.mjs)
         const v = String(b.value || '').toLowerCase();
-        if (!['on', 'off'].includes(v)) return json(res, { error: 'burn on|off' }, 400);
-        setRoom('burn', v === 'on' ? 'on' : null); b.value = v;
+        if (!['on', 'off'].includes(v)) return json(res, { error: `${b.action} on|off` }, 400);
+        setRoom(b.action, v === 'on' ? 'on' : null); b.value = v;
       }
       if (b.action === 'reactions') { // on or off for the whole room. Stored reactions stay, so off then on brings them back.
         const v = String(b.value || '').toLowerCase();
@@ -2088,6 +2097,7 @@ const server = http.createServer(async (req, res) => {
       try { return json(res, await pusher.push({ repo: b.repo, branch: b.branch, by: c || 'owner' })); }
       catch (e) { return json(res, { error: e.message }, e instanceof PushRefused ? 403 : 500); }
     }
+    if (url.pathname === '/api/uploads' && req.method === 'GET') return json(res, await uploads.list());
     if (url.pathname === '/api/merges' && req.method === 'GET') return json(res, await board.merges());
     if (url.pathname === '/api/worktrees' && req.method === 'GET') return json(res, await board.worktrees());
     if (url.pathname === '/api/worktrees' && req.method === 'POST') return json(res, { note: await board.orphanNotes(), worktrees: await board.worktrees() });
@@ -2095,13 +2105,18 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/merges' && req.method === 'POST') {
       const b = await body(req, res);
       if (b.op === 'merge') {
-        if (!board.gated(b.id)) return json(res, await board.merge(b.id, b.by));
+        if (!board.gated(b.id)) return json(res, await mergeAndUpload(b.id, b.by, false));
         const m = await merger(req, b); if (m.error) return json(res, m, 403);
-        return json(res, await board.merge(b.id, m.by));
+        return json(res, await mergeAndUpload(b.id, m.by, true));
+      }
+      // Retry an upload that didn't go through: the user or the lead, and only a repo on the list.
+      if (b.op === 'upload') {
+        const m = await merger(req, b, 'upload main', 'Retry'); if (m.error) return json(res, m, 403);
+        return json(res, await uploads.retry(b.repo, m.by));
       }
       if (b.op === 'back') return json(res, board.mergeBack(b.id, b.note, b.by));
       if (b.op === 'refresh') { const closed = await board.mergeSweep(); return json(res, { closed, merges: await board.merges() }); }
-      return json(res, { error: 'op must be merge, back or refresh' }, 400);
+      return json(res, { error: 'op must be merge, upload, back or refresh' }, 400);
     }
     if (p[0] === 'api' && p[1] === 'squiggles' && p[2]) {
       const id = p[2], s = loadSquiggle(id);

@@ -6,6 +6,8 @@ import { createRequire } from 'node:module';
 import { macHelper } from '../mac-helper.mjs';
 const base = `http://127.0.0.1:${loadConfig().port}/api`;
 const steps = (l, w) => (l || []).map((x, i) => `\n    ${w} ${i + 1} (${x.who || 'untagged'}${x.done ? ', done' : x.who && x.who !== 'owner' ? ', waiting' : ''}): ${x.t}${x.more ? `\n      more: ${x.more.replace(/\n/g, '\n      ')}` : ''}`).join('');
+// Merges whose main isn't on GitHub.
+const uploadLines = async () => (await call('/uploads')).map((u) => `${u.repo} ${u.base}  ${u.status === 'failed' ? `merged here, NOT ON GITHUB: ${u.why}. Retry: merge upload ${u.repo}` : 'uploading to GitHub'}`).join('\n');
 // Merged tasks whose after-merge steps aren't all ticked, each with its owner.
 const afterMerge = async () => {
   const t = (await call('/board')).tasks.filter((x) => x.status === 'done' && x.after?.some((n) => !n.done));
@@ -300,10 +302,10 @@ const cmds = {
     const r = a[0] === 'check' ? (await call('/worktrees', {})).worktrees : await call('/worktrees'), home = (p) => p.replace(/^\/Users\/[^/]+/, '~');
     return r.map((w) => `${w.orphan ? 'ORPHAN  ' : `${w.task}  `}${home(w.path)}  ${w.plain ? 'not a working worktree' : w.branch || '(detached)'}${w.task ? `  ${w.status}${w.owner ? ` @${w.owner}` : ''}` : ''}${w.dirty ? `  ${w.dirty} uncommitted` : ''}${w.missing ? '  folder gone' : ''}${w.home ? '' : '  (not in ~/wt)'}`).join('\n') || 'no extra worktrees';
   },
-  // merges | merge <task> | merge diff <task> | merge back <task> <note>. The user merges from the Review tab; the lead runs `merge` only when they say so for that item.
+  // merges | merge <task> | merge diff <task> | merge back <task> <note> | merge upload <repo> (retry main's upload to GitHub). The user merges from the Review tab; the lead runs `merge` only when they say so for that item.
   merges: async () => a[0] === 'refresh'
     ? ((r) => r.closed.length ? r.closed.map((c) => `${c.id} done: ${c.why}`).join('\n') : `nothing merged outside; ${r.merges.length} in review`)(await call('/merges', { op: 'refresh' }))
-    : [(await call('/merges')).map((m) => m.error
+    : [await uploadLines(), (await call('/merges')).map((m) => m.error
     ? `${m.id}  ${m.title}  ${m.repo}:${m.branch}  — ${m.error}`
     : `${m.id}  ${m.title}  ${m.repo}:${m.branch}  ${m.ahead} ahead${m.behind ? `, ${m.behind} behind` : ''} of ${m.base}${m.others?.length ? `  + ${m.others.map((o) => `${o.repo}${o.error ? ` (${o.error})` : ` ${o.ahead} ahead`}`).join(', ')}` : ''}${m.conflicts?.length ? `  CONFLICTS: ${m.conflicts.join(', ')}` : ''}  ${m.age}d${m.stale ? ' STALE' : ''}${m.sha ? `  at ${m.sha}` : ''}${m.shipped?.length ? `  shipped by ${m.shipped.map((x) => x.by).join(', ')}` : ''}${m.owner ? `  @${m.owner}` : ''}${m.result ? `  — ${m.result}` : '  — no test result'}${steps(m.needs, 'needs')}${steps(m.after, 'after')}${m.desktop ? `\n    desktop: ${m.desktop}` : ''}${m.compare ? `\n    github: ${m.compare}` : ''}`).join('\n'), await afterMerge()].filter(Boolean).join('\n\n') || 'nothing in review',
   // meetings [days] [from YYYY-MM-DD] (past ones say Done or Missed) | meeting add "<title>" "<when>" <id,id> [once|daily|weekdays|weekly] ["<agenda>"] | meeting edit <id> <field> <value> (presenters <id,id> sets the turn order; showtell true|false builds each presenter's agenda from their work since the last one) | meeting cancel <id> [date] | meeting start <id> | meeting next | meeting end | meeting now
@@ -336,7 +338,11 @@ const cmds = {
   merge: async () => {
     if (a[0] === 'back') return call('/merges', { op: 'back', id: a[1], note: a[2], by: process.env.AGENTS_ID || 'owner' });
     if (a[0] === 'diff') { const d = await call(`/merges/${a[1]}/diff`); return `${d.log.join('\n')}\n\n${d.stat}\n\n${d.diff}`; }
-    const r = await call('/merges', { op: 'merge', id: a[0], by: process.env.AGENTS_ID || 'owner' }); if (!r.merged?.length) return `${r.id} already on ${r.base}, task done`; return `${r.id} merged into ${r.merged?.length > 1 ? r.merged.map((d) => `${d.repo} ${d.base} at ${d.sha}`).join(', ') : `${r.base} at ${r.sha}`}, branch ${r.branch} deleted, task done`;
+    if (a[0] === 'upload') {
+      if (!a[1]) throw new Error('usage: merge upload <repo> (merges lists them)');
+      const r = await call('/merges', { op: 'upload', repo: a[1], by: process.env.AGENTS_ID || 'owner' }); if (!r.ok) throw new Error(`${a[1]} not uploaded: ${r.why}`); return `${a[1]} is on GitHub`;
+    }
+    const r = await call('/merges', { op: 'merge', id: a[0], by: process.env.AGENTS_ID || 'owner' }); if (!r.merged?.length) return `${r.id} already on ${r.base}, task done`; return `${r.id} merged into ${r.merged?.length > 1 ? r.merged.map((d) => `${d.repo} ${d.base} at ${d.sha}`).join(', ') : `${r.base} at ${r.sha}`}, branch ${r.branch} deleted, task done${r.uploading?.length ? '; uploading to GitHub (merges shows it if that fails)' : ''}`;
   },
   // push <repo> [branch]: the server pushes one branch to the repo's GitHub origin, fast-forward only (push.mjs);
   // git push itself stays fenced. repo: a folder under home (squiggles, ~/app). Default branch: the checked-out one.
@@ -494,6 +500,12 @@ const cmds = {
     if (!['on', 'off'].includes(a[0])) throw new Error('burn on|off');
     await call('/room', { action: 'burn', value: a[0] }); return `burn ${a[0]}`;
   },
+  // uploads [on|off]: after a merge the server sends that repo's main to GitHub. Off by default. The page or the lead.
+  uploads: async () => {
+    if (!a[0]) return [`uploads ${(await call('/room')).uploads === 'on' ? 'on' : 'off'}`, await uploadLines()].filter(Boolean).join('\n');
+    if (!['on', 'off'].includes(a[0])) throw new Error('uploads on|off');
+    await call('/room', { action: 'uploads', value: a[0] }); return `uploads ${a[0]}`;
+  },
   slots: async () => {
     if (!a[0]) { const d = await call('/slots'); return d.keys.map((k) => { const lim = Object.hasOwn(d.limits, k) ? d.limits[k] : d.defaults[k], w = d.waiting.filter((x) => x.key === k);
       return `${k}  ${lim ? `${d.busy[k] || 0} of ${lim}` : `${d.busy[k] || 0}, no cap`}${Object.hasOwn(d.limits, k) ? '' : ' (default)'}${w.length ? `  waiting: ${w.map((x) => x.id).join(', ')}` : ''}`; }).join('\n'); }
@@ -603,6 +615,7 @@ if (!cmds[cmd]) {
     'defaults [model|effort|every <value>]',
     'slots [<provider> <n>|off|default]',
     'burn [on|off]',
+    'uploads [on|off]',
     'asks [all]',
     'ask run "<cmd>" "<why>"',
     'ask show <id>',
@@ -675,6 +688,7 @@ if (!cmds[cmd]) {
     'merge <task>',
     'merge diff <task>',
     'merge back <task> "<note>"',
+    'merge upload <repo>',
   ].join(' | '));
   process.exit(1);
 }

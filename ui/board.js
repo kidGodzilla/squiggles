@@ -32,7 +32,7 @@ async function loadBoard() {
   if (B.view === 'merge') loadMerges();
   if (B.view === 'tasks') loadStuck();
 }
-window.onBoard = () => { loadBoard(); window.onChatBoard?.(); };
+window.onBoard = () => { loadBoard(); if (B.view === 'merge') loadUploads(); window.onChatBoard?.(); };
 
 // ---------- Goals: the whiteboard ----------
 // Areas: ongoing responsibilities with no finish line sit in one strip above the columns, never in a tier.
@@ -355,6 +355,25 @@ async function loadMerges() {
   const wp = api('/worktrees').catch(() => []), m = await api('/merges').catch(() => null); if (!Array.isArray(m)) { if (!B.mloaded) $('#mcount').textContent = 'Couldn’t load branches'; toast(m?.error || 'merge queue unavailable'); return; }
   const w = await wp; B.mloaded = true; B.merges = m; B.worktrees = Array.isArray(w) ? w : []; renderMerges();
 }
+// Merges that haven't reached GitHub: with `uploads on` each merge uploads its repo's main; one that can't says why, with Retry. CLI: merges, merge upload <repo>.
+B.uploads = []; B.upread = 0;
+async function loadUploads() {
+  const n = ++B.upread, l = await api('/uploads').catch(() => null); if (n !== B.upread || !Array.isArray(l)) return;
+  B.uploads = l; renderUploads();
+}
+function renderUploads() {
+  const bad = B.uploads.filter((u) => u.status === 'failed').length;
+  $('#mup').innerHTML = B.uploads.length ? `<h3 class="wth">Uploads to GitHub <span>${bad ? `${bad} didn’t go through` : 'running'}</span></h3>${B.uploads.map((u) => u.status === 'failed'
+    ? `<div class="mupl bad"><b>${esc(repoName(u.repo))}</b><span>Merged here, not on GitHub: ${esc(u.why)}</span><button class="chip" data-upload="${esc(u.repo)}">Retry</button></div>`
+    : `<div class="mupl"><b>${esc(repoName(u.repo))}</b><span>Uploading</span></div>`).join('')}` : '';
+}
+$('#mup').onclick = async (e) => {
+  const b = e.target.closest('[data-upload]'); if (!b) return; e.stopPropagation();
+  const repo = b.dataset.upload; b.disabled = true; b.textContent = 'Uploading';
+  const r = await unlocked(() => api('/merges', { op: 'upload', repo, by: me().id }), 'Unlock uploads').catch(() => ({ error: 'Upload request failed' }));
+  if (r) toast(r.ok ? `${repoName(repo)} is on GitHub` : r.error || `${repoName(repo)} not uploaded: ${r.why}`);
+  loadUploads();
+};
 const repoName = (p) => String(p || '').replace(/\/+$/, '').split('/').pop();
 B.mopen = new Set(); B.aopen = new Set(); B.smore = new Map();
 function renderMerges() {
@@ -475,7 +494,7 @@ async function mergeBranch(m, btn) {
   if (!confirm(`Merge ${repoName(m.repo)}:${m.branch} into ${m.base}? The branch is deleted and the task marked done.`)) return false;
   btn.disabled = true; btn.textContent = 'Merging';
   const r = await unlocked(() => api('/merges', { op: 'merge', id: m.id, by: me().id }), 'Unlock merges').catch(() => ({ error: 'Merge request failed' })); if (r === null) { btn.disabled = false; btn.textContent = 'Merge'; return false; } if (r?.error) { toast(r.error); btn.disabled = false; btn.textContent = 'Merge'; loadMerges(); return false; }
-  AUD.ding(); toast(!r.merged?.length ? `Already on ${r.base}; task done` : `Merged ${m.branch} ${r.merged?.length > 1 ? `into ${r.merged.length} repos` : `at ${r.sha}`}`); loadMerges(); return true;
+  AUD.ding(); toast(!r.merged?.length ? `Already on ${r.base}; task done` : `Merged ${m.branch} ${r.merged?.length > 1 ? `into ${r.merged.length} repos` : `at ${r.sha}`}${r.uploading?.length ? ', uploading to GitHub' : ''}`); loadMerges(); loadUploads(); return true;
 }
 $('#diffBox').onclick = (e) => { if (e.target.id === 'diffBox') closeDiff(); };
 // Merge review now: a meeting where the squiggles with branches in review present them. CLI: meet merges.
@@ -872,7 +891,7 @@ function setView(v, who, nav) {
   const q = viewUrl(v, who);
   if (nav !== 'none' && location.search !== q) history[nav === 'replace' ? 'replaceState' : 'pushState'](null, '', location.pathname + q);
   if (v === 'room' || office) layout(); else loadBoard();
-  if (v === 'merge') loadMerges();
+  if (v === 'merge') { loadMerges(); loadUploads(); }
   if (v === 'team') { renderTeam(); loadHumans(); loadCost(); loadUsage(); loadWatches(); }
   if (v === 'calendar') loadCal();
   if (v === 'chat') chatShow();

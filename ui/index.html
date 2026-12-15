@@ -160,6 +160,9 @@
         <h2>Burn mode</h2>
         <p class="sethint">Claude squiggles that wake hourly or more often start again as soon as a turn ends: no stagger, no quiet skip, no pre-check. Turns at once still applies. CLI: <code>burn on|off</code>.</p>
         <div class="setform"><label for="burnOn">Burn</label><span><input type="checkbox" id="burnOn"> <label for="burnOn">Wake back to back</label></span></div>
+        <h2>Upload merges</h2>
+        <p class="sethint">After a merge, send that repo’s main to GitHub, fast-forward only. One that fails waits on the Review tab with Retry. CLI: <code>uploads on|off</code>.</p>
+        <div class="setform"><label for="uploadsOn">Uploads</label><span><input type="checkbox" id="uploadsOn"> <label for="uploadsOn">Upload after each merge</label></span></div>
       </section>
       <section class="setcard" role="tabpanel" data-stab="squiggles">
         <h2>Squiggles</h2>
@@ -182,6 +185,7 @@
   <section id="mergeView" class="bview">
     <div class="rv" id="rv"></div>
     <div class="btool"><span id="mcount"></span><span class="sp"></span><button class="chip" id="mmeet">Merge review now</button><button class="chip" id="mrefresh">Refresh</button></div>
+    <div id="mup"></div>
     <div class="mq" id="mq"></div>
   </section>
   <section id="filesView" class="bview">

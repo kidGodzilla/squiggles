@@ -706,7 +706,7 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
         const t = tasks(), x = t.find((k) => k.id === id), name = (p) => path.basename(expand(p));
         x.note = `partly merged: ${done.map((d) => `${name(d.repo)} ${d.base}@${d.sha}`).join(', ')}; ${name(side.repo)} failed: ${e.message}${x.note ? ` — ${x.note}` : ''}`;
         if (x.repo !== side.repo) x.repo = side.repo; // what's left to merge
-        saveTasks(t); throw new Error(`${done.map((d) => name(d.repo)).join(', ')} merged; ${name(side.repo)} failed: ${e.message}`);
+        saveTasks(t); throw Object.assign(new Error(`${done.map((d) => name(d.repo)).join(', ')} merged; ${name(side.repo)} failed: ${e.message}`), { merged: done }); // what went in can still upload
       }
     }
     const t = tasks(), x = t.find((k) => k.id === id), main = done[0];
