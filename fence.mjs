@@ -264,6 +264,73 @@ const CONFIG_FILE = /(?:\.git\/config|\.gitconfig|\bgit\/config)\b/;
 const wrapsGit = (cmd) => /\bpush\b/.test(cmd) && (GIT_SUB.test(cmd) || CONFIG_FILE.test(cmd) || (FUNC_DEF.test(cmd) && /\bgit\b/.test(cmd)));
 export const pushes = (cmd) => computedSub.test(cmd) || wrapsGit(cmd) || new RegExp(String.raw`\bgit\b` + GIT_OPTS + String.raw`\s+push\b`).test(cmd) || /\bgit\b.*\bsend-pack\b/.test(cmd) || /\bgit\b[^;&|\n]*\b(subtree|lfs)\b[^;&|\n]*\bpush\b/.test(cmd)
   || /\balias\.[\w-]+[\s=]+!?(git\s+)?push\b/.test(cmd) || (/\balias\s+[\w-]+=[^;&|\n]*\bgit\b/.test(cmd) && /\bpush\b/.test(cmd)) || (/\bpush\b/.test(cmd) && (/\$\{?\w|\beval\b/.test(cmd) || /\bxargs\b[^;&|\n]*\bgit\b/.test(cmd)) && /\bgit\b/.test(cmd));
+// A JavaScript array call (out.push(x)) isn't an upload, but its name beside git and a $ read as one. That name is blanked
+// for the upload check only, and only in JavaScript the command writes or runs: a plain heredoc into a script or page file or into
+// node, and node -e '...'. Everything else, and every other use of the word in there ('git push', ['push']), reads as before.
+// A git library's own call (simpleGit().push()) is an upload, so nothing is blanked beside one: a known library's name, git in what
+// is imported or where from (a helper's repo.push()), or a chain that starts at a git object (git.add('.').commit('x').push()).
+const GIT_LIB = /simple-?git|isomorphic-git|nodegit|es-git|npmcli\/git|\bgit\w*\s*(?:\([^()]*\)\s*)?\??\.\s*push\b/i;
+const GIT_IMPORT = /\b(?:import|require|from)\b[\s(]{0,20}(?:["'`][^"'`\n]{0,300}?|[^;"'`]{0,300}?)(?:(?<![a-z])git|Git)|(?:\bgit|Git)[\w$]*[^;"'`\n=]{0,300}=\s{0,20}(?:await\s{1,20})?(?:import|require)\b/;
+const GIT_NAME = /(?:\bgit|Git)[\w$]*/g;
+const CHAIN = 2000;
+// Past a (...) group, strings skipped; -1 when it doesn't close within reach.
+function pastParens(s, at) {
+  const stop = Math.min(s.length, at + CHAIN);
+  for (let i = at, depth = 0, quote = ''; i < stop; i++) {
+    const c = s[i];
+    if (c === '\\') i++;
+    else if (quote) { if (c === quote) quote = ''; }
+    else if (c === '"' || c === "'" || c === '`') quote = c;
+    else if (c === '(') depth++;
+    else if (c === ')' && !--depth) return i + 1;
+  }
+  return -1;
+}
+function gitChainPushes(s) {
+  const step = /\s{0,200}(?:(\()|\??\.\s{0,200}([\w$]+))/y;
+  for (const m of s.matchAll(GIT_NAME)) {
+    for (let at = m.index + m[0].length, end = at + CHAIN; ;) {
+      step.lastIndex = at;
+      const n = step.exec(s);
+      if (!n) break;
+      if (n[2] === 'push') return true;
+      at = n[1] ? pastParens(s, step.lastIndex - 1) : step.lastIndex;
+      if (at < 0 || at > end) return true; // too long to follow: treated as an upload
+    }
+  }
+  return false;
+}
+const JS_CALL = /(?<=[\w$)\]}]\s*\??\.)push(?=\s*\()/g;
+const JS_SINK = /(?:>>?\s*["']?[^\s"';&|<>()`]+\.(?:[cm]?[jt]sx?|html?)["']?|(?:^|[\s;&|])node(?:\s+-[\w=-]*)*)\s*$/;
+const JS_EVAL = /((?:^|[\s;&|(])node(?:\s+--?[\w=-]+)*?\s+(?:-e|-p|-pe|--eval|--print)[\s=]+)('[^']*'|"(?:[^"\\]|\\.)*")/g;
+// Where the shell itself runs or rewrites the text (an end word without quotes, node -e "..."), it isn't only JavaScript.
+const SHELL_RUNS = /`|\$[({[]/;
+const blankCalls = (js) => js.replace(JS_CALL, 'add');
+// The end word of a heredoc whose body is JavaScript (`cat > x.mjs <<E`, `cat <<E > x.mjs`, `node - <<E`), else null. A body that is
+// piped or substituted on (`<<E | sh`, `$(cat <<E`) is not: the shell may run what comes out.
+function jsHeredoc(line) {
+  const at = line.indexOf('<<');
+  if (at < 0 || line.length > 2000 || line.indexOf('<<', at + 2) >= 0) return null;
+  const m = /^<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|([\w.-]+))(.*)$/.exec(line.slice(at)), before = line.slice(0, at);
+  if (!m || /`|\$\(/.test(line) || /\|/.test(m[5]) || !(JS_SINK.test(before) || (/^\s*>/.test(m[5]) && JS_SINK.test(m[5])))) return null;
+  return { tabs: !!m[1], end: m[2] ?? m[3] ?? m[4], shell: !!m[4] };
+}
+export function withoutArrayCalls(raw) {
+  raw = String(raw);
+  if (GIT_LIB.test(raw) || GIT_IMPORT.test(raw) || gitChainPushes(raw)) return raw;
+  const lines = raw.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const h = jsHeredoc(lines[i]);
+    if (!h) continue;
+    let j = i + 1;
+    while (j < lines.length && (h.tabs ? lines[j].replace(/^\t+/, '') : lines[j]) !== h.end) j++;
+    if (j === lines.length) break; // no end word: nothing after here is known to be a body
+    if (h.shell && SHELL_RUNS.test(lines.slice(i + 1, j).join('\n'))) return raw;
+    for (let k = i + 1; k < j; k++) lines[k] = blankCalls(lines[k]);
+    i = j;
+  }
+  return lines.join('\n').replace(JS_EVAL, (m, run, code) => (code[0] === '"' && SHELL_RUNS.test(code) ? m : run + blankCalls(code)));
+}
 // Recursive reads and copies (grep -r, rg, find, cp -r, tar, du, ls -R, rsync -a, zip -r, tree) rooted at home or above reach
 // every fenced folder at once. Each simple command is checked from the folder it runs in, following cd and env -C; no path means that folder.
 const RECURSE = { grep: /^-[a-zA-Z]*[rR]|^--(dereference-)?recursive$/, cp: /^-[a-zA-Z]*[rRa]|^--(recursive|archive)$/, ls: /^-[a-zA-Z]*R|^--recursive$/,
@@ -490,13 +557,17 @@ function aliasPushes(cmd, dirs) {
   }
   return false;
 }
+function uploads(raw, dirs) {
+  const text = withoutArrayCalls(raw), bare = unquote(text);
+  return pushes(bare) || pushesInside(text) || wrapsGit(text) || aliasPushes(bare, dirs);
+}
 export function commandReason(cmd, cwd = process.cwd(), home = os.homedir()) {
   if (String(cmd).length > MAX_COMMAND) return REASONS.long;
   if (bigBrace(cmd)) return REASONS.word;
   if (fencedCommand(cmd, cwd, home)) return REASONS.dirs;
   const raw = cmd; cmd = unquote(cmd);
   if (mentionsSsh(cmd, home) || (startsHome(cmd, cwd, home) && /(^|[\s=;&|(`])\.ssh\b/i.test(cmd)) || relReason(cmd, cwd, home) === REASONS.ssh) return REASONS.ssh;
-  return treeReason(cmd, cwd, home) || (pushes(cmd) || pushesInside(raw) || wrapsGit(raw) || aliasPushes(cmd, cdDirs(cmd, cwd, home)) ? REASONS.push : '') || ownedWrite(cmd) || hookSkipReason(raw, cdDirs(cmd, cwd, home));
+  return treeReason(cmd, cwd, home) || (uploads(raw, cdDirs(cmd, cwd, home)) ? REASONS.push : '') || ownedWrite(cmd) || hookSkipReason(raw, cdDirs(cmd, cwd, home));
 }
 
 // Private data (config privateDirs, privateTools, privateRemote): folders, tools and remote machines only Claude squiggles may

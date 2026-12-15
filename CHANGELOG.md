@@ -286,6 +286,8 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- The push fence no longer refuses a script for a JavaScript array call (`out.push(x)`) beside git text. Real uploads, a git library's included, stay refused.
+- Goal repos given as one quoted argument (`goal repos <id> "~/a ~/b"`) are saved as separate repos.
 - WAITING on a pending ask, an open pick or a wait that ended mid-turn no longer shows as blocked; a background run lost when its process exits leaves the squiggle idle, not blocked.
 - Chat's empty composer stays one line however long its placeholder is.
 - A missing provider CLI (codex, pi, cursor-agent) fails that squiggle's turn with a "could not start" log instead of crashing the room. CLIs are looked up on PATH, then in ~/.local/bin, /opt/homebrew/bin and /usr/local/bin, so a login item with a short PATH still finds them.

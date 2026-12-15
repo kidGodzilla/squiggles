@@ -43,3 +43,19 @@ test('goal edit refuses a bare field word as the title', () => {
   assert.equal(b.goalOp({ op: 'edit', id: g.id, title: 'Title fixes' }).title, 'Title fixes');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('goal repos: a space- or comma-joined entry is saved as separate repos', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'goals-'));
+  const b = createBoard(dir, () => {});
+  const three = ['~/one', '~/two', '~/three'];
+  for (const repos of [three, ['~/one ~/two ~/three'], ['~/one, ~/two', ' ~/three '], '~/one ~/two,~/three']) {
+    const g = b.goalOp({ op: 'add', title: 'Add', tier: 'active', repos });
+    assert.deepEqual(b.goals().active.find((x) => x.id === g.id).repos, three);
+    const e = b.goalOp({ op: 'add', title: 'Edit', tier: 'active' });
+    assert.equal(e.repos, undefined);
+    assert.deepEqual(b.goalOp({ op: 'edit', id: e.id, repos }).repos, three);
+    assert.equal(b.goalOp({ op: 'edit', id: e.id, repos: [' '] }).repos, undefined);
+  }
+  assert.equal(b.goalOp({ op: 'add', title: 'Blank', tier: 'active', repos: [' '] }).repos, undefined);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

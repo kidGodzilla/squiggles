@@ -227,9 +227,11 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
     for (const t of TIERS) { const i = g[t].findIndex((x) => x.id === id); if (i >= 0) return { tier: t, i, goal: g[t][i] }; }
     throw new Error(`no goal ${id}`);
   }
+  // One entry per repo: a quoted 'goal repos <id> "~/a ~/b"' is two repos, not one path.
+  const repoList = (v) => [v ?? []].flat().flatMap((r) => String(r).split(/[\s,]+/)).filter(Boolean);
   const GOAL_FIELDS = ['title', 'owner', 'note', 'repos', 'merge', 'kind', 'due', 'tier'];
   function goalOp({ op, id, title, tier, owner, note, index, repos, merge, kind, due }) {
-    const g = goals();
+    const g = goals(), list = repoList(repos);
     // An area is an ongoing responsibility with no finish line; a goal finishes.
     if (kind !== undefined && !['goal', 'area'].includes(kind)) throw new Error('kind must be goal or area');
     if (merge !== undefined && !MERGE.includes(merge)) throw new Error(`merge must be one of ${MERGE.join(', ')}`);
@@ -238,7 +240,7 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
     if (due && !(/^\d{4}-\d{2}-\d{2}$/.test(due) && !isNaN(Date.parse(due)) && new Date(due).toISOString().slice(0, 10) === due)) throw new Error('due must be YYYY-MM-DD or clear');
     if (op === 'add') {
       if (!title) throw new Error('a goal needs a title');
-      const goal = { id: slug(id || title), title, last_confirmed: today(), ...(owner ? { owner } : {}), ...(note ? { note } : {}), ...(repos?.length ? { repos } : {}), merge: merge || 'gated' };
+      const goal = { id: slug(id || title), title, last_confirmed: today(), ...(owner ? { owner } : {}), ...(note ? { note } : {}), ...(list.length ? { repos: list } : {}), merge: merge || 'gated' };
       if (TIERS.some((t) => g[t].some((x) => x.id === goal.id))) goal.id += '-' + Date.now().toString(36).slice(-3);
       g[TIERS.includes(tier) ? tier : 'active'].push(goal); saveGoals(g); return goal;
     }
@@ -258,7 +260,7 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
       }
       if (owner !== undefined) { if (owner) f.goal.owner = owner; else delete f.goal.owner; }
       if (note !== undefined) { if (note) f.goal.note = note; else delete f.goal.note; }
-      if (repos !== undefined) { const r = (Array.isArray(repos) ? repos : String(repos).split(/[\s,]+/)).filter(Boolean); if (r.length) f.goal.repos = r; else delete f.goal.repos; }
+      if (repos !== undefined) { if (list.length) f.goal.repos = list; else delete f.goal.repos; }
       if (merge !== undefined) f.goal.merge = merge;
       if (kind !== undefined) { if (kind === 'area') f.goal.kind = 'area'; else delete f.goal.kind; }
       if (due !== undefined) { if (due) f.goal.due = due; else delete f.goal.due; }
