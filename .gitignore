@@ -16,5 +16,6 @@ bin/CalendarReader.app/
 .head.*
 bin/screen-reader
 bin/ScreenReader.app/
+bin/.build-*/
 bin/annotate
 chat-lists.json

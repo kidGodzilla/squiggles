@@ -7,6 +7,8 @@
 // Grants survive rebuilds: an ad-hoc signature's designated requirement is its cdhash, so every rebuild lost Screen Recording.
 // signIdentity() picks a team certificate (the requirement becomes bundle id + team), and the bundle's Info.plist carries a hash
 // of source, plist and identity, so a checkout that only touches mtimes rebuilds nothing.
+// A rebuild is compiled and signed in a temp folder and swapped in whole: a refused signing key leaves the last good app alone
+// and the next launch tries again.
 import { execFileSync, execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -29,6 +31,13 @@ export function signIdentity() {
   return identity;
 }
 
+function sign(id, app, label) {
+  try { execFileSync('codesign', ['--force', '--timestamp=none', '--sign', id, app], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) {
+    const why = String(e.stderr || e.message).trim().split('\n').pop().replace(`${app}: `, '');
+    throw Object.assign(new Error(`macOS didn't sign ${label} with ${id === '-' ? 'an ad-hoc signature' : id} (${why}). Unlock this Mac and its login keychain, allow codesign if macOS asks, then try again. Or set SQUIGGLES_SIGN_IDENTITY=- to sign without a certificate; macOS then asks for its permissions again after each rebuild.`), { code: 'SIGN_REFUSED' });
+  }
+}
+
 export function macHelper(name, appName, label, dir = BIN, o = {}) {
   const src = path.join(dir, `${name}.swift`), plist = path.join(dir, `${name}.plist`), app = path.join(dir, `${appName}.app`), exe = `${app}/Contents/MacOS/${name}`;
   const extra = Object.entries(o.info || {}).map(([k, v]) => `<key>${k}</key><string>${String(v).replace(/[<>&]/g, '')}</string>`).join('');
@@ -39,10 +48,15 @@ export function macHelper(name, appName, label, dir = BIN, o = {}) {
   // A bundle from before build keys keeps the old mtime rule until its first real rebuild, so this change itself drops no grant.
   const stale = !fs.existsSync(exe) || (was.includes('SquigglesBuildKey') ? was !== info : was !== base || fs.statSync(exe).mtimeMs < Math.max(fs.statSync(src).mtimeMs, fs.statSync(plist).mtimeMs));
   if (stale) {
-    fs.mkdirSync(app + '/Contents/MacOS', { recursive: true });
-    fs.writeFileSync(app + '/Contents/Info.plist', info);
-    execFileSync('swiftc', ['-O', src, '-o', exe], { stdio: 'inherit' });
-    execFileSync('codesign', ['--force', '--timestamp=none', '--sign', id, app], { stdio: 'inherit' });
+    const tmp = fs.mkdtempSync(path.join(dir, '.build-')), next = path.join(tmp, `${appName}.app`);
+    try {
+      fs.mkdirSync(next + '/Contents/MacOS', { recursive: true });
+      fs.writeFileSync(next + '/Contents/Info.plist', info);
+      execFileSync('swiftc', ['-O', src, '-o', `${next}/Contents/MacOS/${name}`], { stdio: 'inherit' });
+      sign(id, next, label);
+      fs.rmSync(app, { recursive: true, force: true });
+      fs.renameSync(next, app);
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
     execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-f', app]); // else the first open after a rebuild fails
   }
   return async (argv) => {

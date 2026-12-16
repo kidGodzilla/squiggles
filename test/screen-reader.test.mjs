@@ -53,7 +53,7 @@ test('the reader route serves this Mac only, and Claude squiggles only', () => {
 });
 
 const mac = process.platform === 'darwin' && (() => { try { execFileSync('which', ['swiftc'], { stdio: 'ignore' }); return true; } catch { return false; } })();
-test('the built helper refuses a launch without the server\'s token and captures nothing', { skip: !mac && 'needs macOS and swiftc', timeout: 300000 }, async () => {
+test('the built helper refuses a launch without the server\'s token and captures nothing', { skip: !mac && 'needs macOS and swiftc', timeout: 300000 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reader-')), bin = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'bin');
   fs.copyFileSync(path.join(bin, 'screen-reader.swift'), path.join(dir, 'screen-reader.swift'));
   fs.writeFileSync(path.join(dir, 'screen-reader.plist'), fs.readFileSync(path.join(bin, 'screen-reader.plist'), 'utf8').replace('com.squiggles.screen-reader', 'com.squiggles.screen-reader-test'));
@@ -69,7 +69,7 @@ test('the built helper refuses a launch without the server\'s token and captures
   const port = srv.address().port;
   after(() => { srv.close(); try { execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', path.join(dir, 'ScreenReader.app')]); } catch {} fs.rmSync(dir, { recursive: true, force: true }); });
   reader = screenReader({ port, dir });
-  await reader.run(['status']); // builds it; status needs no token
+  try { await reader.run(['status']); } catch (e) { if (e.code === 'SIGN_REFUSED') return t.skip(e.message); throw e; } // builds it; status needs no token
   const png = path.join(dir, 'shot.png'), refused = /Only the room server starts the screen reader/;
   const bare = macHelper('screen-reader', 'ScreenReader', 'the screen reader', dir, { info: { RoomPort: String(port) } });
   await assert.rejects(bare(['capture', '--display', png]), refused, 'no token');
