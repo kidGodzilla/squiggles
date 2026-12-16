@@ -1,7 +1,7 @@
 // The Needs you list keeps only what waits on the user.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { needsList, describeNeeds, alertWake, aboutText, findAbout } from '../needs.mjs';
+import { needsList, describeNeeds, alertWake, aboutText, findAbout, stepDone } from '../needs.mjs';
 
 test('needs: asks, open picks, shipped merges, blocked squiggles', () => {
   const l = needsList({
@@ -62,4 +62,33 @@ test('findAbout finds a Review item or a task, and aboutText opens the message w
   assert.equal(findAbout('x1', { needs }), null);
   assert.equal(aboutText({ kind: 'blocked', id: 'ops', text: 'Need a key' }), 'About your blocked status (Need a key): ');
   assert.equal(aboutText({ kind: 'ask', id: 'a1', text: 'x'.repeat(200) }).length, 'About a1 (): '.length + 90);
+});
+
+const steps = () => [
+  { id: 't1', owner: 'ops', title: 'Back up the databases', goal: 'g1', status: 'waiting', needs: [{ t: 'Run `backup.sh`', who: 'owner' }, { t: 'Make a key', who: 'owner', more: '1. Open the page\n2. Press Create' }, { t: 'old', who: 'owner', done: true }, { t: 'Build the app', who: 'ada' }] },
+  { id: 't2', owner: 'ada', title: 'Share links', ask: 'Turn on sharing for readers', status: 'waiting', after: [{ t: 'Untagged job' }] },
+  { id: 't3', owner: 'lead', title: 'Parked', goal: 'g2', status: 'waiting', needs: [{ t: 'Never shown', who: 'owner' }] },
+  ...['review', 'done', 'doing', 'todo'].map((status) => ({ id: `t-${status}`, owner: 'ops', title: status, status, needs: [{ t: 'x', who: 'owner' }], after: [{ t: 'y', who: 'owner' }] })),
+];
+test("needs: the user's open steps on waiting tasks, held goals silent", () => {
+  const l = needsList({ tasks: steps(), holds: ['g2'] });
+  assert.deepEqual(l.map((n) => `${n.kind}:${n.id}:${n.list}:${n.n}`), ['step:t1:needs:1', 'step:t1:needs:2', 'step:t2:after:1']);
+  assert.deepEqual(l.map((n) => n.ask), ['Back up the databases', 'Back up the databases', 'Turn on sharing for readers']);
+  assert.equal(l[0].more, undefined);
+  const out = describeNeeds(l);
+  assert.match(out, /Step {2}t1 {2}ops {2}Make a key\n {2}for: Back up the databases\n {2}full steps:\n {4}1\. Open the page\n {4}2\. Press Create\n {2}when done: task needs t1 done 2/);
+  assert.match(out, /when done: task after t2 done 1/);
+  assert.equal(findAbout('t1', { needs: l, tasks: steps() }).text, 'Back up the databases'); // asking about the task still names the task
+});
+test("stepDone tells the owner when the user's step on a waiting task is done", () => {
+  const [t1] = steps(); t1.needs[0].done = true;
+  const b = { op: 'needs', act: 'done', n: 1 };
+  assert.match(stepDone(b, t1, 'Sam'), /^Sam's step on t1 "Back up the databases" is done: Run `backup\.sh`\nStill open for Sam on it: 1\./);
+  assert.match(stepDone(b, t1), /^The user's step on t1 /);
+  t1.needs[1].done = true;
+  assert.match(stepDone({ ...b, n: '2' }, t1), /Nothing else on it waits on the user\./);
+  assert.equal(stepDone({ ...b, by: 'ops' }, t1), null); // the owner ticked it
+  assert.equal(stepDone({ ...b, n: 4 }, t1), null); // a squiggle's step
+  assert.equal(stepDone({ ...b, act: 'undo' }, t1), null);
+  assert.equal(stepDone(b, { ...t1, status: 'review' }), null);
 });

@@ -1153,6 +1153,7 @@ html[data-theme=clean] .ksel { outline-color: #fff } html[data-theme=clean] .not
 .rvs .picks { max-height: none; margin: 0 } .rvs .pickh { display: none }
 .rvs .ask { margin: 0 0 8px } .rvs .asknote { overflow-wrap: anywhere } /* a long folder path wraps inside the card at 390 */
 .rvb { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line) } .rvb p { flex: 1; margin: 0; overflow-wrap: anywhere }
+.rvfor { color: var(--dim) } .rvdo { font-size: 14px }
 .rvran summary, .rvhost summary, .rvlater summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--dim); padding: 4px 0 }
 .rvhost[open] summary { margin-bottom: 8px }
 /* Review scrolls as one: .rv can't shrink, so a tall card used to squeeze .mq to nothing with no way to reach the branches. */

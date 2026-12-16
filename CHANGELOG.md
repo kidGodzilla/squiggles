@@ -11,6 +11,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - Chat opens a conversation at its first unread line (New), else the newest, and coming back to Chat lands there again.
 - Picks: Later sets a pick aside for 3 hours in one click (`pick later <id> [when]` for 30m, 2h, tonight, tomorrow or HH:MM); it comes back on its own.
 - Review: every item has an Ask <owner> button that opens their 1:1 with the item quoted; `tell <id> --about <pick, ask, watch or task id>` does the same from the terminal.
+- Review: your open steps on waiting tasks show there too, with Done, More and Ask <owner>; `needs` prints them with the full steps. Done wakes the task's owner. Goals on hold stay silent.
 - Merge tab: every open before- and after-merge step has Ask <owner> too. Your steps ask the task's owner; a squiggle's step asks that squiggle.
 - Push to GitHub through the room: `push <repo> [branch]` and the Merge tab's Push button (beside "Not on GitHub yet"). One branch, fast-forward only, GitHub origins only, never main on a repo only gated goals list; no tags, hooks or repo config that could reroute it. Every attempt logs to `runs/pushes.jsonl`. `git push` stays fenced, and the squiggle prompt now says to push through the room.
 - Upload merges: `uploads on` (or Settings, Upload merges) sends a repo's main to GitHub after each merge, in the background and fast-forward only. One that fails waits on the Review tab with its reason and Retry (`merges`, `merge upload <repo>`). Off by default; only you or the lead can turn it on or retry.

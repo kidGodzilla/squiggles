@@ -440,3 +440,22 @@ test('only the owner turns tailnet sharing on, never a terminal or a squiggle', 
   assert.equal((await off.json()).unlock, true);
   assert.equal((await api('/api/share', { on: false }, me)).status, 200, 'the owner turns it off');
 });
+
+test("the user's step on a waiting task is in needs, and its Done wakes the owner once", async () => {
+  const op = async (b) => { const r = await api('/api/tasks', b, me); assert.equal(r.status, 200, await r.clone().text()); return r.json(); };
+  const { id } = await op({ op: 'add', title: 'Rotate the backup key', owner: 'pal' });
+  await op({ op: 'needs', id, act: 'add', text: 'Sam: Run the backup once, about 2 minutes' });
+  const step = async () => (await (await fetch(`${base}/api/needs?merges=0`, { headers: me })).json()).filter((n) => n.kind === 'step' && n.id === id);
+  assert.deepEqual(await step(), [], 'not while its owner still works on it');
+  await op({ op: 'move', id, status: 'waiting', note: 'Sam' });
+  const [x] = await step(); assert.equal(x.n, 1); assert.equal(x.by, 'pal');
+  const heard = () => inbox('pal').split(`step on ${id} `).length - 1;
+  const done = { op: x.list, id, act: 'done', n: x.n };
+  assert.notEqual((await api('/api/tasks', { ...done, step: 'another step' }, me)).status, 200);
+  assert.equal((await step()).length, 1); assert.equal(heard(), 0);
+  await op({ ...done, step: x.text });
+  await until(() => heard() === 1, () => `pal woken: ${log.slice(-400)}`);
+  assert.match(inbox('pal'), /Sam's step on /);
+  assert.deepEqual(await step(), []);
+  await op(done); await sleep(400); assert.equal(heard(), 1, 'ticked twice, woken once');
+});

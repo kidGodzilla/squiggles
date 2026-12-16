@@ -296,7 +296,7 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
     task.repo = repo; task.branch = have?.branch || br; task.worktrees = [...new Set([...(task.worktrees || []), p])]; task.confirmed = today();
     saveTasks(t); return { ...task, path: p, created: !have };
   }
-  function taskOp({ op, id, title, goal, owner, status, note, by, asked, idea, parent, split, titles, branch, act, text, n, who, repo: repoArg, evidence, why, ask, needAsk, bySquiggle, alert, size }) {
+  function taskOp({ op, id, title, goal, owner, status, note, by, asked, idea, parent, split, titles, branch, act, text, n, who, repo: repoArg, evidence, why, ask, needAsk, bySquiggle, alert, size, step }) {
     const t = tasks();
     // Suggestions: a squiggle notices something outside its task and files it for the lead, unowned and off every goal.
     // Similar titles (open or declined) count as the same suggestion. accept turns it into a normal task; decline closes it.
@@ -433,7 +433,7 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
         const m = String(text || '').trim(); if (m.length > 20000) throw new Error('more is 20000 characters at most');
         if (m) list[i].more = m; else delete list[i].more;
       }
-      else if (act === 'done' || act === 'undo') { if (!list[i]) throw new Error(`no ${what} ${n} on ${task.id}`); list[i].done = act === 'done'; }
+      else if (act === 'done' || act === 'undo') { if (!list[i]) throw new Error(`no ${what} ${n} on ${task.id}`); if (step !== undefined && step !== list[i].t) throw new Error(`the steps on ${task.id} changed: look again`); list[i].done = act === 'done'; }
       else if (act === 'drop') { if (!list[i]) throw new Error(`no ${what} ${n} on ${task.id}`); list.splice(i, 1); }
       else if (act === 'clear') list.length = 0;
       else throw new Error(`${op} add|done|undo|drop|tag|more|clear`);

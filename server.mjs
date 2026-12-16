@@ -20,7 +20,7 @@ import { holdGate } from './hold.mjs';
 import { pinsLine } from './pins.mjs';
 import { createAsks, runAsk } from './asks.mjs';
 import { createPicks } from './picks.mjs';
-import { needsList, alertWake } from './needs.mjs';
+import { needsList, alertWake, stepDone } from './needs.mjs';
 import { stuckList, stuckBrief } from './stuck.mjs';
 import { createAttach, isImage } from './attach.mjs';
 import { reportHoldMs, reportsText, reportLines, away } from './focus.mjs';
@@ -1946,7 +1946,11 @@ const server = http.createServer(async (req, res) => {
       if (b.op === 'add') { const c = await callerSquiggle(req), cs = c && loadSquiggle(c); if (cs && !b.asked && R(c).asked?.length) b.asked = R(c).asked[0]; if (cs && !b.asked) b.idea = true; else delete b.idea; if (cs && !cs.lead && !b.asked && trustOf(cs) === 'low') return json(res, { error: `${cs.name}'s trust is Low: suggest it instead` }, 403); if (cs && !cs.lead && trustOf(cs) === 'low' && !askSeen({ claim: b.asked, turn: R(c).asked, seen: R(c).askedBy, leadId: listSquiggles().find((x) => x.lead)?.id, peers: listSquiggles().map((x) => x.id) })) return json(res, { error: `${cs.name}'s trust is Low and ${b.asked} hasn't asked lately: suggest it instead` }, 403); }
       // A squiggle's review needs an ask the user can read cold; the user and the UI aren't held to it.
       b.bySquiggle = b.op === 'move' && !!(await callerSquiggle(req)); b.needAsk = b.bySquiggle && b.status === 'review';
+      const wasDone = b.act === 'done' && !!board.view().find((t) => t.id === b.id)?.[b.op]?.[Number(b.n) - 1]?.done;
       const r = await board.taskOp(b);
+      // The user's step on a waiting task got done: its owner carries on now, not at its next scheduled wake.
+      const did = !wasDone && stepDone({ ...b, by: await callerSquiggle(req) }, r, USER), ow = did && loadSquiggle(r.owner);
+      if (ow && !ow.paused) try { send(r.owner, did, 'harness'); } catch (e) { console.error('step wake', r.id, e.message); }
       if (b.op === 'add' && r.alert === 'serious' && r.owner && loadSquiggle(r.owner) && !loadSquiggle(r.owner).paused) try { send(r.owner, alertWake(r, (r.by && loadSquiggle(r.by)?.name) || r.by, USER), 'harness'); } catch (e) { console.error('alert wake', r.id, e.message); }
       // A new suggestion rides along with the next team report to the lead; it never wakes anyone on its own.
       // A big idea waits for the team's voices and the weekly digest instead.
@@ -2027,7 +2031,7 @@ const server = http.createServer(async (req, res) => {
       } catch (e) { return json(res, { error: e.message }, e.code || 400); }
     }
     if (url.pathname === '/api/stuck' && req.method === 'GET') return json(res, stuckNow());
-    if (url.pathname === '/api/needs' && req.method === 'GET') return json(res, needsList({ asks: asks.list({}), picks: picks.list({}), merges: url.searchParams.get('merges') === '0' ? [] : await board.merges().catch(() => []), squiggles: listSquiggles().map(view), tasks: board.view(), watches: watches.list({}) }));
+    if (url.pathname === '/api/needs' && req.method === 'GET') return json(res, needsList({ asks: asks.list({}), picks: picks.list({}), merges: url.searchParams.get('merges') === '0' ? [] : await board.merges().catch(() => []), squiggles: listSquiggles().map(view), tasks: board.view(), holds: (board.goals().hold || []).map((g) => g.id), watches: watches.list({}) }));
     if (url.pathname === '/api/picks' && req.method === 'GET') return json(res, picks.list({ all: url.searchParams.get('all') === '1', later: url.searchParams.get('later') === '1' }));
     if (url.pathname === '/api/picks' && req.method === 'POST') {
       const b = await body(req, res), who = await callerSquiggle(req), lead = !!(who && loadSquiggle(who)?.lead);

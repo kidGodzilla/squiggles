@@ -67,3 +67,15 @@ test('a step is a job, never an approval: those go to picks', () => {
 test('the squiggle prompt keeps approvals out of the step lists', () => {
   assert.match(fs.readFileSync(new URL('../prompts/squiggle.md', import.meta.url), 'utf8'), /never an approval/);
 });
+
+test('a Done that names its step never ticks another one after the list changed', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'after-'));
+  const b = createBoard(dir, () => {}), t = b.taskOp({ op: 'add', title: 'x' }), list = () => b.tasks().find((y) => y.id === t.id).after;
+  for (const text of ['Run the one-time migration', 'Deploy the API']) b.taskOp({ op: 'after', id: t.id, act: 'add', text });
+  b.taskOp({ op: 'after', id: t.id, act: 'drop', n: '1' });
+  assert.throws(() => b.taskOp({ op: 'after', id: t.id, act: 'done', n: 1, step: 'Run the one-time migration' }), /changed: look again/);
+  assert.equal(list()[0].done, false);
+  b.taskOp({ op: 'after', id: t.id, act: 'done', n: 1, step: 'Deploy the API' });
+  assert.equal(list()[0].done, true);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

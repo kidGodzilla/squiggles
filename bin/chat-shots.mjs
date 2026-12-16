@@ -465,6 +465,17 @@ try {
     await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile }); await ev("setView('merge'), true"); await pause(900); await shot(`${w}-merge-uploads`);
     const u = await ev("(() => { const r = document.querySelector('#mup .mupl.bad'), b = r?.querySelector('button'); return !r ? 'no upload row' : !/site-repo.*not on GitHub: main on GitHub has commits/.test(r.textContent) ? r.textContent : b?.textContent !== 'Retry' ? 'no Retry' : r.getBoundingClientRect().right > innerWidth || document.documentElement.scrollWidth > innerWidth ? 'cut off' : '' })()"); okEmpty(u, `${w}: Review tab lists a failed upload with Retry`);
   }
+  // The user's step on a waiting task is a Review card: what it's for, the step, More, Done.
+  const taskOp = (b) => fetch(`${base}/api/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json());
+  await taskOp({ op: 'needs', id: 't1', act: 'add', text: 'owner: Make the key with `demo keys create`, about 2 minutes' }); await taskOp({ op: 'needs', id: 't1', act: 'more', n: 1, text: '1. Open the demo page\n2. Press Create' }); const st = await taskOp({ op: 'move', id: 't1', status: 'waiting', note: 'the key' }); okEmpty(st.error || '', 'a waiting task has a step for the user');
+  for (const [w, h, mobile] of [[390, 844, true], [1440, 900, false]]) {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile }); await ev("setView('merge'), loadBlocked(), true"); await pause(900); await ev("document.querySelector('#rv [data-sd]')?.scrollIntoView({ block: 'center' }), true"); await shot(`${w}-review-step`);
+    okEmpty(await ev("(() => { const b = document.querySelector('#rv [data-sd]'), c = b?.closest('.ask'); return !c ? 'no step card' : !/Bo needs you to do this t1.*Draft the pricing page.*Make the key with demo keys create/s.test(c.textContent.replace(/\\s+/g, ' ')) ? c.textContent : !/1 step for you/.test(document.querySelector('#rv').textContent) ? 'no count' : !c.querySelector('[data-about][data-to=bo]') ? 'no Ask' : c.getBoundingClientRect().right > innerWidth || document.documentElement.scrollWidth > innerWidth ? 'cut off' : '' })()"), `${w}: Review shows a step on a waiting task with Done and Ask`);
+  }
+  await ev("document.querySelector('#rv [data-more]').click(), true"); await pause(400); await shot('1440-review-step-more');
+  ok(await ev("[...document.querySelectorAll('.mdfull')].some((e) => /Open the demo page/.test(e.textContent))"), 'More opens the full steps'); await ev("closePop(), true"); await pause(200);
+  await ev("document.querySelector('#rv [data-sd]').click(), true"); await pause(900);
+  ok(await ev("!document.querySelector('#rv [data-sd]')") && (await fetch(`${base}/api/board`).then((r) => r.json())).tasks.find((t) => t.id === 't1').needs[0].done === true, 'Done ticks the step and the card goes');
   // A passcode, skipped by this computer's browser: the page opens, and Retry still asks for it.
   const passOp = (b) => fetch(`${base}/api/passcode`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json());
   await passOp({ op: 'set', code: 'shots-code-4321' }); const skips = await passOp({ op: 'local', on: true, old: 'shots-code-4321' }); okEmpty(skips.error || '', 'a passcode is set and this browser skips it');
