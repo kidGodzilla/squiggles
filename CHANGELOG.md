@@ -288,6 +288,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- A Homebrew Node upgrade under a running server no longer makes every squiggle's commands and commits refuse: the guards and the commit check move to Homebrew's current Node. With no working Node they still refuse.
 - A screen or calendar helper whose signing key macOS refuses (a locked keychain, say) tells you how to fix it and keeps the last good build; the next launch signs again. It used to leave a badly signed app behind that never rebuilt.
 - The push fence no longer refuses a script for a JavaScript array call (`out.push(x)`) beside git text. Real uploads, a git library's included, stay refused.
 - Goal repos given as one quoted argument (`goal repos <id> "~/a ~/b"`) are saved as separate repos.

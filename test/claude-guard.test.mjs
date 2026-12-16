@@ -42,7 +42,8 @@ test('claude guard: merged into own settings; the hook script blocks with exit 2
   assert.equal(run(JSON.stringify(ev('Bash', { command: 'ls' }))), 0);
   assert.equal(run('not json'), 2);
   // A guard that can't even start blocks too: Claude treats any exit but 2 as allow.
-  try { execFileSync(HOOK_CMD, { input: '{}', stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, AGENTS_NODE: '/nonexistent/node' } }); assert.fail('allowed'); } catch (e) { assert.equal(e.status, 2); assert.match(String(e.stderr), /refused/); }
+  // A missing Node is guard-node-upgrade.test.mjs: another Node answers then. This one starts and fails.
+  try { execFileSync(HOOK_CMD, { input: '{}', stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, AGENTS_NODE: '/usr/bin/false' } }); assert.fail('allowed'); } catch (e) { assert.equal(e.status, 2); assert.match(String(e.stderr), /refused/); }
   fs.rmSync(W, { recursive: true, force: true });
 });
 

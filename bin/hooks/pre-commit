@@ -1,4 +1,6 @@
 #!/bin/sh
 # Squiggles commit only their own work in a shared checkout. The Owner is never checked.
 [ -z "$AGENTS_ID" ] && exit 0
-exec "${AGENTS_NODE:-node}" "$(dirname "$0")/../../commit-guard.mjs"
+d="$(dirname "$0")/../.."
+n="$(sh "$d/bin/node-path.sh" 2>/dev/null)" || n="${AGENTS_NODE:-node}" # none works: exec fails, and so does the commit
+exec "$n" "$d/commit-guard.mjs"

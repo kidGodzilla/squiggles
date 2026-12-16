@@ -12,7 +12,13 @@ r="$(dirname "$b")"
 # Read once, so the committed guard can get the same call. Hosts write it and close; one that holds stdin open gets 5 s.
 if [ -x /usr/bin/perl ]; then in="$(/usr/bin/perl -e 'alarm 5; exec @ARGV' cat)"; else in="$(cat)"; fi
 run() { if [ -x /usr/bin/perl ] && [ -f "$b/guard-wall.pl" ]; then printf '%s\n' "$in" | /usr/bin/perl "$b/guard-wall.pl" "$n" "$1"; else printf '%s\n' "$in" | "$n" "$1"; fi; }
-{ e="$(run "$1" 2>&1 1>&3 3>&-)"; c=$?; } 3>&1
+go() { { e="$(run "$1" 2>&1 1>&3 3>&-)"; c=$?; } 3>&1; }
+go "$1"
+# 126, 127 and 134 (a missing library) can mean this Node is gone: a Homebrew upgrade under a running server. When
+# another Node starts, the same guard answers on it; when none does, or this one was fine, the failure stands and refuses.
+case "$c" in
+  126|127|134) m="$(sh "$b/node-path.sh")" && [ -n "$m" ] && [ "$m" != "$n" ] && { n="$m"; go "$1"; } ;;
+esac
 case "$c:$e" in
   1:*|2:*'guard could not read the tool call'*)
     h="$(git -C "$r" show HEAD:bin/guard-head.mjs 2>/dev/null | "$n" --input-type=module - "$r" "$1")" && [ -f "$h" ] && { run "$h"; exit $?; } ;;
