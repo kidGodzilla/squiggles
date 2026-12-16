@@ -58,6 +58,13 @@ export function sender({ caller = '', page = false, human, people = [] } = {}) {
   return people.some((h) => h.id === human) ? { from: 'owner', human } : { from: 'owner' };
 }
 
+// Who a sign-off is from: what sender found, never the name in the request. Nobody outside a squiggle's turn signs as one, the lead included.
+export function shipBy({ from, human, claimed = '', squiggle = () => false }) {
+  if (from !== 'owner' && from !== 'terminal') return { by: from };
+  if (claimed && squiggle(claimed)) return { status: 403, error: `A sign-off as ${claimed} has to come from that squiggle's own turn` };
+  return { by: human || from };
+}
+
 // Who asked for this turn. A squiggle can't ask itself and an unknown caller can't ask at all: askers lift the Low trust
 // refusal and allow charter edits. A relayed @mention names its own asker.
 export const askerOf = (from, human, id) => (['harness', 'terminal', 'mention', id].includes(from) ? '' : from === 'owner' ? human || 'owner' : from);

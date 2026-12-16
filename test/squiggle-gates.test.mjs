@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { sender, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, humansRefusal, roomRefusal, peersRefusal, goalsRefusal, squiggleRefusal, peerRefusal } from '../gates.mjs';
+import { sender, shipBy, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, humansRefusal, roomRefusal, peersRefusal, goalsRefusal, squiggleRefusal, peerRefusal } from '../gates.mjs';
 import { firstFile, isBrowserFile, browserSignature, signedBy } from '../caller.mjs';
 import { makePasscode } from '../passcode.mjs';
 
@@ -436,3 +436,12 @@ test('a watch files plain alert notes while a squiggle is Low, and nothing else'
 });
 
 test('the CLI offers the code for note writes', () => assert.match(src('bin/agents.mjs'), /const UNLOCKS = .*\|tasks\)/));
+
+test('a sign-off is from whoever sent it, never the name in the request', () => {
+  const squiggle = (id) => ['lead', 'ux', 'kit'].includes(id);
+  assert.deepEqual(shipBy({ from: 'kit', claimed: 'ux', squiggle }), { by: 'kit' });
+  for (const from of ['terminal', 'owner']) for (const claimed of ['ux', 'lead']) assert.equal(shipBy({ from, claimed, squiggle }).status, 403);
+  assert.deepEqual(shipBy({ from: 'terminal', claimed: 'someone', squiggle }), { by: 'terminal' });
+  assert.deepEqual(shipBy({ from: 'owner', squiggle }), { by: 'owner' });
+  assert.deepEqual(shipBy({ from: 'owner', human: 'pat', squiggle }), { by: 'pat' });
+});

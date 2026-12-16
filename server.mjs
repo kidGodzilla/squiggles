@@ -29,7 +29,7 @@ import { reportHoldMs, reportsText, reportLines, away } from './focus.mjs';
 import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
 import { HOME_FENCE } from './fence.mjs';
-import { sender, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
+import { sender, shipBy, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
 import { createUploads } from './uploads.mjs';
 import { MAIN, createPush, jsonlLog, Refused as PushRefused } from './push.mjs';
 import { wantsPrecheck, precheckPrompt, runPrecheck, PRECHECK_MODEL } from './precheck.mjs';
@@ -1973,6 +1973,7 @@ const server = http.createServer(async (req, res) => {
       if (b.op === 'add') { const c = await callerSquiggle(req), cs = c && loadSquiggle(c); if (cs && !b.asked && R(c).asked?.length) b.asked = R(c).asked[0]; if (cs && !b.asked) b.idea = true; else delete b.idea; if (cs && !cs.lead && !b.asked && trustOf(cs) === 'low') return json(res, { error: `${cs.name}'s trust is Low: suggest it instead` }, 403); if (cs && !cs.lead && trustOf(cs) === 'low' && !askSeen({ claim: b.asked, turn: R(c).asked, seen: R(c).askedBy, leadId: listSquiggles().find((x) => x.lead)?.id, peers: listSquiggles().map((x) => x.id) })) return json(res, { error: `${cs.name}'s trust is Low and ${b.asked} hasn't asked lately: suggest it instead` }, 403); }
       // A squiggle's review needs an ask the user can read cold; the user and the UI aren't held to it.
       b.bySquiggle = b.op === 'move' && !!(await callerSquiggle(req)); b.needAsk = b.bySquiggle && b.status === 'review';
+      if (b.op === 'ship') { const s = shipBy({ ...await whoSent(req, b.human), claimed: b.by, squiggle: (id) => !!loadSquiggle(id) }); if (s.error) return json(res, { error: s.error }, s.status); b.by = s.by; }
       const wasDone = b.act === 'done' && !!board.view().find((t) => t.id === b.id)?.[b.op]?.[Number(b.n) - 1]?.done;
       // A squiggle's note blocked on a teammate waits on them and asks them now; naming nobody, the lead hears.
       const bc = b.bySquiggle && b.status === 'blocked' && b.note && !namesUser(b.note, CONFIG.userName) && !forReview(b.note) && loadSquiggle(await callerSquiggle(req));
