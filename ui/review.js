@@ -1,7 +1,7 @@
-// Review: picks, asks, watches and blocked squiggles live at the top of the Review tab (branches below), never in a chat.
+// Review: picks, asks, steps and watches live at the top of the Review tab (branches below), never in a chat.
 // A chat shows one line: how many wait, and a button to Review. Every item names its squiggle (opens the 1:1) and links its task.
 // The user's steps on waiting tasks are here too. CLI: needs, picks, asks, merges; room view review.
-const RV = { blocked: [], alerts: [], watches: [], steps: [] };
+const RV = { alerts: [], watches: [], steps: [] };
 const rvWho = (id) => S.sq[id]?.name || id;
 // What a chat's line counts: the lead's chat counts everything, a 1:1 only what that squiggle filed.
 function rvWaiting(id) {
@@ -26,8 +26,8 @@ function paintWaitBar(cw) {
 const watchEvery = (w) => `every ${Math.round(w.every / 6e4)} min${w.timeout ? `, up to ${Math.round(w.timeout / 6e4) || 1} min a run` : ''}`;
 // Ask <owner>: every Review item opens its filer's chat with the item already in the message box, so the user never
 // copies an id. Same line as aboutText in needs.mjs, which `tell <squiggle> --about <item>` uses.
-function aboutLine(kind, id, text) { let l = String(text || '').split('\n')[0].trim(); if (l.length > 90) l = `${l.slice(0, 89)}…`; return kind === 'blocked' ? `About your blocked status (${l}): ` : `About ${id}${l ? ` (${l})` : ''}: `; }
-const askOwner = (by, kind, id, text) => (S.sq[by] ? `<button class="chip" type="button" data-about="${esc(aboutLine(kind, id, text))}" data-to="${esc(by)}">Ask ${esc(rvWho(by))}</button>` : '');
+function aboutLine(id, text) { let l = String(text || '').split('\n')[0].trim(); if (l.length > 90) l = `${l.slice(0, 89)}…`; return `About ${id}${l ? ` (${l})` : ''}: `; }
+const askOwner = (by, id, text) => (S.sq[by] ? `<button class="chip" type="button" data-about="${esc(aboutLine(id, text))}" data-to="${esc(by)}">Ask ${esc(rvWho(by))}</button>` : '');
 function watchCard(w) {
   const who = esc(rvWho(w.by));
   return `<div class="ask" data-id="${esc(w.id)}">
@@ -35,7 +35,7 @@ function watchCard(w) {
     ${w.why ? `<p class="askwhy">${esc(w.why)}</p>` : ''}
     ${watchBody(w)}
     ${w.runsFor ? `<p class="asknote">Runs for ${esc(w.runsFor)}: output reaches a non-Claude model.</p>` : ''}
-    <div class="askb">${ASK.can.run || ASK.can.local ? `<button class="chip primary" type="button" data-wa="approve" data-w="${esc(w.id)}">Approve</button>` : '<span class="asknote">Approve works only on the computer running the room.</span>'}<button class="chip" type="button" data-wa="drop" data-w="${esc(w.id)}">Drop</button>${askOwner(w.by, 'watch', w.id, w.why || w.cmd)}</div>
+    <div class="askb">${ASK.can.run || ASK.can.local ? `<button class="chip primary" type="button" data-wa="approve" data-w="${esc(w.id)}">Approve</button>` : '<span class="asknote">Approve works only on the computer running the room.</span>'}<button class="chip" type="button" data-wa="drop" data-w="${esc(w.id)}">Drop</button>${askOwner(w.by, w.id, w.why || w.cmd)}</div>
   </div>`;
 }
 // The user's step on a waiting task: what it's for, the step, More with the full steps, and Done. CLI: needs; task needs|after <id> done <n>.
@@ -43,7 +43,7 @@ const stepCard = (x, i) => `<div class="ask" data-id="${esc(x.id)}">
     <div class="askh"><button class="rvwho" type="button" data-one="${esc(x.by)}" title="Open ${esc(rvWho(x.by))}'s 1:1">${esc(rvWho(x.by))}</button> needs you to do this <small>${esc(x.id)}</small></div>
     <p class="askwhy rvfor">${esc(x.ask)}</p>
     <p class="askwhy rvdo">${stepText(x.text)}${stepMore({ t: x.text, more: x.more }, `${x.id}:${x.list === 'needs' ? 'need' : 'after'}:${x.n}`)}</p>
-    <div class="askb"><button class="chip primary" type="button" data-sd="${i}">Done</button>${askOwner(x.by, 'step', `${x.id} step ${x.n}`, x.text.replace(/`/g, ''))}</div>
+    <div class="askb"><button class="chip primary" type="button" data-sd="${i}">Done</button>${askOwner(x.by, `${x.id} step ${x.n}`, x.text.replace(/`/g, ''))}</div>
   </div>`;
 // The step's own words go along, so a list its owner changed meanwhile never ticks the wrong one.
 async function stepDid(b) {
@@ -56,21 +56,20 @@ async function stepDid(b) {
 }
 function paintReview() {
   const box = $('#rv'); if (!box) return;
-  const p = PICK.list, a = ASK.list, ran = ASK.recent.slice(-5), bl = RV.blocked, al = RV.alerts, wa = RV.watches, st = RV.steps;
+  const p = PICK.list, a = ASK.list, ran = ASK.recent.slice(-5), al = RV.alerts, wa = RV.watches, st = RV.steps;
   const sec = (title, body) => `<section class="rvs"><h3>${title}</h3>${body}</section>`;
-  const row = (by, text, kind, id) => `<div class="rvb"><p><button class="rvwho" type="button" data-one="${esc(by)}" title="Open ${esc(rvWho(by))}'s 1:1">${esc(rvWho(by))}</button>: ${esc(String(text || '').split('\n')[0])}</p>${askOwner(by, kind, id, text) || `<button class="chip" type="button" data-one="${esc(by)}">Open 1:1</button>`}</div>`;
+  const row = (by, text, id) => `<div class="rvb"><p><button class="rvwho" type="button" data-one="${esc(by)}" title="Open ${esc(rvWho(by))}'s 1:1">${esc(rvWho(by))}</button>: ${esc(String(text || '').split('\n')[0])}</p>${askOwner(by, id, text) || `<button class="chip" type="button" data-one="${esc(by)}">Open 1:1</button>`}</div>`;
   // Commands and watches act only on the room's computer: elsewhere they fold to one line, so branches stay in view.
   const cmds = a.length ? sec(`${a.length} command${a.length > 1 ? 's' : ''} to run`, a.map(askCard).join('')) : '';
   const watches = wa.length ? sec(`${wa.length} watch${wa.length > 1 ? 'es' : ''} to approve`, wa.map(watchCard).join('')) : '';
   const counts = [a.length && `${a.length} command${a.length > 1 ? 's' : ''}`, wa.length && `${wa.length} watch${wa.length > 1 ? 'es' : ''}`].filter(Boolean).join(', ');
   // Serious alerts its squiggle hasn't fixed in 2 hours lead the list.
-  const html = (al.length ? sec(`${al.length} serious alert${al.length > 1 ? 's' : ''} open over 2 hours`, al.map((x) => row(x.by, `${x.text} (${x.id})`, 'alert', x.id)).join('')) : '')
+  const html = (al.length ? sec(`${al.length} serious alert${al.length > 1 ? 's' : ''} open over 2 hours`, al.map((x) => row(x.by, `${x.text} (${x.id})`, x.id)).join('')) : '')
     + (p.length ? sec(`${p.length} pick${p.length > 1 ? 's' : ''}`, `<div class="picks">${pickCard(p)}</div>`) : '')
     + (PICK.later.length ? `<details class="rvs rvlater"><summary>${PICK.later.length} pick${PICK.later.length > 1 ? 's' : ''} set for later</summary>${pickLaterList(PICK.later)}</details>` : '')
     + (st.length ? sec(`${st.length} step${st.length > 1 ? 's' : ''} for you`, st.map(stepCard).join('')) : '')
     + (!offHost() ? cmds + watches : counts ? `<details class="rvs rvhost"><summary>${counts} for the computer running the room</summary>${cmds}${watches}</details>` : '')
-    + (bl.length ? sec(`${bl.length} blocked`, bl.map((s) => row(s.id, s.text, 'blocked', s.id)).join('')) : '')
-    + (!al.length && !p.length && !a.length && !wa.length && !st.length && !bl.length ? '<p class="rvnone">No alerts, picks, steps, asks, watches or blocked squiggles.</p>' : '')
+    + (!al.length && !p.length && !a.length && !wa.length && !st.length ? '<p class="rvnone">No alerts, picks, steps, asks or watches.</p>' : '')
     + (ran.length ? `<details class="rvs rvran"><summary>Ran today (${ran.length})</summary>${ran.map(askDone).join('')}</details>` : '');
   if (box.dataset.html !== html) { const open = ['.rvran', '.rvhost', '.rvlater'].filter((s) => box.querySelector(s)?.open); box.innerHTML = html; box.dataset.html = html; open.forEach((s) => { const d = box.querySelector(s); if (d) d.open = true; }); window.linkTasks?.(box); }
   const n = al.length + p.length + a.length + wa.length + st.length;
@@ -83,7 +82,7 @@ let blockedBusy = false;
 async function loadBlocked() {
   if (blockedBusy) return; blockedBusy = true;
   const l = await api('/needs?merges=0').catch(() => null); blockedBusy = false; if (!Array.isArray(l)) return;
-  RV.blocked = l.filter((n) => n.kind === 'blocked'); RV.alerts = l.filter((n) => n.kind === 'alert'); RV.watches = l.filter((n) => n.kind === 'watch'); RV.steps = l.filter((n) => n.kind === 'step'); paintApprovals();
+  RV.alerts = l.filter((n) => n.kind === 'alert'); RV.watches = l.filter((n) => n.kind === 'watch'); RV.steps = l.filter((n) => n.kind === 'step'); paintApprovals();
 }
 // Same approve and drop calls as the Team card; the server re-checks the hash this card showed.
 async function watchAct(b) {

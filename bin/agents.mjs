@@ -196,7 +196,7 @@ const cmds = {
     const l = await call(`/asks${a[0] === 'all' ? '?all=1' : ''}`);
     return l.map((x) => `${x.id}  ${x.status}  ${x.by}  ${x.why || ''}\n    cwd ${x.cwd}\n    ${JSON.stringify(x.cmd)}`).join('\n') || (a[0] === 'all' ? 'no asks' : 'no pending asks');
   },
-  // Needs you: asks, picks, shipped merges and blocked squiggles waiting on the user; the phone's Lead chat shows the same list.
+  // Needs you: asks, picks, steps and shipped merges waiting on the user; the phone's Lead chat shows the same list.
   needs: async () => (await import('../needs.mjs')).describeNeeds(await call('/needs')),
   // Waits: waits [all|<id>] | wait add "<what>" --file <path>|--pid <pid> [--host <user@host>] [--every 2m] [--for 4h] [--task <id>] | wait add "<what>" --task <id> --until todo|doing|waiting|blocked|review|done [--for 3d] | wait drop <id>.
   waits: async () => {

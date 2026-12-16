@@ -9,7 +9,7 @@ function pickCard(list) {
         const u = o.image && fileUrl(o.image);
         return `<button class="chip" data-n="${i + 1}" title="${esc(o.label)}">${u ? `<img src="${esc(u)}" alt="" loading="lazy">` : ''}<span>${esc(o.label)}</span></button>`;
       }).join('')}</div>
-      <div class="pickfoot"><button class="picklater" type="button" data-later="" title="Hide it; it comes back in 3 hours">Later</button>${askOwner(p.by, 'pick', p.id, p.question)}</div></div>`).join('')}`;
+      <div class="pickfoot"><button class="picklater" type="button" data-later="" title="Hide it; it comes back in 3 hours">Later</button>${askOwner(p.by, p.id, p.question)}</div></div>`).join('')}`;
 }
 // Set-aside picks: one line each with when it comes back, and Back now.
 const pickLaterList = (list) => list.map((p) => `<div class="pickaway" data-id="${esc(p.id)}"><p><button class="rvwho" type="button" data-one="${esc(p.by)}" title="Open ${esc(pickWho(p.by))}'s 1:1">${esc(pickWho(p.by))}</button>: ${esc(p.question.split('\n')[0])} <small>back ${esc(pickBack(p.later))}</small></p><button class="chip" type="button" data-later="now">Back now</button></div>`).join('');

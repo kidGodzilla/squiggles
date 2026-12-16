@@ -20,7 +20,6 @@
 .crow.on { background: var(--panel2); font-weight: 600 }
 .crow .cn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .crow .cw8 { flex: none; font-size: 13px; color: var(--dim); font-weight: 400 }
-.crow.bad .cw8 { color: var(--red) }
 .crow.mute, .crow.mute .cw8 { color: var(--dim) }
 /* Unread: the name turns semibold with a plain dim count on the right; no pill. */
 .crow.unread .cn { font-weight: 600 }
@@ -103,7 +102,7 @@
 .cst { display: flex; align-items: baseline; gap: 8px; padding: 3px 20px 3px 66px; font-size: 13px; line-height: 1.45; color: var(--dim) }
 .cstw { flex: none; font-weight: 600 }
 .cstn { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--dim) } .cstn b { color: var(--text); font-weight: 600 }
-.s-done { color: var(--ok) } .s-idle { color: var(--dim) } .s-blocked { color: var(--red) } .s-waiting { color: var(--warn) } .s-rethink { color: var(--gold) } .s-working { color: var(--text) }
+.s-done { color: var(--ok) } .s-idle { color: var(--dim) } .s-blocked { color: var(--warn) } .s-waiting { color: var(--warn) } .s-rethink { color: var(--gold) } .s-working { color: var(--text) }
 .cfold > .cmore { margin: 3px 20px 3px 66px; padding: 0; height: 22px; background: none; border: 0; font-size: 13px; color: var(--dim); cursor: pointer }
 .cfold > .cmore:hover { color: var(--text); text-decoration: underline }
 .cskel .cb i { display: block; height: 12px; margin: 6px 0; border-radius: 6px; background: var(--panel2) }

@@ -61,7 +61,6 @@ const AUD = {
   click() { this.hit(3200, 0.08, 0.02); },
   join() { this.tone(523, 0.14, 'triangle', 0.08); this.tone(784, 0.2, 'triangle', 0.08, 0.12); },
   ding() { this.tone(988, 0.5, 'triangle', 0.1); this.tone(1318, 0.5, 'sine', 0.05, 0.02); },
-  alarm() { this.tone(440, 0.25, 'triangle', 0.1); this.tone(370, 0.35, 'triangle', 0.1, 0.18); },
 };
 const STATIONS = [['fip', 'FIP'], ['fipgroove', 'FIP Groove'], ['fipjazz', 'FIP Jazz'], ['fipelectro', 'FIP Electro'], ['fipreggae', 'FIP Reggae'], ['fiprock', 'FIP Rock'], ['fipnouveautes', 'FIP New'], ['fippop', 'FIP Pop']];
 const RADIO = {
@@ -226,19 +225,15 @@ function paintSubs(id) {
 function renderSummary() {
   if (typeof B !== 'undefined' && B.view === 'team') renderTeam();
   const n = {}; for (const id of S.order) { const s = S.sq[id]; const k = s.paused ? 'paused' : statusWord(s) === 'Proactive' ? 'proactive' : s.status || 'idle'; n[k] = (n[k] || 0) + 1; }
-  let parts = [['working', 'working'], ['blocked', 'blocked'], ['rethink', '<i>need a </i>rethink'], ['done', 'done'], ['proactive', 'proactive'], ['paused', 'paused']].filter(([k]) => n[k]);
-  // On a phone, blocked and rethink side by side clip; one "N stuck" pill opens Team.
-  if (n.blocked && n.rethink && matchMedia('(max-width: 760px)').matches) { n.stuck = n.blocked + n.rethink; parts = [['stuck', 'stuck'], ...parts.filter(([k]) => k !== 'blocked' && k !== 'rethink')]; }
+  // Blocked and rethink are the team's to sort out, so the header never counts them.
   $('#moreCount').textContent = `${S.order.length} in the room`;
-  $('#summary').innerHTML = parts.map(([k, w]) => k === 'blocked' || k === 'rethink' || k === 'stuck'
-    ? `<button class="${k}" data-k="${k}" title="Show who">${n[k]} ${w}</button>` : `<span class="${k}">${n[k]} ${w}</span>`).join('');
+  $('#summary').innerHTML = ['working', 'done', 'proactive', 'paused'].filter((k) => n[k]).map((k) => `<span class="${k}">${n[k]} ${k}</span>`).join('');
 }
-// Blocked (or rethink) badge: one squiggle opens its 1:1 with the message in view; several open Team, stuck ones first.
+// `room view blocked|rethink`: one squiggle opens its 1:1 with the message in view; several open Team, those first.
 function openStuck(k = 'blocked') {
-  const ids = S.order.filter((id) => !S.sq[id].paused && (k === 'stuck' ? ['blocked', 'rethink'].includes(S.sq[id].status) : S.sq[id].status === k));
+  const ids = S.order.filter((id) => !S.sq[id].paused && S.sq[id].status === k);
   if (ids.length === 1) oneOnOne(ids[0]); else if (ids.length) setView('team');
 }
-$('#summary').onclick = (e) => { const b = e.target.closest('button[data-k]'); if (b) openStuck(b.dataset.k); };
 function layout() {
   // Tiles stay video-call sized however few there are; the speaker gets a 2×2 spotlight.
   const st = $('#stage'), w = st.clientWidth - 32 || 800;
@@ -625,7 +620,6 @@ if (window.visualViewport) {
 new ResizeObserver(() => document.documentElement.style.setProperty('--hh', $('header').offsetHeight + 'px')).observe($('header'));
 function clearUnread(id) { if (S.unread[id]) { S.unread[id] = 0; paintTile(id); } }
 const PHONE = matchMedia('(max-width: 760px)');
-PHONE.addEventListener('change', () => renderSummary());
 // @mentions: typing @ in a chat offers squiggles and people; a known @name is a chip in the input and in messages.
 const mentionables = () => [
   ...S.order.map((id) => ({ key: /^[\w-]+$/.test(S.sq[id].name) ? S.sq[id].name : id, id, name: S.sq[id].name, role: S.sq[id].lead ? 'Lead' : S.sq[id].role, face: () => avatarSVG(P(id), undefined, 'mn_' + id) })),
@@ -825,7 +819,7 @@ function apply(id, ev, live) {
       paintSubs(id); break;
     case 'say':
       // A presenter is heard in full (their 60-second summary); everyone else by their first sentence or two.
-      if (live && !HANDLED.test(stripStatus(ev.text))) say(id, presenter() === id ? firstSentences(ev.text, 40, 1400) : firstSentences(ev.text, s.lead ? 2 : 1, s.lead ? 260 : 180), { priority: s.lead || presenter() === id, cap: S.forUser[id] || presenter() === id || /^\s*(BLOCKED|RETHINK):/m.test(ev.text) }); break;
+      if (live && !HANDLED.test(stripStatus(ev.text))) say(id, presenter() === id ? firstSentences(ev.text, 40, 1400) : firstSentences(ev.text, s.lead ? 2 : 1, s.lead ? 260 : 180), { priority: s.lead || presenter() === id, cap: S.forUser[id] || presenter() === id }); break;
     case 'screen':
       if (ev.kind === 'off' || ev.gone) delete S.pin[id]; else S.pin[id] = ev;   // gone: content not kept past a restart
       if (!ev.gone && (ev.kind === 'image' || ev.kind === 'url' || ev.kind === 'video')) seen(id, ev.kind === 'image' ? { view: 'image', title: ev.title, imgs: [ev.url] } : { view: ev.kind === 'url' ? 'page' : 'video', title: ev.title, url: ev.url }, ev.ts);
@@ -837,7 +831,6 @@ function apply(id, ev, live) {
     case 'end':
       if (!live || (S.office && !S.officeIds.includes(id))) break;
       if (ev.status === 'done') { const w = ev.proactive?.length ? 'Proactive' : 'Done'; pop(id); AUD.ding(); if (!s.lead) { toast(`${s.name}: ${w.toLowerCase()}`); if (ev.note) say(id, firstSentences(ev.note, 1, 160), { label: w }); } }
-      if (ev.status === 'blocked' || ev.status === 'rethink') { AUD.alarm(); toast(`${s.name} is ${ev.status === 'blocked' ? 'blocked' : 'asking for a rethink'}`); }
       break;
     case 'meta': if (live) refreshMeta(id); break;
     case 'cleared': {

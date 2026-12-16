@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { needsList, describeNeeds, alertWake, aboutText, findAbout, stepDone } from '../needs.mjs';
 
-test('needs: asks, open picks, shipped merges, blocked squiggles', () => {
+test('needs: asks, open picks, shipped merges; never a blocked squiggle', () => {
   const l = needsList({
     asks: [{ id: 'a1', by: 'ops', cmd: 'ls', why: 'check', cwd: '/tmp' }],
     picks: [{ id: 'p1', by: 'ux', question: 'Which?', options: [{ label: 'A' }, { label: 'B' }], status: 'open' }, { id: 'p2', by: 'ux', question: 'Old', options: [], status: 'answered' }],
@@ -16,7 +16,7 @@ test('needs: asks, open picks, shipped merges, blocked squiggles', () => {
     ],
     squiggles: [{ id: 'apps', status: 'blocked', note: 'needs a sign-in' }, { id: 'ops', status: 'blocked', paused: true }, { id: 'ux', status: 'idle' }],
   });
-  assert.deepEqual(l.map((n) => `${n.kind}:${n.id}`), ['ask:a1', 'pick:p1', 'merge:t1', 'blocked:apps']);
+  assert.deepEqual(l.map((n) => `${n.kind}:${n.id}`), ['ask:a1', 'pick:p1', 'merge:t1']);
   assert.deepEqual(l[1].options, ['A', 'B']);
   assert.match(describeNeeds(l), /Merge {2}t1 {2}apps {2}ready {2}\(shipped by ux\)/);
   assert.equal(describeNeeds([]), 'nothing needs you');
@@ -24,14 +24,14 @@ test('needs: asks, open picks, shipped merges, blocked squiggles', () => {
 
 test('needs: a serious alert note open 2 hours leads the list', () => {
   const now = 10 * 3600e3, h = 3600e3;
-  const l = needsList({ now, squiggles: [{ id: 'apps', status: 'blocked', note: 'x' }], tasks: [
+  const l = needsList({ now, tasks: [
     { id: 't1', owner: 'logs', title: 'api 5xx storm', alert: 'serious', alertAt: now - 2 * h, status: 'doing' },
     { id: 't2', owner: 'logs', title: 'fresh', alert: 'serious', alertAt: now - h, status: 'todo' },
     { id: 't3', owner: 'logs', title: 'fixed', alert: 'serious', alertAt: now - 5 * h, status: 'done' },
     { id: 't4', owner: 'logs', title: 'minor', alert: 'normal', alertAt: now - 5 * h, status: 'todo' },
     { id: 't5', owner: 'logs', title: 'plain note', status: 'todo' },
   ] });
-  assert.deepEqual(l.map((n) => `${n.kind}:${n.id}`), ['alert:t1', 'blocked:apps']);
+  assert.deepEqual(l.map((n) => `${n.kind}:${n.id}`), ['alert:t1']);
   assert.match(describeNeeds(l), /^Alert {2}t1 {2}logs {2}api 5xx storm/);
 });
 
@@ -54,13 +54,12 @@ test('needs: a pending watch waits on you, with what the card needs to approve i
 });
 // Ask <owner> and tell --about open the message with the item.
 test('findAbout finds a Review item or a task, and aboutText opens the message with it', () => {
-  const needs = [{ kind: 'pick', id: 'p9', by: 'ux', text: 'Which mock?\nmore' }, { kind: 'blocked', id: 'ops', by: 'ops', text: 'Need a key' }];
+  const needs = [{ kind: 'pick', id: 'p9', by: 'ux', text: 'Which mock?\nmore' }];
   const tasks = [{ id: 't5', owner: 'builder', title: 'Fix the thing' }];
   assert.equal(aboutText(findAbout('p9', { needs, tasks })), 'About p9 (Which mock?): ');
   assert.deepEqual(findAbout('t5', { needs, tasks }), { kind: 'task', id: 't5', by: 'builder', text: 'Fix the thing' });
-  assert.equal(findAbout('ops', { needs, tasks }), null); // a blocked squiggle is not an item id
+  assert.equal(findAbout('ops', { needs, tasks }), null); // a squiggle is not an item id
   assert.equal(findAbout('x1', { needs }), null);
-  assert.equal(aboutText({ kind: 'blocked', id: 'ops', text: 'Need a key' }), 'About your blocked status (Need a key): ');
   assert.equal(aboutText({ kind: 'ask', id: 'a1', text: 'x'.repeat(200) }).length, 'About a1 (): '.length + 90);
 });
 

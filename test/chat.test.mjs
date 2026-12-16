@@ -32,7 +32,7 @@ test('channel list: #team, #lead, goals by due then name; DMs the owner, people 
   assert.deepEqual(c.dms.map((x) => x.id), ['dm:owner', 'dm:ann', 'dm:thomas', 'dm:builder', 'dm:ux', 'dm:apps', 'dm:sec']);
   assert.deepEqual(c.dms.filter((x) => x.kind === 'squiggle').map((x) => x.status), ['blocked', 'working', 'off', 'rethink']);
   assert.equal(c.dms[0].status, undefined); // people show nothing in phase 1
-  assert.deepEqual(c.needs.map((x) => [x.id, x.status]), [['dm:builder', 'blocked'], ['dm:sec', 'rethink']]);
+  assert.deepEqual(c.needs.map((x) => [x.id, x.status]), [['dm:sec', 'rethink']]);
 });
 
 test('channel ids from what people type', () => {
@@ -110,13 +110,13 @@ test('post routing: @named, goal owner, DM, #lead, #team asks first', () => {
   assert.throws(() => route('goal:gone', 'hi', o), /no active goal/);
 });
 
-test('a DM reads oldest first even when the history was written out of order (Iris, t5711)', () => {
+test('a DM reads oldest first even when the history was written out of order', () => {
   const ev = { ux: [{ ts: 300, k: 'user', from: 'owner', text: 'late' }, { ts: 100, k: 'user', from: 'owner', text: 'early' }, { ts: 200, k: 'say', text: 'mid' }] };
   const s = streamFor('dm:ux', { events: (id) => ev[id] || [], goals, tasks, squiggles });
   assert.deepEqual(s.map((m) => m.text), ['early', 'mid', 'late']);
 });
 
-test('a post tagged for another channel mid-turn stays in its own channel (Dex, t5720)', () => {
+test('a post tagged for another channel mid-turn stays in its own channel', () => {
   const g2 = [...goals, { id: 'two', title: 'Two', owner: 'builder' }];
   const ev = { builder: [
     { ts: 1, k: 'user', from: 'owner', text: 'first channel request', ch: 'goal:chat' },

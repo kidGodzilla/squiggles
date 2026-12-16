@@ -38,7 +38,7 @@ export function channels({ goals = [], squiggles = [], humans = [], rooms = [] }
   const people = humans.filter((h) => h.id !== 'owner').sort(byName);
   const sq = squiggles.filter((s) => !s.lead).sort(byName);
   return {
-    needs: squiggles.filter((s) => ['blocked', 'rethink'].includes(statusWord(s))).sort(byName)
+    needs: squiggles.filter((s) => statusWord(s) === 'rethink').sort(byName)
       .map((s) => ({ id: `dm:${s.id}`, name: s.name || s.id, status: statusWord(s), note: s.note || '' })),
     channels: [{ id: 'team', name: '#team' }, ...(lead ? [{ id: 'lead', name: '#lead', squiggle: lead.id }] : []), ...goalCh, ...roomCh],
     dms: [owner, ...people].map((h) => ({ id: `dm:${h.id}`, name: h.name || h.id, kind: 'human' }))

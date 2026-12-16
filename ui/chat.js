@@ -121,7 +121,7 @@ function paintList() {
 function rowHtml(r) {
   const word = r.status && r.status !== 'idle' ? r.status : r.kind === 'squiggle' ? r.status : '';
   const n = r.muted || r.id === C.ch ? '' : countWord(r.id); // muted: no count (spec section 3)
-  return `<li class="cli"><button type="button" class="crow${r.id === C.ch ? ' on' : ''}${word === 'blocked' ? ' bad' : ''}${r.muted ? ' mute' : ''}${n ? ' unread' : ''}" data-ch="${esc(r.id)}"${r.id === C.ch ? ' aria-current="true"' : ''}${n ? ` aria-label="${esc(rowName(r))}, ${n} unread"` : ''}><span class="cn">${esc(rowName(r))}</span>${n ? `<span class="ccount">${n}</span>` : ''}${word ? `<span class="cw8">${esc(word)}</span>` : ''}${unjoined(r.id) ? '<span class="cw8">Not joined</span>' : ''}${r.muted ? '<span class="cw8">Muted</span>' : ''}</button><button type="button" class="cmore" data-more="${esc(r.id)}" title="More" aria-label="More for ${esc(rowName(r))}" aria-haspopup="menu" tabindex="-1">⋯</button></li>`;
+  return `<li class="cli"><button type="button" class="crow${r.id === C.ch ? ' on' : ''}${r.muted ? ' mute' : ''}${n ? ' unread' : ''}" data-ch="${esc(r.id)}"${r.id === C.ch ? ' aria-current="true"' : ''}${n ? ` aria-label="${esc(rowName(r))}, ${n} unread"` : ''}><span class="cn">${esc(rowName(r))}</span>${n ? `<span class="ccount">${n}</span>` : ''}${word ? `<span class="cw8">${esc(word)}</span>` : ''}${unjoined(r.id) ? '<span class="cw8">Not joined</span>' : ''}${r.muted ? '<span class="cw8">Muted</span>' : ''}</button><button type="button" class="cmore" data-more="${esc(r.id)}" title="More" aria-label="More for ${esc(rowName(r))}" aria-haspopup="menu" tabindex="-1">⋯</button></li>`;
 }
 
 // ---------- row menus ----------

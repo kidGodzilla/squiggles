@@ -12,7 +12,7 @@ const TIERS = ['active', 'hold', 'todo', 'done'];
 // waiting: on someone outside the team (customer, vendor), said in the note; blocked is for a teammate.
 const STATUSES = ['todo', 'doing', 'review', 'waiting', 'blocked', 'done'];
 // Blocked isn't a way to reach the user (config.userName, or "the user"): what they do goes where Review shows it.
-const namesUser = (text, name) => [name, 'the user'].filter(Boolean).some((n) => new RegExp(`(?<![\\p{L}\\p{N}_])${String(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'iu').test(String(text || '')));
+export const namesUser = (text, name) => [name, 'the user'].filter(Boolean).some((n) => new RegExp(`(?<![\\p{L}\\p{N}_])${String(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'iu').test(String(text || '')));
 const blockedRule = (name) => `blocked isn't for reaching ${name || 'the user'}: move it to waiting "${name || 'the user'}" and file what they do where Review shows it (task needs/after for a step, ask run for a command, pick ask for a decision)`;
 // A BLOCKED turn report naming the user ends idle and says where requests go.
 export const blockedReport = (st, name) => st?.status === 'blocked' && namesUser(st.note, name) ? { ...st, status: 'idle', note: `not BLOCKED: ${blockedRule(name)} | ${st.note}` } : st;

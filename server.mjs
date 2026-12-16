@@ -13,7 +13,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import vm from 'node:vm';
-import { createBoard, ownIdeas, plainAsk, ASK_WORDS, blockedReport } from './board.mjs';
+import { createBoard, ownIdeas, plainAsk, ASK_WORDS, blockedReport, namesUser } from './board.mjs';
+import { blockedAsk, blockedOn, forReview, REPEAT_MS, toldAlready } from './blocked.mjs';
 import { createReactions, findMessage, packNames } from './reactions.mjs';
 import { createFiles } from './files.mjs';
 import { holdGate } from './hold.mjs';
@@ -906,6 +907,24 @@ function charterAtEnd(s) {
 }
 // The failure's first line rides on the note, so the board says why without opening the run log.
 const failNote = (text) => { const l = String(text || '').split('\n').map((x) => x.trim()).find(Boolean); return l ? `turn failed: ${l.slice(0, 200)}` : 'turn failed'; };
+// Blocked on a teammate (blocked.mjs): the harness hands them the request and the sender waits on them. blockedTo is '' when
+// it's the lead's to sort out: nobody or several named, the lead, a paused teammate, or two squiggles waiting on each other.
+const askedLately = (id, to) => (R(id).blockedLog || []).some((x) => x.to === to && x.at >= Date.now() - REPEAT_MS);
+function blockedTo(s, note) {
+  const team = listSquiggles(), to = blockedOn(note, team, s.id), t = to && team.find((x) => x.id === to);
+  return !t || t.lead || t.paused || (askedLately(s.id, to) && askedLately(to, s.id)) ? '' : to;
+}
+// One request is told once. The lead hears a repeat again on the next wake; a teammate after REPEAT_MS.
+function blockedNew(s, to, note) {
+  const r = R(s.id), at = Date.now(), log = (r.blockedLog || []).filter((x) => x.at >= at - REPEAT_MS);
+  const fresh = !toldAlready(log, to, note, to === 'lead' ? Date.parse(r.lastWake || 0) || 0 : 0);
+  r.blockedLog = fresh ? [...log, { to, text: String(note).slice(0, 500), at }] : log; saveState();
+  return fresh;
+}
+function askTeammate(s, to, note, task) {
+  if (!blockedNew(s, to, note)) return;
+  try { send(to, blockedAsk(s, note, task), s.id); } catch (e) { console.error('blocked ask', s.id, to, e.message); inbox.push(`[${s.name} · BLOCKED] ${note} (couldn't reach ${to}: ${e.message})`); flushInbox(); }
+}
 function turnEnded(s, text, isError, subtype) {
   const p = providerOf(s), reset = !p && parseReset(text); if (reset) limitHit(reset);
   const limited = !p && limit.until && (reset || isError);
@@ -918,8 +937,10 @@ function turnEnded(s, text, isError, subtype) {
     : isError ? { status: 'error', note: failNote(text) } : statusLine(text) || { status: 'idle', note: '' };
   // A BLOCKED report naming the user isn't a status they read: it ends idle and says where requests go.
   Object.assign(st, blockedReport(st, CONFIG.userName));
+  const mate = st.status === 'blocked' && blockedTo(s, st.note);
+  if (mate) Object.assign(st, { status: 'waiting', note: `on ${loadSquiggle(mate).name}: ${st.note}`, ask: st.note });
   // WAITING needs a wait the harness checks, an ask or pick the user answers, or a background run or subagent of its own the CLI wakes it from.
-  if (st.status === 'waiting' && subtype !== 'capacity') { let on = ''; try { on = waitingOn({ by: s.id, since: R(s.id).lastWake, waits: waits.list({ all: true, by: s.id }), asks: asks.list(), picks: picks.list({ all: true }) }); } catch {} if (!on && !ownRuns(R(s.id))) Object.assign(st, { status: 'blocked', note: `said WAITING but filed no wait: ${st.note}` }); }
+  if (st.status === 'waiting' && !mate && subtype !== 'capacity') { const asked = blockedOn(st.note, listSquiggles(), s.id); let on = asked && askedLately(s.id, asked) ? asked : ''; try { on ||= waitingOn({ by: s.id, since: R(s.id).lastWake, waits: waits.list({ all: true, by: s.id }), asks: asks.list(), picks: picks.list({ all: true }) }); } catch {} if (!on && !ownRuns(R(s.id))) Object.assign(st, { status: 'blocked', note: `said WAITING but filed no wait: ${st.note}` }); }
   R(s.id).lastEnd = now();
   // What the next scheduled wake compares against (quiet.mjs). Only a turn that ended on its own status line counts.
   Object.assign(R(s.id), { endStatus: ownEnd(isError, subtype, limited) ? st.status : '', quietSig: quietSigOf(s) });
@@ -933,8 +954,9 @@ function turnEnded(s, text, isError, subtype) {
   const own = st.status === 'done' && !s.lead ? ownTasks(s.id, R(s.id).lastWake) : [];
   emit(s.id, { k: 'end', status: st.status, note: st.note, ...(own.length && { proactive: own }) });
   setStatus(s.id, st.status, st.note, own);
+  if (mate) askTeammate(s, mate, st.ask);
   if (!s.lead && st.status !== 'idle' && st.status !== 'waiting') {
-    inbox.push(`[${s.name} · ${own.length ? `PROACTIVE (${own.join(', ')}, its own idea)` : st.status.toUpperCase()}] ${st.note}`);
+    if (st.status !== 'blocked' || blockedNew(s, 'lead', st.note)) inbox.push(`[${s.name} · ${own.length ? `PROACTIVE (${own.join(', ')}, its own idea)` : st.status.toUpperCase()}] ${st.note}`);
     flushInbox();
   }
   if (s.lead) flushInbox();
@@ -1952,7 +1974,13 @@ const server = http.createServer(async (req, res) => {
       // A squiggle's review needs an ask the user can read cold; the user and the UI aren't held to it.
       b.bySquiggle = b.op === 'move' && !!(await callerSquiggle(req)); b.needAsk = b.bySquiggle && b.status === 'review';
       const wasDone = b.act === 'done' && !!board.view().find((t) => t.id === b.id)?.[b.op]?.[Number(b.n) - 1]?.done;
+      // A squiggle's note blocked on a teammate waits on them and asks them now; naming nobody, the lead hears.
+      const bc = b.bySquiggle && b.status === 'blocked' && b.note && !namesUser(b.note, CONFIG.userName) && !forReview(b.note) && loadSquiggle(await callerSquiggle(req));
+      const ask = bc && !bc.lead && { note: String(b.note), to: blockedTo(bc, b.note) };
+      if (ask?.to) Object.assign(b, { status: 'waiting', note: `on ${loadSquiggle(ask.to).name}: ${ask.note}` });
       const r = await board.taskOp(b);
+      if (ask?.to) askTeammate(bc, ask.to, ask.note, r);
+      else if (ask && blockedNew(bc, 'lead', ask.note)) { inbox.push(`[${bc.name} · BLOCKED] ${r.id} ${r.title}: ${ask.note}`); flushInbox(); }
       // The user's step on a waiting task got done: its owner carries on now, not at its next scheduled wake.
       const did = !wasDone && stepDone({ ...b, by: await callerSquiggle(req) }, r, USER), ow = did && loadSquiggle(r.owner);
       if (ow && !ow.paused) try { send(r.owner, did, 'harness'); } catch (e) { console.error('step wake', r.id, e.message); }
@@ -2036,7 +2064,7 @@ const server = http.createServer(async (req, res) => {
       } catch (e) { return json(res, { error: e.message }, e.code || 400); }
     }
     if (url.pathname === '/api/stuck' && req.method === 'GET') return json(res, stuckNow());
-    if (url.pathname === '/api/needs' && req.method === 'GET') return json(res, needsList({ asks: asks.list({}), picks: picks.list({}), merges: url.searchParams.get('merges') === '0' ? [] : await board.merges().catch(() => []), squiggles: listSquiggles().map(view), tasks: board.view(), holds: (board.goals().hold || []).map((g) => g.id), watches: watches.list({}) }));
+    if (url.pathname === '/api/needs' && req.method === 'GET') return json(res, needsList({ asks: asks.list({}), picks: picks.list({}), merges: url.searchParams.get('merges') === '0' ? [] : await board.merges().catch(() => []), tasks: board.view(), holds: (board.goals().hold || []).map((g) => g.id), watches: watches.list({}) }));
     if (url.pathname === '/api/picks' && req.method === 'GET') return json(res, picks.list({ all: url.searchParams.get('all') === '1', later: url.searchParams.get('later') === '1' }));
     if (url.pathname === '/api/picks' && req.method === 'POST') {
       const b = await body(req, res), who = await callerSquiggle(req), lead = !!(who && loadSquiggle(who)?.lead);
