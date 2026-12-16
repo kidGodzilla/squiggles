@@ -454,7 +454,7 @@ async function loadStream(id = C.ch) {
   if (!r || r.error) { if (id === C.ch && !C.cache.has(id)) { $('#cstream').innerHTML = `<p class="cempty">${esc(r?.error ? `Couldn't open ${chName(id)}: ${r.error}` : `Couldn't reach the room. It retries when the room is back.`)}</p>`; C.shown = ''; } return; }
   C.cache.set(id, r.messages || []);
   // A line on its way goes once the channel holds it; an older post with the same words doesn't count.
-  for (const p of csends.of(id)) if ((r.messages || []).some((m) => m.text === p.text && m.from.kind === 'human' && tsOf(m.ts) >= p.ts - 60e3)) csends.echoed(id, p.text);
+  for (const p of csends.of(id)) if ((r.messages || []).some((m) => sameWords(p.text, m.text) && m.from.kind === 'human' && tsOf(m.ts) >= p.ts - 60e3)) csends.echoed(id, p.text);
   if (id === C.ch) { paintStream(true); detRefresh(); showWanted(); }
 }
 // New replies land in an open thread without losing the reply being typed.

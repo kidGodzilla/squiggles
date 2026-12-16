@@ -106,3 +106,15 @@ test('a dropped line goes without saying Sent, and extra fields ride on it', asy
   assert.deepEqual(seen, ['sending']); assert.deepEqual(gone, [p]); assert.equal(t.of('team').length, 0);
   t.drop(p); assert.equal(gone.length, 1);
 });
+
+test('a copy with its password hidden still clears the line that was sent, and no other', () => {
+  const { t, gone } = rig();
+  const other = t.add('lead', 'use postgres://app:made-up@db/main for tests', []);
+  const p = t.add('lead', 'use postgres://app:made-up@db/main today', []);
+  t.echoed('lead', 'use postgres://app:[hidden]@db/main today');
+  assert.deepEqual(gone, [p]);
+  t.echoed('lead', 'something [hidden] else');
+  assert.deepEqual(gone, [p]);
+  t.echoed('lead', 'use postgres://app:[hidden]@db/main for tests');
+  assert.deepEqual(gone, [p, other]);
+});

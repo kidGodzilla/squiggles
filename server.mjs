@@ -19,6 +19,7 @@ import { createFiles } from './files.mjs';
 import { holdGate } from './hold.mjs';
 import { pinsLine } from './pins.mjs';
 import { createAsks, runAsk } from './asks.mjs';
+import { maskText, maskCut, maskEvent } from './secrets.mjs';
 import { createPicks } from './picks.mjs';
 import { needsList, alertWake, stepDone } from './needs.mjs';
 import { stuckList, stuckBrief } from './stuck.mjs';
@@ -180,7 +181,7 @@ function saveState() {
 const clients = new Set();
 // `stored` is what goes in runs/<id>.jsonl when it shouldn't be the whole event (screen content).
 function emit(id, ev, stored) {
-  ev = { ts: Date.now(), ...ev };
+  ev = maskEvent({ ts: Date.now(), ...ev }); if (stored) stored = maskEvent(stored); // no password is saved or streamed
   // The step a squiggle is on, for the mid-turn ack.
   if (ev.k === 'tool') R(id).step = { what: ev.note || ev.name, at: ev.ts }; else if (ev.k === 'out' && R(id).step) R(id).step = null;
   fs.appendFileSync(path.join(RUNS, `${id}.jsonl`), JSON.stringify(stored ? { ts: ev.ts, ...stored } : ev) + '\n');
@@ -251,7 +252,7 @@ function setStatus(id, status, note, proactive) {
   const r = R(id);
   keepAwake(id, status === 'working' && !!loadSquiggle(id)?.awake);
   r.status = status; if (status !== 'working') r.step = null;
-  if (note !== undefined) r.note = note;
+  if (note !== undefined) r.note = maskText(note);
   if (proactive?.length) r.proactive = proactive; else delete r.proactive;
   saveState();
   emit(id, { k: 'state', status, note: r.note || '', ...(r.proactive && { proactive: r.proactive }) });
@@ -260,7 +261,7 @@ const ownTasks = (id, since) => { try { return ownIdeas(board.view(), id, since)
 
 // Subagents (t4): live while a squiggle's Agent call runs; the page shows each as a temporary tile.
 function subStart(id, ev) {
-  const r = R(id), sub = (r.subs ||= {})[ev.task_id] = { desc: ev.description || '', type: ev.subagent_type || '', at: Date.now() };
+  const r = R(id), sub = (r.subs ||= {})[ev.task_id] = { desc: maskText(ev.description || ''), type: ev.subagent_type || '', at: Date.now() };
   emit(id, { k: 'sub', task: ev.task_id, ...sub });
 }
 function subEnd(id, task, status) {
@@ -277,8 +278,8 @@ function toolEvent(c) {
   if (k === 'cmd') Object.assign(ev, { text: i.command, note: i.description });
   else if (k === 'read' || k === 'write' || k === 'edit') Object.assign(ev, { file: i.file_path, old: i.old_string ?? i.edits?.[0]?.old_string, new: i.new_string ?? i.edits?.[0]?.new_string, text: i.content });
   else if (k === 'todo') ev.items = (i.todos || []).map((t) => ({ s: t.status, c: t.content }));
-  else ev.arg = JSON.stringify(i).slice(0, 300);
-  for (const f of ['text', 'old', 'new']) if (typeof ev[f] === 'string') ev[f] = ev[f].slice(0, 4000);
+  else ev.arg = maskCut(JSON.stringify(i), 300);
+  for (const f of ['text', 'old', 'new']) if (typeof ev[f] === 'string') ev[f] = maskCut(ev[f], 4000);
   return ev;
 }
 function resultEvent(c) {
@@ -291,7 +292,7 @@ function resultEvent(c) {
     imgs.push(`/media/${f}`);
   }
   const text = parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n');
-  return { k: 'out', tid: c.tool_use_id, text: text.slice(0, 6000), err: !!c.is_error, imgs };
+  return { k: 'out', tid: c.tool_use_id, text: maskCut(text, 6000), err: !!c.is_error, imgs };
 }
 const statusLine = (text) => {
   const m = /^\s*(DONE|IDLE|BLOCKED|RETHINK|WAITING):\s*(.*)$/im.exec(text || '');
@@ -410,7 +411,7 @@ function launch(s) {
         turnEnded(s, ev.result || lastText, ev.is_error, ev.subtype); if (ev.subtype === 'error_max_turns') { r.proc?.kill('SIGTERM'); } }
     }
   });
-  proc.stderr.on('data', (d) => emit(s.id, { k: 'log', text: String(d).slice(0, 2000) }));
+  proc.stderr.on('data', (d) => emit(s.id, { k: 'log', text: maskCut(d, 2000) }));
   proc.on('exit', (code) => {
     if (r.proc !== proc) return; // replaced by a relaunch
     r.proc = null; r.compacting = false;
@@ -439,7 +440,7 @@ const providerOf = (s) => providerFor(s, CONFIG);
 // A provider usage limit holds nothing: the turn just ends and the next wake tries again; limits often reset early.
 // Codex: one `codex app-server` per squiggle, kept between turns, so MCP servers live on (computer use
 // keeps its window bindings). Each wake is a turn on the saved thread; messages mid-turn steer it.
-const shortEv = (s) => (typeof s === 'string' ? s.slice(0, 6000) : '');
+const shortEv = (s) => (typeof s === 'string' ? maskCut(s, 6000) : '');
 // The ChatGPT app bundles a newer Codex CLI than ~/.local/bin; older CLIs reject current models on ChatGPT sign-in.
 const CODEX_APP_BIN = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
 const codexBin = () => process.env.CODEX_BIN || (fs.existsSync(CODEX_APP_BIN) ? CODEX_APP_BIN : resolveBin('codex'));
@@ -475,7 +476,7 @@ function codexServer(s) {
       else cx.on?.(m.method, m.params || {});
     }
   });
-  proc.stderr.on('data', (d) => emit(s.id, { k: 'log', text: String(d).slice(0, 2000) }));
+  proc.stderr.on('data', (d) => emit(s.id, { k: 'log', text: maskCut(d, 2000) }));
   proc.on('exit', () => {
     if (r.cx === cx) r.cx = null;
     for (const w of cx.wait.values()) w.rej(new Error('codex app-server exited'));
@@ -509,7 +510,7 @@ async function codexTurn(s, prompt, images = []) {
       else if (it.type === 'fileChange') for (const c of it.changes || []) emit(s.id, { k: 'tool', tid: `${it.id}-${c.path}`, name: 'Edit', kind: c.kind?.type === 'add' ? 'write' : 'edit', file: c.path });
       else if (it.type === 'plan') emit(s.id, { k: 'tool', tid: it.id, name: 'TodoWrite', kind: 'todo', items: [{ s: 'pending', c: shortEv(it.text) }] });
       else if (it.type === 'webSearch') emit(s.id, { k: 'tool', tid: it.id, name: 'WebSearch', kind: 'web', arg: shortEv(it.query) });
-      else if (it.type === 'mcpToolCall') emit(s.id, { k: 'tool', tid: it.id, name: `${it.server}.${it.tool}`, kind: 'tool', arg: JSON.stringify(it.arguments ?? '').slice(0, 300) });
+      else if (it.type === 'mcpToolCall') emit(s.id, { k: 'tool', tid: it.id, name: `${it.server}.${it.tool}`, kind: 'tool', arg: maskCut(JSON.stringify(it.arguments ?? ''), 300) });
       if (!['reasoning', 'userMessage'].includes(it.type) && ++r.turns >= cap) { interrupt(); end(lastText, true, 'error_max_turns'); }
     } else if (method === 'thread/tokenUsage/updated') {
       const u = r.cxLast = p.tokenUsage?.last || {}; r.usage = { in: (r.usage?.in || 0) + (u.inputTokens || 0), out: (r.usage?.out || 0) + (u.outputTokens || 0) };
@@ -571,7 +572,7 @@ function piServer(s) {
       cx.on?.(m);
     }
   });
-  proc.stderr.on('data', (d) => emit(s.id, { k: 'log', text: String(d).slice(0, 2000) }));
+  proc.stderr.on('data', (d) => emit(s.id, { k: 'log', text: maskCut(d, 2000) }));
   proc.stdin.on('error', () => {});
   const gone = (error) => { r.cx = r.cx === cx ? null : r.cx; cx.on?.({ type: 'exit', error }); };
   proc.on('error', (e) => gone(e.code === 'ENOENT' ? 'pi not found: install the pi CLI' : e.message));
@@ -592,8 +593,8 @@ function piTurn(s, prompt, images = []) {
     else if (m.type === 'tool_execution_start') {
       const a = m.args || {}, kind = piKind(m.toolName), ev = { k: 'tool', tid: m.toolCallId, name: m.toolName, kind };
       if (kind === 'cmd') ev.text = shortEv(a.command);
-      else if (kind === 'search' || kind === 'tool') ev.arg = JSON.stringify(a).slice(0, 300);
-      else Object.assign(ev, { file: a.path, old: a.edits?.[0]?.oldText?.slice(0, 4000), new: a.edits?.[0]?.newText?.slice(0, 4000), text: a.content?.slice(0, 4000) });
+      else if (kind === 'search' || kind === 'tool') ev.arg = maskCut(JSON.stringify(a), 300);
+      else Object.assign(ev, { file: a.path, old: a.edits?.[0]?.oldText && maskCut(a.edits[0].oldText, 4000), new: a.edits?.[0]?.newText && maskCut(a.edits[0].newText, 4000), text: a.content && maskCut(a.content, 4000) });
       emit(s.id, ev);
     } else if (m.type === 'tool_execution_end') {
       const text = (m.result?.content || []).filter((p) => p.type === 'text').map((p) => p.text).join('\n');
@@ -650,12 +651,12 @@ function cursorTurn(s, prompt) {
         if (m.subtype === 'started') {
           const ev = { k: 'tool', tid, name: name.replace(/ToolCall$/, ''), kind };
           if (kind === 'cmd') ev.text = shortEv(a.command);
-          else if (kind === 'search' || kind === 'tool') ev.arg = JSON.stringify(a).slice(0, 300);
+          else if (kind === 'search' || kind === 'tool') ev.arg = maskCut(JSON.stringify(a), 300);
           else Object.assign(ev, { file: a.path, text: kind === 'write' ? shortEv(a.streamContent || a.fileText) : undefined });
           emit(s.id, ev);
         } else if (m.subtype === 'completed') {
           const res = c.result || {}, o = res.success || res.failure || {};
-          const text = res.error?.errorMessage || res.error?.modelVisibleError || res.error?.error || res.rejected?.reason || o.interleavedOutput || [o.stdout, o.stderr].filter(Boolean).join('\n') || o.content || o.message || o.diffString || (res.success ? '' : JSON.stringify(res).slice(0, 2000));
+          const text = res.error?.errorMessage || res.error?.modelVisibleError || res.error?.error || res.rejected?.reason || o.interleavedOutput || [o.stdout, o.stderr].filter(Boolean).join('\n') || o.content || o.message || o.diffString || (res.success ? '' : maskCut(JSON.stringify(res), 2000));
           emit(s.id, { k: 'out', tid, text: shortEv(text), err: !res.success, imgs: [] });
           if (++r.turns >= cap) { stopped = 'cap'; proc.kill('SIGTERM'); }
         }
@@ -666,7 +667,7 @@ function cursorTurn(s, prompt) {
       }
     }
   });
-  proc.stderr.on('data', (d) => { const t = String(d).trim(); if (t) { errText = (errText + '\n' + t).slice(-4000); emit(s.id, { k: 'log', text: t.slice(0, 2000) }); } });
+  proc.stderr.on('data', (d) => { const t = String(d).trim(); if (t) { errText = (errText + '\n' + t).slice(-4000); emit(s.id, { k: 'log', text: maskCut(t, 2000) }); } });
   proc.on('error', (e) => { errText = e.code === 'ENOENT' ? 'cursor-agent not found: install the Cursor CLI' : e.message; });
   proc.on('exit', (code) => {
     if (stopped === 'cap') return end(lastText, true, 'error_max_turns');
@@ -1016,7 +1017,7 @@ const roomEvent = (raw) => {
 };
 // A private squiggle's events skip pages opened by another squiggle (the lead excepted), as its transcript does.
 function broadcast(id, ev) {
-  const line = `data: ${JSON.stringify({ id, ev })}\n\n`, owner = eventOwner(id, ev);
+  const line = `data: ${JSON.stringify({ id, ev: maskEvent(ev) })}\n\n`, owner = eventOwner(id, ev);
   let closed;
   for (const res of clients) {
     if (res.caller && res.caller !== owner && !res.lead && (closed ??= loadSquiggle(owner)?.private === true)) continue;
@@ -1306,7 +1307,7 @@ function endMeeting() {
     const logs = {}, names = {};
     for (const id of cur.attendees) {
       names[id] = loadSquiggle(id)?.name || id;
-      logs[id] = readText(path.join(RUNS, `${id}.jsonl`)).split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } });
+      logs[id] = parseLines(readText(path.join(RUNS, `${id}.jsonl`))).map(shown);
     }
     const n = meetingNotes(cur, logs, names, Date.now(), USER);
     fs.appendFileSync(path.join(RUNS, 'meetings.log'), n.log);
@@ -1546,6 +1547,7 @@ function serveFile(res, file, csp = FILE_CSP) {
 }
 const view = (s) => {
   const { proc, caff, cx, cxThread, cxLast, sig, ...r } = R(s.id);
+  if (r.note) r.note = maskText(r.note); // saved before the mask
   return { ...s, ...r, alwaysWakes: alwaysWakes(s), compactAt: compactAt(s), voice: voiceFor(s.id), charter: readText(path.join(sqDir(s.id), 'charter.md')) };
 };
 // A history's last TAIL_KEEP events, kept parsed and topped up from the bytes appended since: Chat's sidebar
@@ -1567,9 +1569,12 @@ function tailParsed(id) {
   return tail.trim() ? ev.concat(parseLines(tail)) : ev; // a last line still being written counts once it parses
 }
 const parseLines = (text) => text.split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+// Lines saved before this release still hold what was printed, so every read masks them: once per event, and only those asked for.
+const masked = new WeakMap();
+const shown = (e) => { if (!e || typeof e !== 'object') return e; let m = masked.get(e); if (!m) { m = maskEvent(e); masked.set(e, m); } return m; };
 function tailEvents(id, n = 400) {
   const lines = n > TAIL_KEEP ? parseLines(readText(path.join(RUNS, `${id}.jsonl`))) : tailParsed(id);
-  return lines.slice(-n).map((e) => (e.k === 'screen' && e.gone && liveScreen.get(id)?.ts === e.ts ? liveScreen.get(id) : e));
+  return lines.slice(-n).map((e) => (e.k === 'screen' && e.gone && liveScreen.get(id)?.ts === e.ts ? liveScreen.get(id) : e)).map(shown);
 }
 
 // Tailnet sharing off: only the local names are allowed, and tailscale is never asked.

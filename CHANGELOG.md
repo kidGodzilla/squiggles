@@ -123,6 +123,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - Review lists watches waiting for approval, with the command, folder, schedule and reason, plus Approve and Drop. They count on the Review tab, in a chat's waiting line and in `needs`.
 
 ### Security
+- Passwords and keys that a command prints now show as `[hidden]` in the saved log, the live stream, the activity and status notes. Lines saved earlier are hidden when they're read, but the old log files are not rewritten, and a password in an unusual format can still get through.
 - The screen reader answers only launches the room server starts, with a one-use token; `screen status|windows|capture` now go through the server, for this Mac and Claude squiggles only.
 - The shared screen refuses a hard-linked file outside the files and research folders. Inside them it shows one only when all of its links are in those folders. A hard link to a backup or an SSH key used to pass the name and path checks.
 - With private rules on, non-Claude squiggles can't capture this Mac's screen. That covers the screen capture commands, the helper app by name or glob, and `screencapture`. With a private folder or machine, `runs/screens` is private too.
