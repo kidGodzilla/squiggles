@@ -29,7 +29,7 @@ import { reportHoldMs, reportsText, reportLines, away } from './focus.mjs';
 import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
 import { HOME_FENCE } from './fence.mjs';
-import { sender, shipBy, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
+import { sender, personRefusal, personOpRefusal, goneRefusal, PERSON_CODE_OPS, personCodeRefusal, shipBy, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
 import { createUploads } from './uploads.mjs';
 import { MAIN, createPush, jsonlLog, Refused as PushRefused } from './push.mjs';
 import { wantsPrecheck, precheckPrompt, runPrecheck, PRECHECK_MODEL } from './precheck.mjs';
@@ -1604,7 +1604,9 @@ function tailEvents(id, n = 400) {
 const tailnet = CONFIG.tailnet ? tailnetName(TS) : { get: () => '', seen: () => {} };
 const refuse = makeGuard(PORT, tailnet.get, () => tunnel?.host() || '');
 // Optional room passcode: the page and its files always load (the lock screen asks); everything else needs it.
-const pass = makePasscode({ read: () => roomCfg().passcode, write: (v) => { const c = roomCfg(); if (v) c.passcode = v; else delete c.passcode; fs.writeFileSync(ROOMCFG, JSON.stringify(c, null, 2) + '\n'); }, localBrowser: browserCaller });
+const pass = makePasscode({ read: () => roomCfg().passcode, write: (v) => { const c = roomCfg(); if (v) c.passcode = v; else delete c.passcode; fs.writeFileSync(ROOMCFG, JSON.stringify(c, null, 2) + '\n'); }, localBrowser: browserCaller, known: (id) => humans.all().some((h) => h.id === id) });
+// A session that ended stops its live stream too, not only its next request.
+const endStreams = () => { for (const c of [...clients]) if (!pass.ok(c.req)) c.end(); };
 // Gated merges: the user or the lead, never another squiggle. A squiggle sets `by` and AGENTS_ID itself; it can't
 // choose whose child its shell is, so a caller whose process chain runs through a squiggle's claude process is that squiggle.
 // Anyone else needs a browser session unlocked with the room passcode, so gated merges need one set. Unknown callers are
@@ -1620,7 +1622,7 @@ async function callerSquiggle(req) {
 // caller: pass one already found, to skip a second process-tree walk.
 async function whoSent(req, human, caller) {
   caller ??= await callerSquiggle(req);
-  return { caller, ...sender({ caller, page: await pass.page(req), human, people: humans.all() }) };
+  return { caller, ...sender({ caller, page: await pass.page(req), human, person: pass.who(req), people: humans.all() }) };
 }
 // Reactions in a private chat are its own and the lead's, like its transcript. Keys are `chat:ts`.
 async function reactionsFor(req) {
@@ -1701,11 +1703,17 @@ const server = http.createServer(async (req, res) => {
   const why = refuse(req);
   if (why) { res.writeHead(403, { 'content-type': 'text/plain' }); return res.end(`refused: ${why}`); }
   try {
+    const gone = goneRefusal({ path: url.pathname, person: pass.who(req), people: humans.all() });
+    if (gone) { pass.endFor(pass.who(req)); endStreams(); if (!gone.page) return json(res, { error: gone.error }, gone.status); }
+    const shut = personRefusal({ method: req.method, path: url.pathname, person: pass.who(req) });
+    if (shut) return json(res, { error: shut.error }, shut.status);
     if (url.pathname === '/api/peer/message' && req.method === 'POST') return await peerMessage(req, res);
     if (url.pathname === '/api/peer/join' && req.method === 'POST') return await peerJoin(req, res);
     if (url.pathname === '/api/passcode') {
       if (req.method === 'GET') return json(res, pass.status(req));
       const b = req.method === 'POST' ? await body(req, res) : {}, c = ['set', 'clear', 'local'].includes(b.op) && await callerSquiggle(req);
+      const no = personOpRefusal({ op: b.op, person: pass.who(req) }) || (PERSON_CODE_OPS.includes(b.op) && personCodeRefusal({ caller: await callerSquiggle(req), page: await pass.page(req) }));
+      if (no) return json(res, { error: no.error }, no.status);
       if (c) return json(res, { error: `${c} can't change the room passcode: ${USER} does, in Settings > Security` }, 403);
       if (b.op === 'unlock' && (await callerSquiggle(req))) return json(res, { error: `Squiggles can't unlock: the passcode is ${USER}'s` }, 403);
       // While the room is on the public internet, the passcode can't go: stop sharing on Cloudflare first.
@@ -1714,7 +1722,7 @@ const server = http.createServer(async (req, res) => {
         // Sharing goes first: if it can't be turned off, the passcode stays.
         let off = false; await pass.prove(req);
         if (b.op === 'clear') { pass.allowed(req, b); try { off = await shareOff(); } catch (e) { throw Object.assign(new Error(`Sharing couldn't be turned off, so the passcode stays: ${e.message}`), { code: 409 }); } }
-        const r = pass.op(req, b); if (r.cookie) res.setHeader('set-cookie', r.cookie); return json(res, off ? { ...r.body, sharingOff: true } : r.body);
+        const r = pass.op(req, b); if (r.cookie) res.setHeader('set-cookie', r.cookie); endStreams(); return json(res, off ? { ...r.body, sharingOff: true } : r.body);
       } catch (e) { return json(res, { error: e.message }, e.code || 400); }
     }
     if (!(url.pathname === '/' || p[0] === 'ui') && !pass.ok(req)) return json(res, { error: 'locked' }, 401);
@@ -1776,7 +1784,9 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req, res), c = await callerSquiggle(req);
       const no = humansRefusal({ id: b.id, caller: c, lead: !!(c && loadSquiggle(c)?.lead), page: await pass.page(req), passcode: !!roomCfg().passcode?.hash });
       if (no) return json(res, { error: no.error, ...(no.unlock && { unlock: true }) }, no.status);
-      return json(res, humans.op(b));
+      const r = humans.op(b);
+      if (b.op === 'remove') { pass.forget(b.id); endStreams(); }
+      return json(res, r);
     }
     // Read-only update check: fetch, compare, pull nothing. CLI: upgrade check.
     if (url.pathname === '/api/update') return json(res, await (await import('./bin/upgrade.mjs')).checkUpdate());

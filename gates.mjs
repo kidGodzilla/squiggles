@@ -52,10 +52,34 @@ function dataRefusal(file, dir, config) {
   return hardLinked(file, dir) ? HARD : '';
 }
 
-export function sender({ caller = '', page = false, human, people = [] } = {}) {
+// Someone signed in with their own passcode, not the owner: they read and talk. One gate ahead of every route, so a new
+// route is closed to them until it is listed here.
+const notOwner = (person) => !!person && person !== 'owner';
+const PERSON_NO = { status: 403, error: "You can read and talk here. Everything else is the owner's" };
+const PERSON_ROUTES = [/^\/api\/squiggles\/[^/]+\/send$/, /^\/api\/chat\/(post|list)$/, /^\/api\/react$/, /^\/api\/passcode$/];
+export const personRefusal = ({ method = 'GET', path, person = '' }) =>
+  (!notOwner(person) || method === 'GET' || method === 'HEAD' || PERSON_ROUTES.some((re) => re.test(path)) ? null : PERSON_NO);
+// On /api/passcode they sign in and out; the passcodes are the owner's.
+export const personOpRefusal = ({ op, person = '' }) => (!notOwner(person) || !op || ['status', 'unlock', 'lock'].includes(op) ? null : PERSON_NO);
+// Signed in as someone no longer in the room: the session is over. `page`: the lock screen still loads.
+export function goneRefusal({ path, person = '', people = [] }) {
+  if (!person || people.some((h) => h.id === person)) return null;
+  return path === '/' || path.startsWith('/ui/') || path === '/api/passcode' ? { page: true } : { status: 401, error: 'locked' };
+}
+// A person's passcode makes whoever holds it that person, so only the owner's page sets one.
+export const PERSON_CODE_OPS = ['person-set', 'person-remove'];
+export function personCodeRefusal({ caller = '', page = false }) {
+  if (caller) return { status: 403, error: "Only the owner sets a person's passcode" };
+  return page ? null : { status: 403, error: "Set a person's passcode in the browser: Settings, Security" };
+}
+
+// `person` is whose own passcode opened the page: they are always that person, whatever name the request gives.
+export function sender({ caller = '', page = false, human, person = '', people = [] } = {}) {
   if (caller) return { from: caller };
   if (!page) return { from: 'terminal' };
-  return people.some((h) => h.id === human) ? { from: 'owner', human } : { from: 'owner' };
+  const id = person || human;
+  if (people.some((h) => h.id === id)) return { from: 'owner', human: id };
+  return { from: person ? 'terminal' : 'owner' };
 }
 
 // Who a sign-off is from: what sender found, never the name in the request. Nobody outside a squiggle's turn signs as one,

@@ -487,6 +487,27 @@ try {
   ok(await ev("!!document.querySelector('#dask.on #daskCode')"), 'Retry asks for the passcode on a locked page');
   await ev("document.querySelector('#daskCode').value = 'shots-code-4321', document.querySelector('#daskForm').requestSubmit(), true"); await pause(1500);
   okEmpty(await ev("(() => { const r = document.querySelector('#mup .mupl.bad'); return r && /does not exist/.test(r.textContent) && r.querySelector('button').textContent === 'Retry' && !r.querySelector('button').disabled ? '' : document.querySelector('#mup').textContent || 'empty' })()"), 'Retry runs again and shows the new reason');
+  // The user gives Sam a passcode in Settings, Sam signs in with it, and the browser isn't left as Sam after.
+  const post = (url, b) => ev(`fetch('/api/${url}', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(b))} }).then((r) => r.status)`);
+  const security = async () => { await ev("setView('settings'), true"); await pause(500); await ev("document.querySelector('[data-stab=security]:not(section)')?.click(), true"); await pause(900); };
+  const dialog = async () => { const t = await ev("document.querySelector('#dask.on')?.innerText || ''"); await ev("document.querySelector('#daskCode').value = 'shots-code-4321', document.querySelector('#daskForm').requestSubmit(), true"); await pause(1200); return t; };
+  const signInWith = async (code) => { await post('passcode', { op: 'lock' }); await cdp('Page.navigate', { url: `${base}/` }); await pause(2000); const locked = await ev("document.querySelector('#passIn').offsetHeight > 0"); await ev(`document.querySelector('#passIn').value = '${code}', document.querySelector('#passForm').requestSubmit(), true`); await pause(2500); await ev("document.querySelector('#joinBtn')?.click(), true"); await pause(800); return locked; };
+  await post('passcode', { op: 'local', on: false, old: 'shots-code-4321' }); await post('passcode', { op: 'unlock', code: 'shots-code-4321' });
+  await post('humans', { op: 'add', name: 'Sam' }); await ev('loadHumans()'); await security();
+  ok(await ev("document.querySelector('#passPeople').offsetHeight > 0 && !!document.querySelector('#code-sam')"), 'Settings, Security: Other people lists Sam');
+  await ev("document.querySelector('#code-sam').value = 'sam-own-12', document.querySelector('[data-codeset=sam]').click(), true"); await pause(500); await shot('1440-person-passcode-ask');
+  ok(/Set Sam's passcode/.test(await dialog()), "Set asks for the room passcode under Sam's name");
+  ok(await ev("!!document.querySelector('[data-codeoff=sam]') && document.querySelector('#code-sam').placeholder === 'Has a passcode'"), 'then the row says Has a passcode, with Change and Remove'); await ev("document.querySelector('#passPeople').scrollIntoView({ block: 'center' }), true"); await shot('1440-person-passcode-set');
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }); await cdp('Emulation.setTouchEmulationEnabled', { enabled: true }); await pause(600); await ev("document.querySelector('#passPeople').scrollIntoView({ block: 'center' }), true"); await pause(300); await shot('390-person-passcode-set');
+  okEmpty(await ev("(() => { const l = [...document.querySelectorAll('#passPeople :is(input, button)')].map((b) => b.getBoundingClientRect()); return !matchMedia('(pointer: coarse)').matches ? 'pointer not coarse' : l.length !== 3 ? `${l.length} controls` : l.some((r) => r.height < 44 || r.right > innerWidth) ? l.map((r) => `${Math.round(r.width)}x${Math.round(r.height)} to ${Math.round(r.right)}`).join(', ') : '' })()"), "phone: the passcode row's controls are 44px and fit");
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: false }); await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  ok(await signInWith('sam-own-12') && await ev("S.me === 'sam' && document.body.classList.contains('invited')"), "Sam's passcode on the lock screen opens the room as Sam");
+  await ev("setView('chat'), true"); await pause(1500); await shot('1440-person-passcode-chat');
+  await security(); ok(await ev("document.querySelector('#passPeople').offsetHeight === 0"), 'Sam sees no Other people');
+  await ev("api('/defaults', { effort: 'low' }).catch(() => {}), true"); await pause(600); await shot('1440-person-passcode-refused');
+  ok(await signInWith('shots-code-4321') && await ev("S.me !== 'sam' && !document.body.classList.contains('invited')"), 'the room passcode afterwards is not left as Sam');
+  await security(); await ev("document.querySelector('[data-codeoff=sam]').click(), true"); await pause(500); await dialog();
+  ok(await ev("!!document.querySelector('#code-sam') && !document.querySelector('[data-codeoff=sam]')"), 'Remove takes the passcode away');
   ok(!errors.length, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
 } catch (e) { console.log('THREW', e.message, '\nerrors:', errors.join(' || ')); fails.push('threw'); } finally {
   server.kill(); chrome.kill(); await pause(500);

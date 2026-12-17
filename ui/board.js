@@ -626,7 +626,7 @@ function watchRows(id) {
 }
 // People: the humans who use the room (humans.json). The owner first; click one to edit. CLI: humans, human add|edit|remove.
 B.humans = [];
-async function loadHumans() { const r = await api('/humans'); if (r?.humans) { B.humans = r.humans; renderPeople(); paintMe(); } }
+async function loadHumans() { const r = await api('/humans'); if (r?.humans) { B.humans = r.humans; renderPeople(); paintMe(); if (typeof paintCodes === 'function') paintCodes(); } }
 function humanFace(h) {
   const a = h.avatar || '', hue = [...h.id].reduce((n, c) => n + c.charCodeAt(0), 0) * 47 % 360;
   return /^(https:|data:image\/)/.test(a) ? `<span class="hface"><img src="${esc(a)}" alt=""></span>`
@@ -657,7 +657,7 @@ S.me = localStorage.getItem('agents.me') || '';
 const me = () => B.humans.find((h) => h.id === S.me) || B.humans[0] || { id: 'owner', name: 'You', avatar: '' };
 const whoButtons = () => B.humans.map((h) => `<button class="hm" data-me="${esc(h.id)}">${humanFace(h)}<b>${esc(h.name)}</b></button>`).join('');
 function paintMe() {
-  const several = B.humans.length > 1, m = me(), ask = several && !B.humans.some((h) => h.id === S.me);
+  const several = B.humans.length > 1 && !PASS.person, m = me(), ask = several && !B.humans.some((h) => h.id === S.me);
   $('#meBtn').hidden = !several; $('#meBtn').innerHTML = `${humanFace(m)}<span class="nm">${esc(m.name)}</span>`; $('#meBtn').title = `You're ${m.name}. Switch`;
   $('#joinWho').hidden = !ask; $('#joinBtn').hidden = ask;
   if (ask) $('#joinWho .who').innerHTML = whoButtons();

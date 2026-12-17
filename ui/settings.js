@@ -40,14 +40,35 @@ const everyOpts = (cur) => withCur([0, 15, 30, 60, 180, 360, 720, 1440], cur || 
 // Passcode card. CLI: room passcode.
 async function renderPass() {
   const r = await api('/passcode'); if (!r || r.error) return;
-  Object.assign(PASS, r);
+  delete PASS.codes; Object.assign(PASS, r);
   $('#passNow').textContent = r.set ? `On.${r.localSkips ? " This Mac's browser skips it." : ''}` : 'Off. Only this computer can open the room.';
   $('#passSet').textContent = r.set ? 'Change' : 'Set'; $('#passClear').hidden = !r.set;
   $('#passLocal').checked = !!r.localSkips; $('#passLocal').disabled = !r.set;
+  paintCodes();
 }
+// Each person's own passcode. Set here only: the CLI would leave it in a transcript.
+function paintCodes() {
+  const box = $('#passPeople'), list = $('#passPeople .setform'), has = PASS.codes || [];
+  const others = PASS.person && PASS.person !== 'owner' ? [] : B.humans.filter((h) => h.id !== 'owner');
+  box.hidden = !PASS.set || !others.length;
+  const html = others.map((h) => {
+    const id = esc(h.id), name = esc(h.name), on = has.includes(h.id), verb = on ? 'Change' : 'Set';
+    return `<label for="code-${id}">${name}</label><span><input type="password" id="code-${id}" data-code="${id}" autocomplete="new-password" placeholder="${on ? 'Has a passcode' : '8 or more characters'}"> <button class="chip" data-codeset="${id}" aria-label="${verb} ${name}'s passcode">${verb}</button>${on ? ` <button class="chip" data-codeoff="${id}" aria-label="Remove ${name}'s passcode">Remove</button>` : ''}</span>`;
+  }).join('');
+  if (list.dataset.was !== html) { list.innerHTML = html; list.dataset.was = html; } // a repaint keeps what's half typed
+}
+$('#passPeople').onclick = (e) => {
+  const { codeset, codeoff } = e.target.dataset, human = codeset || codeoff; if (!human) return;
+  const name = B.humans.find((h) => h.id === human)?.name || human;
+  if (codeoff) return passOp({ op: 'person-remove', human }, `${name}'s passcode removed`, `Remove ${name}'s passcode`);
+  const inp = $(`#code-${CSS.escape(human)}`), code = inp.value;
+  if (code.length < 8) { toast('8 to 64 characters'); return inp.focus(); }
+  inp.value = ''; passOp({ op: 'person-set', human, code }, `${name}'s passcode set`, `Set ${name}'s passcode`);
+};
+$('#passPeople').onkeydown = (e) => { if (e.key === 'Enter' && e.target.dataset.code) $(`[data-codeset="${CSS.escape(e.target.dataset.code)}"]`).click(); };
 // Changing, clearing or loosening a set passcode asks for the current one.
 const passOp = async (b, done, title) => {
-  if (PASS.set) { b.old = await askCode(title, '', 'Save', 'Current passcode'); if (b.old == null) return renderPass(); }
+  if (PASS.set) { b.old = await askCode(title, '', 'Save', b.human ? 'Room passcode' : 'Current passcode'); if (b.old == null) return renderPass(); }
   const r = await api('/passcode', b); if (!r || r.error) { toast(r?.error || 'Not saved'); return renderPass(); } toast(r.sharingOff ? `${done}. Sharing is off too.` : done); renderPass();
 };
 $('#passSet').onclick = () => { const code = $('#passNew').value; $('#passNew').value = ''; passOp({ op: 'set', code }, 'Passcode set', 'Change the passcode'); };

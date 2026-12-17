@@ -5,6 +5,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 ## 0.1.2 (unreleased)
 
 ### Added
+- Settings, Security: give each person in the room their own passcode. It signs them in by name, to read and chat; everything else stays the owner's, and the server refuses it. Removing the person or their passcode locks their devices out at once. Squiggles and the terminal can't set one; `room passcode status` lists who has one.
 - Chat and the 1:1 take PDFs and text files too (drop, paste or the paperclip; `tell --image` takes them). Claude squiggles get PDFs as documents; others get the saved path.
 - Inbox: PDFs, spreadsheets, images and other binaries reach the lead by path instead of as raw bytes.
 - Screen helpers keep their Screen Recording permission across rebuilds: they're signed with your Developer ID or Apple Development certificate when you have one (`SQUIGGLES_SIGN_IDENTITY` overrides), and rebuild only when source, plist or certificate change.

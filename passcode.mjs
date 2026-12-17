@@ -4,6 +4,8 @@
 // restart, and gated merges check the caller's process tree first.
 // Sessions are never written, so unlocks end with a restart.
 // Local non-browser callers (the CLI, squiggles) always pass; a browser on this Mac passes only when local skips is on.
+// A person in the room can have their own code (`codes`, by person id): it signs them in as themself, so nobody picks a name.
+// The room's own code names nobody and is the owner's.
 // With no passcode set, this computer gets in and nothing else: sharing never opens an unlocked room.
 import crypto from 'node:crypto';
 
@@ -13,12 +15,18 @@ const PROXIED = /\.(ts\.net|trycloudflare\.com)$/i; // hosts only tailscale serv
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const hashCode = (code, salt) => crypto.scryptSync(String(code), salt, 32).toString('hex');
 
-export function makePasscode({ read, write, now = () => Date.now(), localBrowser = async () => false }) {
-  const disk = (p) => (p?.hash ? { salt: p.salt, hash: p.hash, localSkips: !!p.localSkips, ...(p.codeLen && { codeLen: p.codeLen }) } : null);
+export function makePasscode({ read, write, now = () => Date.now(), localBrowser = async () => false, known = () => false }) {
+  const codesOf = (p) => Object.fromEntries(Object.entries(p?.codes || {}).filter(([id, c]) => id !== 'owner' && typeof c?.salt === 'string' && /^[0-9a-f]{64}$/.test(c?.hash || '')).map(([id, c]) => [id, { salt: c.salt, hash: c.hash }]));
+  const disk = (p) => {
+    if (!p?.hash) return null;
+    const codes = codesOf(p);
+    return { salt: p.salt, hash: p.hash, localSkips: !!p.localSkips, ...(p.codeLen && { codeLen: p.codeLen }), ...(Object.keys(codes).length && { codes }) };
+  };
   let mem = disk(read());
   if (read()?.sessions) write(mem); // sessions an older server stored
   const cfg = () => mem;
   const save = (p) => { mem = p?.hash ? { ...disk(p), sessions: p.sessions || {} } : null; write(disk(mem)); };
+  const people = new Map(); // sha(token) -> the person whose own code opened that session
   const fails = new Map(); // client -> { n, until }
   let recent = []; // failure times, all clients
 
@@ -37,17 +45,27 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
   const live = (p) => { const t = now(), s = {}; for (const [k, exp] of Object.entries(p.sessions || {})) if (exp > t) s[k] = exp; return s; };
   const hasSession = (req, p) => { const t = cookieTok(req); return !!t && (live(p)[sha(t)] || 0) > now(); };
 
+  // The person whose own code opened this session, or '': the room's code and local callers name nobody.
+  const who = (req) => { const p = cfg(); return p?.hash && hasSession(req, p) ? people.get(sha(cookieTok(req))) || '' : ''; };
+  const guest = (req) => { const id = who(req); return !!id && id !== 'owner'; };
+
   function ok(req) {
     const p = cfg();
     if (!p?.hash) return isLocal(req);
     if (isLocal(req) && (!isBrowser(req) || p.localSkips)) return true;
     return hasSession(req, p);
   }
-  const status = (req) => { const p = cfg(); return { set: !!p?.hash, ok: ok(req), localSkips: !!p?.localSkips }; };
+  // `codes`: who has their own, for the owner only.
+  const status = (req) => {
+    const p = cfg(), person = who(req), codes = ok(req) && !guest(req) ? Object.keys(p?.codes || {}) : [];
+    return { set: !!p?.hash, ok: ok(req), localSkips: !!p?.localSkips, ...(person && { person }), ...(codes.length && { codes }) };
+  };
 
-  function issue(p) {
+  function issue(p, human = '') {
     const tok = crypto.randomBytes(32).toString('hex'), sessions = live(p);
-    sessions[sha(tok)] = now() + TTL; save({ ...p, sessions }); return tok;
+    for (const k of people.keys()) if (!sessions[k]) people.delete(k);
+    sessions[sha(tok)] = now() + TTL; if (human) people.set(sha(tok), human);
+    save({ ...p, sessions }); return tok;
   }
   const cookie = (req, tok, age = TTL / 1000) => {
     const secure = req.headers?.['x-forwarded-proto'] === 'https' || PROXIED.test(String(req.headers?.host || '').split(':')[0]);
@@ -55,9 +73,11 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
   };
 
   const err = (m, code = 400) => Object.assign(new Error(m), { code });
+  const same = (code, c) => crypto.timingSafeEqual(Buffer.from(c.hash, 'hex'), Buffer.from(hashCode(code, c.salt), 'hex'));
   // The code against the hash, behind the same per-client and global limits as unlocking. Step-up checks answer a wrong code
   // with 403: the page reloads to the lock screen on 401, which means the session ended.
-  function check(req, p, code, bad = 401) {
+  // `all` also tries each person's own code. Returns whose it was: '' for the room's.
+  function check(req, p, code, bad = 401, all = false) {
     // An empty code is a slip, not a guess: refused without counting.
     if (code == null || code === '') throw err('wrong passcode', bad);
     const c = client(req), f = fails.get(c) || { n: 0, until: 0 }, t = now();
@@ -65,20 +85,21 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
     if (f.until > t) throw err(`too many tries, wait ${Math.ceil((f.until - t) / 1000)} s`, 429);
     // The global cap is for remote guessing: remote failures fill it, and it never blocks this Mac.
     if (!isLocal(req) && recent.length >= 30) throw err('too many tries, wait a few minutes', 429);
-    const want = Buffer.from(p.hash, 'hex'), got = Buffer.from(hashCode(code ?? '', p.salt), 'hex');
-    if (!crypto.timingSafeEqual(want, got)) {
+    const hits = [['', p], ...(all ? Object.entries(p.codes || {}) : [])].filter(([, c]) => same(code, c)).map(([id]) => id).filter((id) => !id || known(id));
+    if (!hits.length) {
       // Local failures stay out of the global count; a local process could read the hash from room.json anyway.
       f.n++; if (!isLocal(req)) recent.push(t);
       if (f.n >= 5) f.until = t + Math.min(15 * 60000, 30000 * 2 ** (f.n - 5));
       fails.set(c, f); throw err('wrong passcode', bad);
     }
-    fails.delete(c);
+    fails.delete(c); return hits[0];
   }
   // Gated merges: a live unlocked session cookie, from a browser that typed the passcode.
+  // A person's own code never counts: these are the owner's.
   // Not ok(): local non-browser callers and local skips pass that. No passcode set means no sessions, so no.
   function session(req, what = 'merging gated work') {
     const p = cfg(); if (!p?.hash) throw err(`Set a room passcode first (Settings > Security): ${what} needs it`, 403);
-    if (!hasSession(req, p)) throw Object.assign(err('Unlock with the room passcode first', 403), { unlock: true });
+    if (!hasSession(req, p) || guest(req)) throw Object.assign(err('Unlock with the room passcode first', 403), { unlock: true });
     return true;
   }
 
@@ -87,7 +108,7 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
   function owner(req) {
     const p = cfg(); if (!p?.hash) throw err('Set a room passcode first (Settings > Security): running an ask needs it', 401);
     if (!isLocal(req)) throw err('Run works only on the computer running the room: copy the command instead', 403);
-    if (!hasSession(req, p)) throw Object.assign(err('Unlock with the room passcode first', 401), { unlock: true });
+    if (!hasSession(req, p) || guest(req)) throw Object.assign(err('Unlock with the room passcode first', 401), { unlock: true });
     return true;
   }
 
@@ -104,36 +125,67 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
   // Changing, clearing or loosening a set passcode needs the current one, from anyone, CLI included.
   function allowed(req, b = {}, p = cfg() || {}) {
     if (!ok(req)) throw err('locked', 401);
-    if (p.hash && ['set', 'clear', 'local'].includes(b.op)) check(req, p, b.old, 403);
+    if (p.hash && ['set', 'clear', 'local', 'person-set', 'person-remove'].includes(b.op)) check(req, p, b.old, 403);
   }
+
+  const taken = (code, p, but = '') => Object.entries(p.codes || {}).some(([id, c]) => id !== but && same(code, c));
+  const endFor = (human) => {
+    if (!mem) return;
+    const sessions = live(mem);
+    for (const [k, id] of people) if (id === human) { delete sessions[k]; people.delete(k); }
+    save({ ...mem, sessions });
+  };
+  // The person left the room, or lost their code: it stops working and their devices are locked out.
+  const forget = (human) => {
+    if (!mem) return;
+    const { [human]: _, ...codes } = mem.codes || {};
+    save({ ...mem, codes, sessions: mem.sessions }); endFor(human);
+  };
 
   function op(req, b = {}) {
     const p = cfg() || {};
     if (b.op === 'unlock') {
       if (!p.hash) return { body: status(req) };
-      check(req, p, b.code);
-      return { body: { ...status(req), ok: true }, cookie: cookie(req, issue(p)) };
+      const human = check(req, p, b.code, 401, true);
+      return { body: { ...status(req), ok: true, ...(human && { person: human }) }, cookie: cookie(req, issue(p, human)) };
     }
     if (b.op === 'lock') {
       const t = cookieTok(req);
-      if (t && p.sessions) { const sessions = live(p); delete sessions[sha(t)]; save({ ...p, sessions }); }
+      if (t && p.sessions) { const sessions = live(p); delete sessions[sha(t)]; people.delete(sha(t)); save({ ...p, sessions }); }
       return { body: { ...status(req), ok: false }, cookie: cookie(req, '', 0) };
     }
     allowed(req, b, p);
     if (b.op === 'set') {
       const code = String(b.code ?? '');
       if (code.length < MIN_CODE || code.length > 64) throw err(`passcode: ${MIN_CODE} to 64 characters`);
-      const salt = crypto.randomBytes(16).toString('hex');
-      const next = { salt, hash: hashCode(code, salt), localSkips: !!p.localSkips, codeLen: code.length, sessions: {} }; // codeLen: older codes may be shorter, and sharing needs MIN_CODE+
+      if (taken(code, p)) throw err("That is someone's own passcode. Pick another");
+      const me = who(req), salt = crypto.randomBytes(16).toString('hex');
+      people.clear();
+      const next = { salt, hash: hashCode(code, salt), localSkips: !!p.localSkips, codeLen: code.length, codes: p.codes, sessions: {} }; // codeLen: older codes may be shorter, and sharing needs MIN_CODE+
       save(next);
       // The device that set it stays unlocked; every other session ends.
-      return isBrowser(req) ? { body: { ...status(req), ok: true }, cookie: cookie(req, issue(next)) } : { body: status(req) };
+      return isBrowser(req) ? { body: { ...status(req), ok: true, ...(me && { person: me }) }, cookie: cookie(req, issue(next, me)) } : { body: status(req) };
     }
-    if (b.op === 'clear') { save(null); return { body: status(req), cookie: cookie(req, '', 0) }; }
+    if (b.op === 'clear') { people.clear(); save(null); return { body: status(req), cookie: cookie(req, '', 0) }; }
     if (b.op === 'local') { if (!p.hash) throw err('no passcode set'); save({ ...p, localSkips: !!b.on }); return { body: status(req) }; }
+    if (b.op === 'person-set' || b.op === 'person-remove') {
+      const human = String(b.human || '');
+      if (!p.hash) throw err('Set a room passcode first');
+      if (human === 'owner') throw err("The owner uses the room's own passcode");
+      if (b.op === 'person-remove') { forget(human); return { body: status(req) }; }
+      if (!known(human)) throw err('No such person in the room', 404);
+      const code = String(b.code ?? '');
+      if (code.length < MIN_CODE || code.length > 64) throw err(`passcode: ${MIN_CODE} to 64 characters`);
+      if (same(code, p)) throw err('That is the room passcode. Pick another');
+      if (taken(code, p, human)) throw err('Someone else already has that passcode. Pick another');
+      const salt = crypto.randomBytes(16).toString('hex');
+      save({ ...p, codes: { ...p.codes, [human]: { salt, hash: hashCode(code, salt) } } });
+      endFor(human); // a new code ends the old one's devices
+      return { body: status(req) };
+    }
     if (b.op === 'status' || !b.op) return { body: status(req) };
-    throw err('op: unlock, lock, set, clear, local or status');
+    throw err('op: unlock, lock, set, clear, local, person-set, person-remove or status');
   }
 
-  return { ok, status, op, allowed, prove, session, owner, page, codeLen: () => mem?.codeLen || 0, isLocal };
+  return { ok, status, who, forget, endFor, op, allowed, prove, session, owner, page, codeLen: () => mem?.codeLen || 0, isLocal };
 }

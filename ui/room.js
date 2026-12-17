@@ -1385,6 +1385,11 @@ async function askPasscode() {
 // With a passcode set and no session, the splash asks for it; unlocking reloads into the room.
 async function passGate() {
   Object.assign(PASS, await fetch('/api/passcode').then((r) => r.json()).catch(() => ({})));
+  // A person's own passcode says who this is, over the name this browser remembers. localStorage first: board.js may not have run.
+  // The mark says a sign-in chose the name, so it goes with it: trying someone's passcode here doesn't leave you as them.
+  if (PASS.person) { localStorage.setItem('agents.me', PASS.person); localStorage.setItem('agents.signed', '1'); S.me = PASS.person; }
+  else if (PASS.ok && localStorage.getItem('agents.signed')) { localStorage.removeItem('agents.signed'); localStorage.removeItem('agents.me'); S.me = ''; }
+  document.body.classList.toggle('invited', !!PASS.person && PASS.person !== 'owner');
   if (PASS.ok || PASS.ok === undefined) return;
   $('#joinBtn').hidden = true;
   if (!PASS.set) { $('#lockNote').textContent = 'Set a room passcode on the computer running the room first.'; return new Promise(() => {}); }
