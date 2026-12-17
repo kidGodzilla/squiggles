@@ -34,6 +34,7 @@ import { createUploads } from './uploads.mjs';
 import { MAIN, createPush, jsonlLog, Refused as PushRefused } from './push.mjs';
 import { wantsPrecheck, precheckPrompt, runPrecheck, PRECHECK_MODEL } from './precheck.mjs';
 import { burns, burnDue, BURN_TEXT } from './burn.mjs';
+import * as midturn from './midturn.mjs';
 import { createWaits, bgStarted, bgEnded, ownRuns, waitingOn } from './waits.mjs';
 import { createWatches } from './watches.mjs';
 import { mimeFor } from './mime.mjs';
@@ -173,7 +174,7 @@ const R = (id) => {
 };
 function saveState() {
   const out = {};
-  for (const [id, { proc, caff, cx, cxThread, cxLast, sig, subs, bg, bgUse, prechecking, ...r }] of rt) out[id] = r;
+  for (const [id, { proc, caff, cx, cxThread, cxLast, sig, subs, bg, bgUse, mid, held, heldT, prechecking, ...r }] of rt) out[id] = r;
   // Every '*' key is server state; a fixed list dropped '*alerted'.
   for (const k of Object.keys(persisted)) if (k[0] === '*' && persisted[k]) out[k] = persisted[k];
   fs.writeFileSync(STATE, JSON.stringify(out, null, 2));
@@ -360,7 +361,7 @@ function launch(s) {
   // CLAUDE_ENV_FILE runs before each Bash command: nvm's Node, not Homebrew's.
   const proc = spawn(resolveBin('claude'), args, { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA, CLAUDE_ENV_FILE: path.join(ROOT, 'bin', 'squiggle-env.sh'), ...mcp.env } });
   lowPriority(s, proc);
-  r.proc = proc;
+  r.proc = proc; r.mid = midturn.fresh(); unhold(r);
   let buf = '', lastText = '';
   proc.stdout.on('data', (chunk) => {
     buf += chunk;
@@ -374,6 +375,11 @@ function launch(s) {
       if (ev.type === 'assistant') for (const c of ev.message?.content || []) if (c.type === 'tool_use' && c.name === 'Bash') (r.bgUse ||= {})[c.id] = { at: Date.now(), timeout: Number(c.input?.timeout) || 120000 };
       { const b = bgStarted(ev, (id) => r.bgUse?.[id]), e = bgEnded(ev); if (b) (r.bg ||= {})[b] = Date.now(); if (e && r.bg) delete r.bg[e];
         if (ev.type === 'user') for (const c of ev.message?.content || []) if (c.type === 'tool_result') delete r.bgUse?.[c.tool_use_id]; }
+      if (r.proc === proc) { // a person's message moves what's running to the background (midturn.mjs)
+        if (midturn.follow(r.mid, ev, r.step)) moveNow(s.id);
+        if (r.held && (ev.type === 'assistant' || (ev.type === 'system' && ev.subtype === 'init'))) unhold(r); // the next turn has begun
+        if (r.held && !midturn.stillMoved(r.mid) && !r.heldT) r.heldT = setTimeout(() => heldOver(s.id, proc), HELD_MS);
+      }
       if (ev.type === 'system' && ev.subtype === 'init') { r.sessionId = ev.session_id; saveState(); }
       else if (ev.type === 'system' && ev.subtype === 'task_started' && ev.task_type === 'local_agent') subStart(s.id, ev);
       else if (ev.type === 'system' && (ev.subtype === 'task_notification' || (ev.subtype === 'task_updated' && /^(completed|failed|killed|stopped)$/.test(ev.patch?.status || '')))) subEnd(s.id, ev.task_id, ev.status || ev.patch?.status);
@@ -406,17 +412,21 @@ function launch(s) {
       }
       else if (ev.type === 'result') {
         // total_cost_usd counts the whole session, across --resume: the turn's share is the rise since the last result.
-        const u = ev.usage || {}, c = ev.total_cost_usd || 0, sid = ev.session_id;
+        const u = ev.usage || {}, c = ev.total_cost_usd || 0, sid = ev.session_id, said = ev.result || lastText;
+        const tok = { in: (r.part?.in || 0) + (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), out: (r.part?.out || 0) + (u.output_tokens || 0) };
+        // It answered a person while its command runs on. The turn goes on (no restart, relaunch or compaction); tokens add up, and the cost mark stays put, so the ledger gets one whole turn.
+        if (r.proc === proc && midturn.holds(r.mid, { isError: ev.is_error, subtype: ev.subtype, status: statusLine(said)?.status })) { r.part = tok; holdTurn(s, said); continue; }
+        delete r.part;
         const prev = r.costSession === sid ? r.costSeen || 0 : r.resumedFrom === sid ? null : 0;
-        r.spent = { in: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), out: u.output_tokens || 0, ...(prev === null || c < prev ? {} : { cost: +(c - prev).toFixed(6) }) };
+        r.spent = { ...tok, ...(prev === null || c < prev ? {} : { cost: +(c - prev).toFixed(6) }) };
         r.costSession = sid; r.costSeen = c;
-        turnEnded(s, ev.result || lastText, ev.is_error, ev.subtype); if (ev.subtype === 'error_max_turns') { r.proc?.kill('SIGTERM'); } }
+        turnEnded(s, said, ev.is_error, ev.subtype); if (ev.subtype === 'error_max_turns') { r.proc?.kill('SIGTERM'); } }
     }
   });
   proc.stderr.on('data', (d) => emit(s.id, { k: 'log', text: maskCut(d, 2000) }));
   proc.on('exit', (code) => {
     if (r.proc !== proc) return; // replaced by a relaunch
-    r.proc = null; r.compacting = false;
+    r.proc = null; r.compacting = false; unhold(r); delete r.mid;
     if (ownRuns(r) && r.status === 'waiting') setStatus(s.id, 'idle', `background run ended with the process; next wake picks it up: ${r.note || ''}`);
     for (const t of Object.keys(r.subs || {})) subEnd(s.id, t, 'stopped');
     delete r.bg; delete r.bgUse;
@@ -721,8 +731,14 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
   let content = labelled(text, { from, who: who?.name, leadId, name: peer }) + context + (images.length ? `\n\n(Attached: ${images.map((f) => path.join(FILES, f)).join(', ')})` : '');
   const shown = { k: 'user', text, from, ...(who && { human: who.id }), ...(images.length && { imgs: images.map((f) => `/files/${f}`) }), ...(ch && { ch }) };
   // Mid-turn: the owner hears at once that it landed, and the squiggle answers it before carrying on.
-  const midTurn = () => {
+  const midTurn = (claude) => {
     if (r.status !== 'working' || !who || replay) return;
+    if (claude && r.mid) { // what's running moves to the background, so the message is read now
+      const now = midturn.asked(r.mid), m = midturn.stillMoved(r.mid), st = r.step;
+      emit(id, { k: 'log', text: `${s.name || id} is mid-turn${st ? ` (${st.what})` : ''}; ${now ? 'that moves to the background, and this is answered now' : m ? 'that runs on in the background, and this is answered now' : 'reads this next and answers first'}` });
+      content += midturn.MOVE_NOTE; if (now) moveNow(id);
+      return;
+    }
     const st = r.step, mins = st && Math.floor((Date.now() - st.at) / 60000);
     emit(id, { k: 'log', text: `${s.name || id} is mid-turn${st ? ` (${st.what}${mins ? `, ${mins} min` : ''})` : ''}; reads this after that step and answers first` });
     content += '\n\n(Sent while you were mid-turn: answer this first, in a few words, then carry on.)';
@@ -747,7 +763,7 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
   if (!r.proc) launch(s);
   r.lastWake = now(); r.turns = 0; r.board0 = ownNotes(id);
   if (!replay) emit(id, shown);
-  midTurn();
+  midTurn(true);
   setStatus(id, 'working', '');
   r.proc.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: images.length ? [{ type: 'text', text: content }, ...images.map(imageBlock).filter(Boolean)] : content } }) + '\n');
 }
@@ -926,6 +942,26 @@ function askTeammate(s, to, note, task) {
   if (!blockedNew(s, to, note)) return;
   try { send(to, blockedAsk(s, note, task), s.id); } catch (e) { console.error('blocked ask', s.id, to, e.message); inbox.push(`[${s.name} · BLOCKED] ${note} (couldn't reach ${to}: ${e.message})`); flushInbox(); }
 }
+// What a turn said reaches whoever asked: relayed squiggles and the DMs of people who wrote.
+function answered(s, text, isError) {
+  const relay = R(s.id).relay; if (relay?.length && !isError && text?.trim()) { delete R(s.id).relay; saveState(); const said = s.lead ? unstale(s.id, text) : text; if (said.trim()) for (const t of new Set(relay)) emit(t, { k: 'say', text: said, by: s.id }); }
+  { const r = R(s.id), to = r.dmFrom || []; delete r.dmFrom; if (!isError && text?.trim()) { let ch = false; for (const h of to) ch = chatLists.touch(h, s.lead ? 'lead' : 'dm:' + s.id).changed || ch; if (ch) chatListsChanged(); } }
+}
+// A person's answer doesn't wait for a long command (midturn.mjs).
+const HELD_MS = Number(process.env.SQUIGGLES_HELD_MS) || 60000; // tests only shorten it
+function moveNow(id) { const r = R(id); r.proc?.stdin.write(JSON.stringify(midturn.moveRequest(r.mid, `move-${Date.now()}`)) + '\n'); }
+function holdTurn(s, text) {
+  const r = R(s.id); unhold(r); r.held = { text };
+  answered(s, text, false);
+  r.step = midturn.stillMoved(r.mid); setStatus(s.id, 'working', '');
+}
+function unhold(r) { clearTimeout(r.heldT); delete r.heldT; delete r.held; }
+// The moved command ended and the CLI started no turn for it: end with what was said, or the squiggle would look busy forever.
+function heldOver(id, proc) {
+  const r = R(id), s = loadSquiggle(id), text = r.held?.text; if (!r.held) return;
+  unhold(r); if (!s || r.proc !== proc || r.status !== 'working') return;
+  turnEnded(s, statusLine(text)?.status === 'waiting' ? 'IDLE: its background command ended with nothing more said' : text, false, 'success');
+}
 function turnEnded(s, text, isError, subtype) {
   const p = providerOf(s), reset = !p && parseReset(text); if (reset) limitHit(reset);
   const limited = !p && limit.until && (reset || isError);
@@ -950,8 +986,7 @@ function turnEnded(s, text, isError, subtype) {
     const sp = r.spent || (r.usageMark ? { in: (u.in || 0) - (m.in || 0), out: (u.out || 0) - (m.out || 0) } : {}); // no mark yet: tokens so far are all-time
     r.usageMark = { ...u }; delete r.spent;
     if (sp.in || sp.out || sp.cost) try { ledger.add({ id: s.id, wake: r.lastWake, provider: p || 'claude', model: modelFor(s), ...sp }); } catch {} }
-  const relay = R(s.id).relay; if (relay?.length && !isError && text?.trim()) { delete R(s.id).relay; saveState(); const said = s.lead ? unstale(s.id, text) : text; if (said.trim()) for (const t of new Set(relay)) emit(t, { k: 'say', text: said, by: s.id }); }
-  { const r = R(s.id), to = r.dmFrom || []; delete r.dmFrom; if (!isError && text?.trim()) { let ch = false; for (const h of to) ch = chatLists.touch(h, s.lead ? 'lead' : 'dm:' + s.id).changed || ch; if (ch) chatListsChanged(); } }
+  answered(s, text, isError);
   const own = st.status === 'done' && !s.lead ? ownTasks(s.id, R(s.id).lastWake) : [];
   emit(s.id, { k: 'end', status: st.status, note: st.note, ...(own.length && { proactive: own }) });
   setStatus(s.id, st.status, st.note, own);
@@ -1569,7 +1604,7 @@ function serveFile(res, file, csp = FILE_CSP) {
   fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
 }
 const view = (s) => {
-  const { proc, caff, cx, cxThread, cxLast, sig, ...r } = R(s.id);
+  const { proc, caff, cx, cxThread, cxLast, sig, mid, held, heldT, ...r } = R(s.id);
   if (r.note) r.note = maskText(r.note); // saved before the mask
   return { ...s, ...r, alwaysWakes: alwaysWakes(s), compactAt: compactAt(s), voice: voiceFor(s.id), charter: readText(path.join(sqDir(s.id), 'charter.md')) };
 };
