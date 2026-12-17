@@ -23,8 +23,23 @@ test('The owner seeds #team, #lead, goals and DMs from the last 14 days only', (
   assert.deepEqual([l.starred, l.muted], [[], []]);
 });
 
-test('anyone else starts with #team and a DM with the owner', () => {
-  assert.deepEqual(seedList('thomas', { squiggles, events, now }), { joined: ['team'], starred: [], muted: [], dms: ['dm:owner'] });
+test('anyone else starts with #team, #lead, the owner and every squiggle that is not paused', () => {
+  const l = seedList('thomas', { squiggles: squiggles.map((s) => ({ ...s, paused: s.id === 'bo' })), events, now });
+  assert.deepEqual([l.joined, l.dms], [['team', 'lead'], ['dm:owner', 'dm:ada', 'dm:iris']]);
+});
+
+test('an older list with no DMs, or only the owner, gets the squiggles once; closing them all sticks', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-lists-')), file = path.join(root, 'chat-lists.json');
+  const old = { joined: ['team', 'goal:site'], starred: ['goal:site'], muted: ['team'], dms: ['dm:owner'] };
+  fs.writeFileSync(file, JSON.stringify({ thomas: old, ann: { ...old, dms: [] }, kim: { ...old, dms: ['dm:bo'] }, owner: { ...old, dms: [] } }));
+  const store = createChatLists(root, (h) => seedList(h, { squiggles, events, now })), all = ['dm:owner', 'dm:ada', 'dm:bo', 'dm:iris'];
+  assert.deepEqual(store.get('thomas'), { joined: ['team', 'goal:site', 'lead'], starred: ['goal:site'], muted: ['team'], dms: all });
+  assert.deepEqual(store.get('ann').dms, all);
+  assert.deepEqual(store.get('kim').dms, ['dm:bo'], 'a list with squiggles of their own choosing is left alone');
+  assert.deepEqual(store.get('owner').dms, [], "the owner's list never reseeds");
+  for (const d of all) store.op('thomas', 'close', d);
+  assert.deepEqual(store.get('thomas').dms, []); assert.deepEqual(createChatLists(root, () => assert.fail('no reseed')).get('thomas').dms, []);
+  fs.rmSync(root, { recursive: true });
 });
 
 test('ops: join/leave are for channels, open/close for DMs; leaving unstars', () => {

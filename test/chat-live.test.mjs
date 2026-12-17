@@ -217,3 +217,12 @@ test('custom channels: made by CLI, in both lists; plain posts wake no one, @nam
   assert.match(cli('channels', 'archive', '#launch-plan'), /archive #launch: done/);
   assert.match(cli('post', '#launch-plan', 'too late'), /archived/);
 });
+
+test("a new person's sidebar lists #lead and the squiggles that aren't paused", async () => {
+  await api('/api/humans', { op: 'add', name: 'Tom' }, PAGE);
+  const file = path.join(DATA, 'squiggles', 'iris', 'squiggle.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), paused: false }));
+  const c = await get('/api/chat/channels?human=tom');
+  assert.deepEqual([c.channels.map((x) => x.id), c.dms.map((x) => x.id)], [['team', 'lead'], ['dm:owner', 'dm:iris']]);
+  assert.ok(c.more.dms.some((x) => x.id === 'dm:bob'), 'a paused one stays in search');
+});

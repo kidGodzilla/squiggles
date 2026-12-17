@@ -240,7 +240,7 @@ const unstale = (id, text) => {
 };
 const files = createFiles({ root: DATA, extra: Object.fromEntries(Object.entries(CONFIG.fileSources || {}).map(([k, v]) => [k, tilde(v)])), tasks: () => { try { return board.view(); } catch { return []; } } });
 // Each person's Chat sidebar: first read seeds from their last 14 days of posts.
-const chatLists = createChatLists(DATA, (h) => seedList(h, { squiggles: listSquiggles().map((x) => ({ id: x.id, lead: !!x.lead })), events: (id) => tailEvents(id, 5000) }));
+const chatLists = createChatLists(DATA, (h) => seedList(h, { squiggles: listSquiggles().map((x) => ({ id: x.id, lead: !!x.lead, paused: !!x.paused })), events: (id) => tailEvents(id, 5000) }));
 const chatRooms = createChatRooms(DATA); // channels people make
 function chatListsChanged() { const line = `data: ${JSON.stringify({ id: '*board', ev: { k: 'chatlists' } })}\n\n`; for (const res of clients) res.write(line); }
 // Awake squiggles: while one with awake: true is working, caffeinate keeps the display on and the Mac from idle sleep or locking.

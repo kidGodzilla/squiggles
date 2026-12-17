@@ -10,9 +10,9 @@ const OPS = { join: ['joined', true], leave: ['joined', false], star: ['starred'
 export const LIST_OPS = Object.keys(OPS);
 
 // A first list. The owner: #team, #lead, goal channels they posted in and anyone they messaged in the last 14 days.
-// Anyone else: #team and a DM with the owner. events(id) is a squiggle's history, oldest first.
+// Anyone else: #team, #lead, and DMs with the owner and every squiggle that isn't paused. events(id) is a squiggle's history, oldest first.
 export function seedList(human, { squiggles = [], events = () => [], now = Date.now(), days = 14 } = {}) {
-  if (human !== 'owner') return { joined: ['team'], starred: [], muted: [], dms: ['dm:owner'] };
+  if (human !== 'owner') return { joined: ['team', 'lead'], starred: [], muted: [], dms: ['dm:owner', ...squiggles.filter((s) => !s.lead && !s.paused).map((s) => `dm:${s.id}`)], squiggles: true };
   const joined = new Set(['team', 'lead']), dms = new Set(), since = now - days * DAY;
   for (const s of squiggles) {
     for (const ev of events(s.id) || []) {
@@ -55,11 +55,19 @@ export function createChatLists(root, seed) {
   const write = (all) => { const tmp = `${FILE}.tmp`; fs.writeFileSync(tmp, JSON.stringify(all, null, 2) + '\n'); fs.renameSync(tmp, FILE); };
   const clean = (l) => Object.fromEntries(KEYS.map((k) => [k, Array.isArray(l?.[k]) ? l[k] : []]));
   // First read seeds and saves, so the migration runs once per person.
+  // squiggles: true marks a list seeded with them. An older one whose DMs are empty or only the owner gets them once,
+  // keeping its channels, stars and mutes; a person who closes every DM later keeps them closed.
   function get(human) {
-    const all = read(); if (all[human]) return clean(all[human]);
-    all[human] = clean(seed(human)); write(all); return all[human];
+    const all = read(), had = all[human], old = had && clean(had);
+    if (old && (human === 'owner' || had.squiggles || old.dms.some((d) => d !== 'dm:owner'))) return old;
+    const first = seed(human), l = clean(first);
+    if (old) for (const k of KEYS) l[k] = [...new Set([...old[k], ...l[k]])];
+    all[human] = { ...l, ...(first.squiggles && { squiggles: true }) }; write(all); return l;
   }
-  function op(human, o, ch) { const l = applyOp(get(human), o, ch), all = read(); all[human] = l; write(all); return l; }
+  function op(human, o, ch) {
+    const l = applyOp(get(human), o, ch), all = read();
+    all[human] = { ...l, ...(all[human]?.squiggles && { squiggles: true }) }; write(all); return l;
+  }
   // Posting opens a DM and joins a channel (spec sections 1 and 2); no write when it's already there.
   function touch(human, ch) {
     const l = get(human), dm = ch.startsWith('dm:');
