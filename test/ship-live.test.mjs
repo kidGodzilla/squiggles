@@ -67,3 +67,20 @@ test('a squiggle naming another is recorded as itself', async () => {
   await say('ux', `sign ${id} as ux`); await until(() => signed().includes('ux'), 'Cora signed');
   assert.deepEqual(signed(), ['terminal', 'apps', 'ux']);
 });
+
+test('a person can\'t have or sign with a squiggle\'s id, and a squiggle can\'t take a person\'s', async () => {
+  const PAGE = { 'content-type': 'application/json', 'user-agent': 'Mozilla/5.0', 'sec-fetch-site': 'same-origin', origin: base };
+  const page = (p, b) => fetch(base + p, { method: 'POST', headers: PAGE, body: JSON.stringify(b) });
+  const set = await page('/api/passcode', { op: 'set', code: 'demo-code-not-real' }); PAGE.cookie = (set.headers.get('set-cookie') || '').split(';')[0];
+  assert.equal((await (await page('/api/humans', { op: 'add', id: 'ux', name: 'Uma' })).json()).id, 'ux-2');
+  assert.equal((await (await page('/api/humans', { op: 'add', name: 'Pat' })).json()).id, 'pat');
+
+  const no = await page('/api/squiggles', { name: 'Pat', role: 'Test', charter: 'Test fixture.' });
+  assert.match((await no.json()).error || '', /pat is a person's id/); assert.ok(!fs.existsSync(path.join(d, 'squiggles', 'pat')));
+
+  // One typed into humans.json by hand still can't sign as the squiggle.
+  const F = path.join(d, 'humans.json'), { humans } = JSON.parse(fs.readFileSync(F, 'utf8'));
+  fs.writeFileSync(F, JSON.stringify({ humans: [...humans, { id: 'lead', name: 'Lee', avatar: '' }] }));
+  assert.equal((await page('/api/tasks', { op: 'ship', id, human: 'lead' })).status, 403); assert.ok(!signed().includes('lead'));
+  assert.equal((await page('/api/tasks', { op: 'ship', id, human: 'pat' })).status, 200); assert.ok(signed().includes('pat'));
+});

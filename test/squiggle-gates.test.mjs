@@ -444,4 +444,5 @@ test('a sign-off is from whoever sent it, never the name in the request', () => 
   assert.deepEqual(shipBy({ from: 'terminal', claimed: 'someone', squiggle }), { by: 'terminal' });
   assert.deepEqual(shipBy({ from: 'owner', squiggle }), { by: 'owner' });
   assert.deepEqual(shipBy({ from: 'owner', human: 'pat', squiggle }), { by: 'pat' });
+  assert.equal(shipBy({ from: 'owner', human: 'kit', squiggle }).status, 403, 'a person whose id is a squiggle\'s');
 });

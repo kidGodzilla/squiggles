@@ -153,6 +153,7 @@ function setDefaults(b) {
 function createSquiggle({ id, name, role, cwd, charter, every, permissionMode = 'auto', model }) {
   id = squiggleSlug({ id, name });
   if (!id || fs.existsSync(sqDir(id))) throw new Error('name taken or empty');
+  if (humans.all().some((h) => h.id === id)) throw new Error(`${id} is a person's id here: pick another name or id`);
   checkModelEffort({ model }, EXTRA_MODELS); const d = teamDefaults();
   saveSquiggle({ id, name, role, cwd: cwd || '~', every: every == null || every === '' ? d.every : Number(every) || 0, permissionMode, model: model || d.model || undefined, effort: d.effort || undefined, paused: false, created: now() });
   const text = (charter || role || '').trim() + '\n';
@@ -222,7 +223,7 @@ const meetings = createMeetings(DATA, () => {
 const humans = createHumans(DATA, () => {
   const line = `data: ${JSON.stringify({ id: '*board', ev: { k: 'humans' } })}\n\n`;
   for (const res of clients) res.write(line);
-}, { ownerName: CONFIG.userName || 'You' });
+}, { ownerName: CONFIG.userName || 'You', taken: (id) => !!loadSquiggle(id) });
 const tilde = (v) => path.resolve(String(v).replace(/^~(?=\/|$)/, os.homedir()));
 const asks = createAsks({ file: path.join(RUNS, 'asks.json'), log: path.join(RUNS, 'asks.log') });
 const picks = createPicks({ file: path.join(RUNS, 'picks.json') });

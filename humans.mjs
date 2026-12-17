@@ -11,7 +11,8 @@ function checkAvatar(a) {
   throw new Error('avatar: an emoji or up to 4 letters, or an https: or data:image URL');
 }
 
-export function createHumans(root, onChange, { ownerName = 'You' } = {}) {
+// taken: ids a new person can't have, the squiggles'.
+export function createHumans(root, onChange, { ownerName = 'You', taken = () => false } = {}) {
   const OWNER = { id: 'owner', name: ownerName, avatar: '' };
   const FILE = path.join(root, 'humans.json');
   const all = () => {
@@ -26,7 +27,7 @@ export function createHumans(root, onChange, { ownerName = 'You' } = {}) {
     if (op === 'add') {
       name = String(name || '').trim(); if (!name) throw new Error('a human needs a name');
       const base = slug(id || name) || 'human'; let nid = base;
-      for (let n = 2; h.some((x) => x.id === nid); n++) nid = `${base}-${n}`;
+      for (let n = 2; h.some((x) => x.id === nid) || taken(nid); n++) nid = `${base}-${n}`;
       const x = { id: nid, name, avatar: checkAvatar(avatar) }; h.push(x); save(h); return x;
     }
     const x = find(h, id);

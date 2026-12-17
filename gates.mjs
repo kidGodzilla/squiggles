@@ -58,10 +58,12 @@ export function sender({ caller = '', page = false, human, people = [] } = {}) {
   return people.some((h) => h.id === human) ? { from: 'owner', human } : { from: 'owner' };
 }
 
-// Who a sign-off is from: what sender found, never the name in the request. Nobody outside a squiggle's turn signs as one, the lead included.
+// Who a sign-off is from: what sender found, never the name in the request. Nobody outside a squiggle's turn signs as one,
+// the lead included, nor does a person whose id is a squiggle's.
 export function shipBy({ from, human, claimed = '', squiggle = () => false }) {
   if (from !== 'owner' && from !== 'terminal') return { by: from };
-  if (claimed && squiggle(claimed)) return { status: 403, error: `A sign-off as ${claimed} has to come from that squiggle's own turn` };
+  const as = [claimed, human].find((x) => x && squiggle(x));
+  if (as) return { status: 403, error: `A sign-off as ${as} has to come from that squiggle's own turn` };
   return { by: human || from };
 }
 
