@@ -229,6 +229,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - Squiggle builds run two at a time: `xcodebuild` and `gradle` wait for a free slot (at most 15 minutes), and `./gradlew` gets two workers.
 - Merge steps must be jobs: the board refuses a step that opens with approve or sign off, and points to `pick ask` for a yes or no.
 - Steps tagged Owner must be complete when filed: the board refuses blanks like `<host>` or TBD, a secret with no command, and "see the note". Long steps wrap in the Review tab.
+- Shared prompt: when the room's own command guard wrongly refuses harmless work, a squiggle may finish it once, with the file editor or one rerun, and notes it on the task. Never for the guard itself, settings, secrets, customer data or anything that goes live, nor for a refusal by auto mode or a plugin.
 - Shared prompt: the code in a squiggle's area is theirs to shape; in code a task touches they merge repeats and fix small related problems, named in the review note, keeping existing behavior.
 - Squiggles that wake every hour or more often now only drift earlier than their schedule, never later, so each wake lands inside the 1-hour prompt cache. Longer cadences still drift both ways.
 - Squiggles launch with only the built-in tools they use (Task, Bash, Edit, Read, Write, WebFetch, WebSearch, ToolSearch, TaskStop), about 12k fewer tokens a cold wake. Skills are off unless turned on in the sheet or with `set <id> skills true`.
