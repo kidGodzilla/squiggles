@@ -2,7 +2,8 @@
 // run as a long-lived `claude -p` stream-json process. The lead is the only one the user talks to.
 import { dreamDue, dreamPrompt } from './dream.mjs';
 import { ideasDue, ideasBrief } from './ideas.mjs';
-import { resolveBin, guardSpawn } from './bins.mjs';
+import { resolveBin, guardSpawn, lowBin } from './bins.mjs';
+import { plistChanged, reloadItem } from './login-item.mjs';
 import http from 'node:http';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -329,7 +330,12 @@ const launchSig = (s) => JSON.stringify([!!s.chrome, modelFor(s), s.permissionMo
 const BUILDS = path.join(ROOT, 'bin', 'builds');
 const buildEnv = () => ({ PATH: `${BUILDS}:${process.env.PATH}`, AGENTS_BUILDS: BUILDS, GRADLE_OPTS: [process.env.GRADLE_OPTS, '-Dorg.gradle.workers.max=2'].filter(Boolean).join(' ') });
 // Also guards the spawn: a missing CLI fails that squiggle's turn, not the server.
-const lowPriority = (s, proc) => { guardSpawn(proc, (text) => emit(s.id, { k: 'log', text })); if (!s.lead && proc.pid) try { os.setPriority(proc.pid, 10); } catch {} };
+const startCli = (s, bin, args, opts) => {
+  const proc = spawn(...(s.lead ? [bin, args] : lowBin(bin, args)), opts);
+  guardSpawn(proc, (text) => emit(s.id, { k: 'log', text }));
+  if (!s.lead && proc.pid) try { os.setPriority(proc.pid, 10); } catch {}
+  return proc;
+};
 function launch(s) {
   const r = R(s.id); r.sig = launchSig(s);
   // MCP servers: only the ones in its mcp field; a bad saved value means none.
@@ -359,8 +365,7 @@ function launch(s) {
   r.resumedFrom = r.sessionId || null;
 
   // CLAUDE_ENV_FILE runs before each Bash command: nvm's Node, not Homebrew's.
-  const proc = spawn(resolveBin('claude'), args, { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA, CLAUDE_ENV_FILE: path.join(ROOT, 'bin', 'squiggle-env.sh'), ...mcp.env } });
-  lowPriority(s, proc);
+  const proc = startCli(s, resolveBin('claude'), args, { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA, CLAUDE_ENV_FILE: path.join(ROOT, 'bin', 'squiggle-env.sh'), ...mcp.env } });
   r.proc = proc; r.mid = midturn.fresh(); unhold(r);
   let buf = '', lastText = '';
   proc.stdout.on('data', (chunk) => {
@@ -470,11 +475,10 @@ function codexServer(s) {
   // workspace-write keeps .git read-only; the repo's git dir must be a writable root or the squiggle can't commit.
   try { roots.push(timed(`git common-dir ${s.id}`, () => execFileSync('git', ['-C', home(s.cwd), 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).trim()); } catch {}
   // codex/guard.mjs as a PreToolUse hook: the workspace-write sandbox reads everywhere and has network.
-  const proc = spawn(codexBin(), ['app-server', '-c', codexHook.hookConfig(), '-c', 'sandbox_mode="workspace-write"', '-c', 'approval_policy="never"',
+  const proc = startCli(s, codexBin(), ['app-server', '-c', codexHook.hookConfig(), '-c', 'sandbox_mode="workspace-write"', '-c', 'approval_policy="never"',
     // The agents CLI talks to this server over HTTP; the journal lives in the squiggle's folder.
     '-c', 'sandbox_workspace_write.network_access=true', '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`],
   { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } });
-  lowPriority(s, proc);
   const cx = r.cx = { proc, n: 0, wait: new Map(), on: null };
   cx.req = (method, params) => new Promise((res, rej) => { const id = ++cx.n; cx.wait.set(id, { res, rej }); proc.stdin.write(JSON.stringify({ id, method, params }) + '\n'); });
   let buf = '';
@@ -569,11 +573,10 @@ function piServer(s) {
   if (!r.piSession) { r.piSession = crypto.randomUUID(); saveState(); }
   const ext = (Array.isArray(CONFIG.piExtensions) ? CONFIG.piExtensions : []).map((e) => home(String(e)));
   // --no-extensions: discovered extensions could wrap every tool; pi/guard.ts fences Downloads, Desktop and Documents like claude's --disallowedTools.
-  const proc = spawn(process.env.PI_BIN || resolveBin('pi'), ['--mode', 'rpc', '--no-approve', '--model', s.model, '--models', s.model, '--session-id', r.piSession,
+  const proc = startCli(s, process.env.PI_BIN || resolveBin('pi'), ['--mode', 'rpc', '--no-approve', '--model', s.model, '--models', s.model, '--session-id', r.piSession,
     '--no-extensions', ...ext.flatMap((e) => ['-e', e]), '-e', path.join(ROOT, 'pi', 'guard.ts'),
     '--no-skills', '--no-prompt-templates', '--no-mcp', '--append-system-prompt', systemPrompt(s)],
   { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, SQUIGGLES_HOME: DATA } });
-  lowPriority(s, proc);
   const cx = r.cx = { pi: true, model: s.model, proc, on: null, cmd: (m) => proc.stdin.write(JSON.stringify(m) + '\n') };
   let buf = '';
   proc.stdout.on('data', (chunk) => {
@@ -638,10 +641,9 @@ function cursorTurn(s, prompt) {
   const r = R(s.id), cap = s.maxTurns ?? 40;
   if (r.cx) { r.cx.on = null; r.cx.proc.kill('SIGTERM'); r.cx = null; } // the squiggle moved off Codex or Pi
   if (!r.cursorSession) prompt = `${systemPrompt(s)}\n\n---\n\n${prompt}`;
-  const proc = spawn(process.env.CURSOR_BIN || resolveBin('cursor-agent'), ['-p', '--output-format', 'stream-json', '--model', s.model, '--force', '--trust',
+  const proc = startCli(s, process.env.CURSOR_BIN || resolveBin('cursor-agent'), ['-p', '--output-format', 'stream-json', '--model', s.model, '--force', '--trust',
     '--workspace', home(s.cwd), ...(r.cursorSession ? ['--resume', r.cursorSession] : []), '--', prompt],
   { cwd: home(s.cwd), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } });
-  lowPriority(s, proc);
   let lastText = '', ended = false, stopped = false, done = null, errText = '';
   const end = (text, err, subtype) => {
     if (ended) return; ended = true; r.proc = null; turnEnded(s, text, err, subtype);
@@ -1126,7 +1128,9 @@ function maybeRestart() {
   }
   broadcast('*room', { k: 'room', action: 'restarting' });
   if (!supervised) spawn(process.execPath, process.argv.slice(1), { detached: true, stdio: 'inherit', env: { ...process.env, SQUIGGLES_RESPAWN: '1' } }).unref();
-  shutdown(0, false, `restart by ${restartBy || 'unknown'}${supervised ? '' : ', replacement started'}`);
+  const fresh = supervised && plistChanged(Date.now() - process.uptime() * 1000); // a changed login item counts only once loaded again
+  shutdown(0, false, `restart by ${restartBy || 'unknown'}${supervised ? (fresh ? ', login item loaded afresh' : '') : ', replacement started'}`);
+  if (fresh) reloadItem();
 }
 // Quit: every squiggle process and the server end, and the login item stays off until Squiggles.app is opened
 // (it deletes runs/quit, then starts the job). Held turns go out on the next start, like a restart's.

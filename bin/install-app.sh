@@ -62,12 +62,20 @@ cat > "$PLIST" <<PL
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
+  <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>$LOG</string>
   <key>StandardErrorPath</key><string>$LOG</string>
 </dict></plist>
 PL
 
-launchctl bootout "gui/$(id -u)/local.squiggles.server" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
+# ProcessType Interactive: launchd's default runs the server below your apps; squiggles still start below it (bins.mjs lowBin).
+# A running server loads the new item itself, once nobody is mid-turn (login-item.mjs); unloading it here would cut every turn.
+WHEN="running now"
+if launchctl list local.squiggles.server 2>/dev/null | grep -q '"PID"' && "$NODE" "$ROOT/bin/agents.mjs" restart force; then
+  WHEN="loads when the room is idle"
+else
+  launchctl bootout "gui/$(id -u)/local.squiggles.server" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$PLIST"
+fi
 touch "$APP"
-echo "Installed $APP and login item local.squiggles.server (log: $LOG)"
+echo "Installed $APP and login item local.squiggles.server, $WHEN (log: $LOG)"

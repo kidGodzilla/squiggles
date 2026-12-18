@@ -15,6 +15,16 @@ export function resolveBin(name, envPath = process.env.PATH || '') {
   return name;
 }
 
+// The server runs at the priority of the user's apps and its children would inherit that; nice alone doesn't undo it.
+// taskpolicy runs the program in its own place, same pid. A missing CLI stays bare, so it still fails as missing.
+export function lowBin(bin, args, tool = '/usr/sbin/taskpolicy') {
+  try {
+    if (path.isAbsolute(bin)) for (const f of [bin, tool]) fs.accessSync(f, fs.constants.X_OK);
+    else return [bin, args];
+    return [tool, ['-c', 'utility', bin, ...args]];
+  } catch { return [bin, args]; }
+}
+
 // A failed spawn (missing CLI) emits 'error' and never 'exit', and an unhandled 'error' kills the server
 // and every running turn. Log it and fake exit 127 so that squiggle's own exit path ends its turn.
 export function guardSpawn(proc, log) {
