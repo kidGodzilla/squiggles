@@ -38,6 +38,7 @@ import { burns, burnDue, BURN_TEXT } from './burn.mjs';
 import * as midturn from './midturn.mjs';
 import { createWaits, bgStarted, bgEnded, ownRuns, waitingOn } from './waits.mjs';
 import { createWatches } from './watches.mjs';
+import { createAwake } from './awake.mjs';
 import { mimeFor } from './mime.mjs';
 import { trustLevel, trustOf, trustRules, updateRefusal, createRefusal, squiggleSlug, quitRefusal, slotsRefusal, shareRefusal, unshareRefusal, fileRmRefusal, fileBy, charterDiff, charterEdit, charterStart } from './trust.mjs';
 import { KEYS, DEFAULT_SLOTS, slotKey, rankOf, limitOf, enqueue, drain, leave, checkSlots } from './slots.mjs';
@@ -167,6 +168,11 @@ function createSquiggle({ id, name, role, cwd, charter, every, permissionMode = 
 // ---------- runtime state ----------
 // id -> { status, sessionId, lastWake, lastEnd, note, proc }
 const rt = new Map();
+// One caffeinate while any turn or watch runs; sleeps that still get past it go to runs/awake.jsonl.
+const nightHold = createAwake({ log: path.join(RUNS, 'awake.jsonl') });
+let watchesRunning = 0;
+const holdAwake = () => nightHold.set(watchesRunning > 0 || [...rt.values()].some((r) => r.status === 'working'));
+setInterval(holdAwake, 60000).unref(); // also notes a sleep during a long turn
 const persisted = JSON.parse(readText(STATE, '{}'));
 const R = (id) => {
   // A turn saved as working died with the old server. Only on load: mid-send a Codex turn is working before r.proc exists.
@@ -256,6 +262,7 @@ function setStatus(id, status, note, proactive) {
   const r = R(id);
   keepAwake(id, status === 'working' && !!loadSquiggle(id)?.awake);
   r.status = status; if (status !== 'working') r.step = null;
+  holdAwake();
   if (note !== undefined) r.note = maskText(note);
   if (proactive?.length) r.proactive = proactive; else delete r.proactive;
   saveState();
@@ -1162,7 +1169,7 @@ setTimeout(() => {
 function shutdown(code, unload, cause) {
   logExit(cause || 'shutdown, cause not recorded');
   for (const r of rt.values()) { if (r.proc) r.proc.kill('SIGTERM'); if (r.cx) r.cx.proc.kill('SIGTERM'); if (r.caff) r.caff.kill(); }
-  kokoro.shutdown(); saveState(); tunnel?.stop();
+  nightHold.stop(); kokoro.shutdown(); saveState(); tunnel?.stop();
   // KeepAlive would start a quit server again; unloading the job (which also ends this process) keeps it off.
   setTimeout(() => { if (unload && LAUNCHD) execFile('launchctl', ['bootout', `gui/${process.getuid()}/local.squiggles.server`], () => process.exit(code)); else process.exit(code); }, 300);
 }
@@ -1267,7 +1274,7 @@ setInterval(async () => {
 // No reentry guard: tick runs due watches side by side and skips any still running.
 setInterval(async () => {
   try {
-    await watches.tick({ skip: (id) => !!loadSquiggle(id)?.paused, onWake: (w) => {
+    await watches.tick({ skip: (id) => !!loadSquiggle(id)?.paused, onRunning: (n) => { watchesRunning = n; holdAwake(); }, onWake: (w) => {
       try { send(w.owner, `${w.prompt}${w.task ? `\n[${w.task}]` : ''}\n\nPick it up from here, journal it and end with a status line.`, 'harness'); } catch (e) { console.error('watch', w.id, e.message); }
       broadcast('*room', { k: 'room', action: 'watches' });
     } });

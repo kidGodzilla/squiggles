@@ -227,6 +227,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - The private-data fence refuses a script fed in by xargs (`xargs sh`, `xargs -I{} sh -c '{} box'`), reads xargs flags clustered ahead of the mark (`-0I{}`), and stays fast on a long run of `function` words, so a slow check can't fail open.
 
 ### Changed
+- The Mac stays awake while any turn or watch runs (one `caffeinate`, let go when all are idle and ended with the server), so the guard's time limit holds at night with the lid closed. A sleep that still gets past it is logged to `runs/awake.jsonl`.
 - The server runs at the priority of your own apps (login item `ProcessType` Interactive), so the room stays quick on a busy Mac; squiggles other than the lead start below it through `taskpolicy -c utility`. Rerun `bin/install-app.sh` to pick it up: a running server loads the new login item at its next idle restart, without cutting any turn.
 - Squiggle builds run two at a time: `xcodebuild` and `gradle` wait for a free slot (at most 15 minutes), and `./gradlew` gets two workers.
 - Merge steps must be jobs: the board refuses a step that opens with approve or sign off, and points to `pick ask` for a yes or no.

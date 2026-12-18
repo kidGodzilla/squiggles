@@ -113,7 +113,7 @@ export function createWatches({ file, outDir, now = () => Date.now(), data = dat
   // pid of each watch's shell -> owner. A request whose process chain runs through one came from an approved command.
   const pids = new Map();
   const watchOf = (chain) => chain.map((p) => pids.get(p)).find(Boolean) || '';
-  async function tick({ exec, skip = () => false, onWake } = {}) {
+  async function tick({ exec, skip = () => false, onWake, onRunning } = {}) {
     const due = load().watches.filter((w) => (w.state === 'on' || w.state === 'failing') && now() >= (w.next || 0) && !skip(w.owner) && !running.has(w.id));
     // onWake: sent the moment it happens, not when the slowest watch in this tick ends.
     const wakes = [], out = (x) => { wakes.push(x); try { onWake?.(x); } catch {} };
@@ -122,8 +122,8 @@ export function createWatches({ file, outDir, now = () => Date.now(), data = dat
       if (watchHash(w0) !== w0.approvedHash) { set(w0.id, { state: 'paused', why: 'command differs from what was approved' }); return; }
       const g = guard(w0.owner, w0.cmd, w0.cwd);
       if (g) { set(w0.id, { state: 'paused', why: `guard: ${g}` }); out(wake(w0, `Watch ${w0.id} is paused: your guard now refuses \`${w0.cmd}\` (${g}).`)); return; }
-      running.add(w0.id);
-      let r, pid; try { r = await runWatch(w0, { exec, started: (p) => { pid = p; if (p) pids.set(p, w0.owner); } }).catch((e) => ({ exit: 'error', out: e.message })); } finally { running.delete(w0.id); pids.delete(pid); }
+      running.add(w0.id); onRunning?.(running.size); // the Mac stays awake while a watch runs
+      let r, pid; try { r = await runWatch(w0, { exec, started: (p) => { pid = p; if (p) pids.set(p, w0.owner); } }).catch((e) => ({ exit: 'error', out: e.message })); } finally { running.delete(w0.id); pids.delete(pid); onRunning?.(running.size); }
       // Load, change, save with no await between: parallel runs can't overwrite each other.
       const s = load(), w = s.watches.find((x) => x.id === w0.id); if (!w || (w.state !== 'on' && w.state !== 'failing')) return;
       w.lastRun = now(); w.next = now() + w.every; w.lastExit = r.exit;
