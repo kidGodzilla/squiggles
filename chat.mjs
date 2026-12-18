@@ -97,17 +97,23 @@ export function turnGoal(start, sqId, { tasks = [], goals = [], byId, mine } = {
   mine ??= myGoals(sqId, goals, tasks);
   return mine.length === 1 ? mine[0].id : null;
 }
-const myGoals = (sqId, goals, tasks) => goals.filter((g) => g.owner === sqId || tasks.some((t) => t.goal === g.id && t.owner === sqId && t.status !== 'done'));
+const myGoals = (sqId, goals, tasks, open = openGoals(tasks)) => goals.filter((g) => g.owner === sqId || open.get(sqId)?.has(g.id));
+// Each owner's goals with an open task, in one pass: searching every task per goal per squiggle cost the Chat list 0.5 s a load.
+function openGoals(tasks) {
+  const out = new Map();
+  for (const t of tasks) if (t.owner && t.status !== 'done') out.get(t.owner)?.add(t.goal) ?? out.set(t.owner, new Set([t.goal]));
+  return out;
+}
 
 // Every line of one squiggle's turns that a shared channel shows (#team, a goal, a custom channel), with that channel.
 // A turn's channel is its tag, else its goal; a post tagged for a channel mid-turn belongs to that channel instead.
 // dup: a human post, shown once per channel however many squiggles it woke.
-function* sharedLines(id, evs, { tasks = [], goals = [], byId }) {
+function* sharedLines(id, evs, { tasks = [], goals = [], byId, open }) {
   let mine;
   for (const t of turns(evs)) {
     if (!t.start) continue;
     let home = t.start.ch;
-    if (!home) { mine ??= myGoals(id, goals, tasks); const g = turnGoal(t.start, id, { tasks, goals, byId, mine }); home = g && `goal:${g}`; }
+    if (!home) { mine ??= myGoals(id, goals, tasks, open); const g = turnGoal(t.start, id, { tasks, goals, byId, mine }); home = g && `goal:${g}`; }
     for (const e of t.events) {
       const own = e !== t.start && e.k === 'user' && e.ch, ch = own ? e.ch : home;
       if (!ch) continue;
@@ -139,10 +145,10 @@ export function streamFor(ch, { events, goals = [], tasks = [], squiggles = [], 
     if (goal && !goals.some((g) => g.id === goal)) throw new Error(`no active goal ${goal}`);
     const room = ch.startsWith('ch:');
     if (!goal && !room && ch !== 'team') throw new Error(`no channel ${ch}`);
-    const seen = new Set(), byId = new Map(tasks.map((t) => [t.id, t])); out = room ? roomRows(ch).map((r) => roomMessage(r, ch)) : [];
+    const seen = new Set(), byId = new Map(tasks.map((t) => [t.id, t])), open = openGoals(tasks); out = room ? roomRows(ch).map((r) => roomMessage(r, ch)) : [];
     for (const s of squiggles) {
       if (!ok(s.id)) continue;
-      for (const x of sharedLines(s.id, events(s.id), { tasks, goals, byId })) {
+      for (const x of sharedLines(s.id, events(s.id), { tasks, goals, byId, open })) {
         if (x.ch !== ch) continue;
         // One post to #team wakes several squiggles: show it once.
         if (x.dup) { const key = `${x.m.ts}|${x.m.text}`; if (seen.has(key)) continue; seen.add(key); }
@@ -158,7 +164,7 @@ export function streamFor(ch, { events, goals = [], tasks = [], squiggles = [], 
 // One pass over every history, so the sidebar needn't read each channel. A line counts when someone else wrote it:
 // a squiggle's message or another person's post. Wake rows, status rows and harness lines don't.
 export function recent(chs, { events, goals = [], tasks = [], squiggles = [], visible = () => true, roomRows = () => [], who = 'owner', n = 50 } = {}) {
-  const want = new Set(chs), out = Object.fromEntries(chs.map((c) => [c, []])), byId = new Map(tasks.map((t) => [t.id, t]));
+  const want = new Set(chs), out = Object.fromEntries(chs.map((c) => [c, []])), byId = new Map(tasks.map((t) => [t.id, t])), open = openGoals(tasks);
   const lead = squiggles.find((s) => s.lead), seen = new Set();
   const counts = (m) => m.kind === 'msg' && !m.wake && (m.from.kind === 'squiggle' || (m.from.kind === 'human' && m.from.id !== who));
   const add = (ch, m) => { if (want.has(ch) && counts(m)) out[ch].push(at(m.ts)); };
@@ -166,7 +172,7 @@ export function recent(chs, { events, goals = [], tasks = [], squiggles = [], vi
     if (!visible(s.id)) continue;
     const ev = events(s.id), own = [`dm:${s.id}`, ...(s.id === lead?.id ? ['lead'] : [])].filter((c) => want.has(c));
     if (own.length) for (const m of ownLines(s.id, ev)) for (const c of own) add(c, m);
-    for (const x of sharedLines(s.id, ev, { tasks, goals, byId })) {
+    for (const x of sharedLines(s.id, ev, { tasks, goals, byId, open })) {
       if (x.dup) { const key = `${x.ch}|${x.m.ts}|${x.m.text}`; if (seen.has(key)) continue; seen.add(key); }
       add(x.ch, x.m);
     }

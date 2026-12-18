@@ -4,6 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFile, execFileSync as cpSync } from 'node:child_process';
 import { timedSync } from './slow.mjs';
+import { refSha, symRef, branchNames, remotesOf, badRefName } from './gitrefs.mjs';
 const execFileSync = timedSync(cpSync);
 import { promisify } from 'node:util';
 
@@ -21,7 +22,12 @@ const MERGE = ['gated', 'open'];
 const expand = (p) => String(p || '').replace(/^~(?=$|\/)/, os.homedir());
 // The commit a branch pointed at when it went to review: merge takes that, never a later tip.
 const realRepo = (p) => { try { return fs.realpathSync(expand(p)); } catch { return expand(p); } };
-const tipOf = (repo, branch) => { try { return execFileSync('git', ['-C', expand(repo), 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { stdio: 'pipe' }).toString().trim(); } catch { return ''; } };
+// Read from .git, no process; git only for a layout gitrefs doesn't know. Task edits stay sync, so two can't interleave.
+const tipOf = (repo, branch) => {
+  if (badBranch(branch)) return '';
+  try { return refSha(expand(repo), `refs/heads/${branch}`); } catch {}
+  try { return execFileSync('git', ['-C', expand(repo), 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { stdio: 'pipe' }).toString().trim(); } catch { return ''; }
+};
 // A branch named after its task (t12-x, me/t12) is that task's alone, so every goal's repos are searched for it.
 const ownBranch = (task) => !!task.branch && new RegExp(`(^|/)${task.id}(-|$)`).test(task.branch);
 function pinTips(task, repos) {
@@ -29,12 +35,9 @@ function pinTips(task, repos) {
   if (!Object.keys(task.tips).length) delete task.tips;
 }
 // A branch name git takes as a branch, never as an option: git itself refuses to create -x, but update-ref can.
-// The verdict depends on the name only, so each name is checked once: it was one sync git per review row each listing.
-const refNames = new Map();
-export const badBranch = (b) => { b = String(b || ''); if (!b || b.startsWith('-')) return true; if (refNames.has(b)) return refNames.get(b); if (refNames.size > 5000) refNames.clear();
-  let bad; try { execFileSync('git', ['check-ref-format', `refs/heads/${b}`], { stdio: 'pipe' }); bad = false; } catch { bad = true; } refNames.set(b, bad); return bad; };
+export const badBranch = (b) => { b = String(b || ''); return b.startsWith('-') || badRefName(b); };
 const usable = (b) => { if (badBranch(b)) throw new Error(`${JSON.stringify(String(b))} is not a usable branch name: rename the branch`); return b; };
-const hasBranch = (repo, branch) => { if (badBranch(branch)) return false; try { execFileSync('git', ['-C', expand(repo), 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { stdio: 'pipe' }); return true; } catch { return false; } };
+const hasBranch = (repo, branch) => !!tipOf(repo, branch);
 // A review task names a branch. "repo:branch" pins the repo (a path or a goal repo's name); a bare branch is looked up in the goal's repos.
 function resolveBranch(spec, goal) {
   const m = /^(.*?):([^:]+)$/.exec(String(spec || '').trim());
@@ -59,7 +62,7 @@ function githubOf(repo) {
   const v = githubOfNow(repo); origins.set(k, { v, at: Date.now() }); return v;
 }
 function githubOfNow(repo) {
-  let u = ''; try { u = git(repo, ['remote', 'get-url', 'origin']); } catch { return ''; }
+  let u = ''; try { u = remotesOf(expand(repo)).find((r) => r.name === 'origin')?.urls[0] || ''; } catch { try { u = git(repo, ['remote', 'get-url', 'origin']); } catch { return ''; } }
   const m = u.match(/^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/(?:[^@/]+@)?github\.com\/)([^/]+)\/(.+?)(?:\.git)?\/?$/);
   return m ? `https://github.com/${m[1]}/${m[2]}` : '';
 }
@@ -88,17 +91,30 @@ const factsA = (key, f) => { if (facts.has(key)) return facts.get(key); if (fact
 async function pool(items, n, f) { const out = []; let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const k = i++; out[k] = await f(items[k]); } })); return out; }
 // The branch a gated repo merges into: origin's default branch, else main, else master.
 function baseOf(repo) {
-  try { return git(repo, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']).replace(/^origin\//, ''); } catch {}
+  let head = ''; try { head = symRef(expand(repo), 'refs/remotes/origin/HEAD').replace(/^refs\/remotes\//, ''); } catch { try { head = git(repo, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']); } catch {} }
+  if (head) return head.replace(/^origin\//, '');
   for (const b of ['main', 'master']) if (hasBranch(repo, b)) return b;
   throw new Error(`no main or master branch in ${repo}`);
 }
 // The branch a review branch was cut from: the local branch leaving the fewest commits to merge, if that is fewer
 // than the default base leaves (a branch off a feature branch must not drag that branch into main). Task branches don't count.
+const branchesOf = (repo) => { try { return branchNames(expand(repo)); } catch { return git(repo, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).split('\n').filter(Boolean); } };
+const rivals = (repo, branch, def) => branchesOf(repo).filter((b) => b !== branch && b !== def && !/^t\d+-/.test(b));
+// Commits on branch that b lacks, by both tips, so a count never goes stale. countAhead fills it before a task edit:
+// one git per local branch, all in one sync edit, froze the room.
+const aheads = new Map();
+const tipPair = (repo, b, branch) => { const x = tipOf(repo, b), y = tipOf(repo, branch); return x && y ? `${realRepo(repo)} ${x}..${y}` : ''; };
+const keepAhead = (key, v) => { if (aheads.size > 5000) aheads.clear(); if (key) aheads.set(key, v); return v; };
+async function countAhead(repo, branch) {
+  try {
+    const def = baseOf(repo);
+    await pool([def, ...rivals(repo, branch, def)], 4, async (b) => { const key = tipPair(repo, b, branch); if (key && !aheads.has(key)) keepAhead(key, Number(await gitA(repo, ['rev-list', '--count', key.split(' ').pop()]))); });
+  } catch {} // the edit itself says what is wrong
+}
 function detectBase(repo, branch) {
-  const def = baseOf(repo), n = (b) => Number(git(repo, ['rev-list', '--count', `${b}..${branch}`]));
+  const def = baseOf(repo), n = (b) => { const key = tipPair(repo, b, branch); return aheads.get(key) ?? keepAhead(key, Number(git(repo, ['rev-list', '--count', `${b}..${branch}`]))); };
   let best = def, min = n(def);
-  for (const b of git(repo, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).split('\n').filter(Boolean)) {
-    if (b === branch || b === def || /^t\d+-/.test(b)) continue;
+  for (const b of rivals(repo, branch, def)) {
     const k = n(b); if (k > 0 && k < min) { best = b; min = k; }
   }
   return best;
@@ -670,7 +686,8 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
   async function mergeDiff(id) {
     const r = await mergeInfo(mergeTask(id), memo());
     if (r.error) throw new Error(r.error);
-    return { ...r, stat: git(r.repo, ['diff', '--stat', `${r.base}...${r.branch}`]), diff: git(r.repo, ['diff', `${r.base}...${r.branch}`]) };
+    const [stat, diff] = await Promise.all([['diff', '--stat'], ['diff']].map((a) => gitA(r.repo, [...a, `${r.base}...${r.branch}`])));
+    return { ...r, stat, diff };
   }
   // Merge into the base branch without touching the user's checkout. Where the base is checked out (their checkout or a
   // worktree), merge there, but only after git merge-tree proves it conflict-free, so nothing is ever aborted over their
@@ -762,5 +779,16 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
     return taskOp({ op: 'move', id, status: 'doing', note: `sent back${by ? ` by ${by}` : ''}: ${String(note).trim()}` });
   }
 
-  return { retired, goals, tasks, view, goalOp, taskOp, suggestionNews, merges, mergeSweep, mergeDiff, merge, mergeState, gated, mergeBack, worktrees, orphanNotes, TIERS, STATUSES, MERGE };
+  // Count a branch's commits before the edit that needs them: taskOp is one sync step, so git inside it stops the room.
+  async function warmBase({ op: kind, id, status, branch }) {
+    const auto = kind === 'base' && (!branch || branch === 'auto');
+    if (!auto && !(kind === 'move' && status === 'review')) return;
+    try {
+      const task = tasks().find((t) => t.id === id); if (!task) return;
+      const goal = task.goal ? TIERS.flatMap((x) => goals()[x]).find((g) => g.id === task.goal) : null;
+      const at = auto ? task : resolveBranch(branch || (task.repo ? `${task.repo}:${task.branch}` : task.branch), goal);
+      if (at.repo && at.branch) await countAhead(at.repo, at.branch);
+    } catch {} // the edit itself says what is wrong
+  }
+  return { retired, goals, tasks, view, goalOp, taskOp, warmBase, suggestionNews, merges, mergeSweep, mergeDiff, merge, mergeState, gated, mergeBack, worktrees, orphanNotes, TIERS, STATUSES, MERGE };
 }

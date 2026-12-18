@@ -9,6 +9,7 @@ import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import crypto from 'node:crypto';
 import { slowSync, timed } from './slow.mjs';
+import { gitDirs } from './gitrefs.mjs';
 import { snapshot as dirtySnapshot, installHook, noteWrite, bashStart, bashEnd } from './commit-guard.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -480,7 +481,8 @@ function codexServer(s) {
   if (r.cx) { r.cx.on = null; r.cx.proc.kill('SIGTERM'); r.cx = null; } // the squiggle moved off pi
   const roots = [sqDir(s.id)];
   // workspace-write keeps .git read-only; the repo's git dir must be a writable root or the squiggle can't commit.
-  try { roots.push(timed(`git common-dir ${s.id}`, () => execFileSync('git', ['-C', home(s.cwd), 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).trim()); } catch {}
+  const askGit = () => timed(`git common-dir ${s.id}`, () => execFileSync('git', ['-C', home(s.cwd), 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).trim();
+  try { let dir; try { dir = gitDirs(home(s.cwd)).common; } catch { dir = askGit(); } roots.push(dir); } catch {}
   // codex/guard.mjs as a PreToolUse hook: the workspace-write sandbox reads everywhere and has network.
   const proc = startCli(s, codexBin(), ['app-server', '-c', codexHook.hookConfig(), '-c', 'sandbox_mode="workspace-write"', '-c', 'approval_policy="never"',
     // The agents CLI talks to this server over HTTP; the journal lives in the squiggle's folder.
@@ -2036,6 +2038,7 @@ const server = http.createServer(async (req, res) => {
       const bc = b.bySquiggle && b.status === 'blocked' && b.note && !namesUser(b.note, CONFIG.userName) && !forReview(b.note) && loadSquiggle(await callerSquiggle(req));
       const ask = bc && !bc.lead && { note: String(b.note), to: blockedTo(bc, b.note) };
       if (ask?.to) Object.assign(b, { status: 'waiting', note: `on ${loadSquiggle(ask.to).name}: ${ask.note}` });
+      await board.warmBase(b);
       const r = await board.taskOp(b);
       if (ask?.to) askTeammate(bc, ask.to, ask.note, r);
       else if (ask && blockedNew(bc, 'lead', ask.note)) { inbox.push(`[${bc.name} · BLOCKED] ${r.id} ${r.title}: ${ask.note}`); flushInbox(); }

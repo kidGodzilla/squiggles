@@ -157,3 +157,14 @@ test('unread summary: one pass gives each channel the same lines its read does, 
   assert.deepEqual(recent(['goal:chat'], { ...o, visible: (id) => id !== 'ux' })['goal:chat'], [ms(T(3))]); // hidden squiggles' turns don't count
   assert.equal(recent(['dm:builder'], { ...o, n: 1 })['dm:builder'].length, 1);
 });
+
+// The Chat list searched every task for every goal of every squiggle, 0.5 s a load on the real board.
+test('listing channels reads each task a few times, however many squiggles and goals there are', () => {
+  let reads = 0;
+  const many = Array.from({ length: 200 }, (_, i) => ({ id: `t${i}`, goal: `g${i % 10}`, get owner() { reads++; return `s${i % 10}`; }, status: 'done' }));
+  const gs = Array.from({ length: 10 }, (_, i) => ({ id: `g${i}` })), sq = Array.from({ length: 10 }, (_, i) => ({ id: `s${i}`, name: `s${i}` }));
+  const events = () => [{ k: 'user', from: 'harness', text: 'wake', ts: 1 }, { k: 'say', text: 'hi', ts: 2 }, { k: 'end', status: 'done', ts: 3 }];
+  const opts = { events, goals: gs, tasks: many, squiggles: sq };
+  recent(['team'], opts); assert.ok(reads <= 600, `recent read task owners ${reads} times`);
+  reads = 0; streamFor('team', opts); assert.ok(reads <= 600, `streamFor read task owners ${reads} times`);
+});
