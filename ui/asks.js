@@ -1,8 +1,8 @@
 // Command approvals. A squiggle files the exact command it was blocked
-// from running; the owner sees a card in the lead's chat and in that squiggle's 1:1 with Copy, Run and Deny. CLI: asks, ask show|deny.
-// Run is this computer only (the server decides; /asks/can only says whether to show the button) and binds to the bytes the card
+// from running; the owner sees one line in Review that opens a modal with Copy, Run and Deny. CLI: asks, ask show|deny.
+// Run is this computer only (the server decides; /asks/can only says whether to show the button) and binds to the bytes the modal
 // rendered: sha256 of cwd NUL cmd as UTF-8, same as asks.mjs.
-const ASK = { list: [], recent: [], can: { run: false }, shown: {} };
+const ASK = { list: [], recent: [], can: { run: false } };
 
 // Invisible and direction-changing characters are drawn as <U+XXXX>, controls as \xNN, tabs as \t.
 const HIDDEN = /[\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb]|\udb40[\udc00-\udc7f]/;
@@ -71,19 +71,24 @@ function watchBody(w) {
     <p class="asknote">Runs in <code>${d.html}</code></p>
     ${w.ignore ? `<p class="asknote">Ignores lines matching <code>${i.html}</code></p>` : ''}`;
 }
-function askCard(a) {
-  ASK.shown[a.id] = { cwd: a.cwd, cmd: a.cmd, real: a.real };
-  const c = showCmd(a.cmd), d = showCmd(a.cwd), r = risky(a.cmd);
-  const run = ASK.can.run || ASK.can.local
-    ? '<button class="chip primary" data-a="run">Run</button>'
-    : '<span class="asknote">Run works only on the computer running the room. Copy it there.</span>';
-  return `<div class="ask" data-id="${esc(a.id)}" data-ts="${+new Date(a.created)}">
-    <div class="askh"><button class="rvwho" type="button" data-one="${esc(a.by)}" title="Open ${esc(askWho(a.by))}'s 1:1">${esc(askWho(a.by))}</button> asks to run this <small>${esc(a.id)}, ${esc(askTime(a.created))}, in <code>${d.html}</code>${a.real && a.real !== a.cwd ? `, which is <code>${showCmd(a.real).html}</code>` : ''}${c.lines > 1 ? `, ${c.lines} lines` : ''}</small></div>
-    ${a.why ? `<p class="askwhy">${esc(a.why)}</p>` : ''}
-    ${askWarn(c, d.hidden, r)}
-    <pre class="askcmd"><code>${c.html}</code></pre>
-    <div class="askb"><button class="chip" data-a="copy">Copy</button>${run}<button class="chip" data-a="deny">Deny</button>${askOwner(a.by, a.id, a.why || a.cmd)}</div>
-  </div>`;
+// An ask is one plain line; the command, its warnings and the buttons are in the modal.
+const askCard = (a) => plainRow(askWho(a.by), plainLine(a.why, 'Asks to run a command'), `data-askopen="${esc(a.id)}"`);
+function openAsk(el, id) {
+  const a = ASK.list.find((x) => x.id === id); if (!a) return;
+  // Run binds to the bytes this modal drew, not to whatever the list holds later.
+  const shown = { cwd: a.cwd, cmd: a.cmd, real: a.real }, c = showCmd(a.cmd), d = showCmd(a.cwd), rl = a.real && a.real !== a.cwd ? showCmd(a.real) : null, why = showCmd(a.why || '');
+  const can = ASK.can.run || ASK.can.local, who = esc(askWho(a.by));
+  openDetail(el, plainLine(a.why, `${askWho(a.by)} asks to run a command`), `${a.why ? `<p class="askwhy">${why.html}</p>` : ''}
+    ${askWarn(c, d.hidden + (rl?.hidden || 0) + why.hidden, risky(a.cmd))}
+    <div class="cpb"><pre class="askcmd"><code>${c.html}</code></pre><button class="cpbtn" type="button" data-do="copy">Copy</button></div>
+    <p class="asknote">Runs in <code>${d.html}</code>${rl ? `, which is <code>${rl.html}</code>` : ''}${c.lines > 1 ? `, ${c.lines} lines` : ''}. ${who}, ${esc(a.id)}, ${esc(askTime(a.created))}.</p>
+    ${can ? '' : '<p class="asknote">Run works only on the computer running the room. Copy it there.</p>'}
+    <div class="mft"><button type="button" class="bad" data-do="deny">Deny</button>${S.sq[a.by] ? `<button type="button" data-do="ask">Ask ${who}</button>` : ''}${can ? '<button type="button" class="go" data-do="run">Run</button>' : ''}</div>`, {
+    copy: async (b) => { await copyText(shown.cmd); copied(b); },
+    ask: () => { closePop(); discuss(a.by, aboutLine(a.id, a.why || a.cmd)); },
+    deny: () => askDeny(a),
+    run: (b) => askRun(a, shown, b),
+  });
 }
 function askDone(a) {
   const st = a.status === 'done' ? 'ran' : a.status === 'failed' ? `failed, exit ${a.exit}` : a.status;
@@ -110,27 +115,23 @@ async function loadAsks() {
 }
 // Run uses a raw fetch: api() reloads the page on a 401, and a locked Run is one.
 const askPost = (b) => fetch('/api/asks', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json()).catch(() => ({ error: 'Request failed' }));
-document.addEventListener('click', async (e) => {
-  const btn = e.target.closest('.ask .askb button'); if (!btn) return;
-  const id = btn.closest('.ask').dataset.id, a = ASK.list.find((x) => x.id === id), shown = ASK.shown[id]; if (!a || !shown) return;
-  if (btn.dataset.a === 'copy') {
-    try { await navigator.clipboard.writeText(shown.cmd); } catch { const t = document.createElement('textarea'); t.value = shown.cmd; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
-    btn.textContent = 'Copied'; setTimeout(() => (btn.textContent = 'Copy'), 1500); return;
-  }
-  if (btn.dataset.a === 'deny') {
-    if (!await askCode(`Deny ${askWho(a.by)}'s ask?`, `<p>${esc(askWho(a.by))} hears it was denied. It can't be run after this.</p>`, 'Deny', null)) return;
-    const r = await unlocked(() => api('/asks', { op: 'deny', id }), 'Unlock to deny'); if (r?.error) toast(r.error); return loadAsks();
-  }
-  if (btn.dataset.a === 'run') {
-    const r0 = risky(shown.cmd);
-    if (!await askCode(`Run ${a.id}?`, `<p>Runs once, as you, in <code>${showCmd(shown.real || shown.cwd).html}</code>. ${esc(askWho(a.by))} gets the output.</p><pre class="askcmd"><code>${showCmd(shown.cmd).html}</code></pre>${r0.length ? `<p class="askrisk">Careful: ${esc(r0.join(', '))}.</p>` : ''}`, 'Run', null)) return;
-    btn.disabled = true; btn.textContent = 'Running';
-    const sha = await askSha(shown.cwd, shown.cmd);
-    const r = await unlocked(() => askPost({ op: 'run', id, sha }), 'Unlock to run');
-    if (r === null) { btn.disabled = false; btn.textContent = 'Run'; return; }
-    if (r?.error) { toast(r.error); return loadAsks(); }
-    toast(`Running ${id}. ${askWho(a.by)} gets the output.`);
-  }
-});
+async function askDeny(a) {
+  if (!await askCode(`Deny ${askWho(a.by)}'s ask?`, `<p>${esc(askWho(a.by))} hears it was denied. It can't be run after this.</p>`, 'Deny', null)) return;
+  const r = await unlocked(() => api('/asks', { op: 'deny', id: a.id }), 'Unlock to deny'); if (r === null) return;
+  closePop(); if (r?.error) toast(r.error);
+  return loadAsks();
+}
+async function askRun(a, shown, btn) {
+  const r0 = risky(shown.cmd);
+  if (!await askCode('Run this command?', `<p>Runs once, as you, in <code>${showCmd(shown.real || shown.cwd).html}</code>. ${esc(askWho(a.by))} gets the output.</p><pre class="askcmd"><code>${showCmd(shown.cmd).html}</code></pre>${r0.length ? `<p class="askrisk">Careful: ${esc(r0.join(', '))}.</p>` : ''}`, 'Run', null)) return;
+  btn.disabled = true; btn.textContent = 'Running';
+  const sha = await askSha(shown.cwd, shown.cmd);
+  const r = await unlocked(() => askPost({ op: 'run', id: a.id, sha }), 'Unlock to run');
+  if (r === null) { btn.disabled = false; btn.textContent = 'Run'; return; }
+  closePop();
+  if (r?.error) { toast(r.error); return loadAsks(); }
+  toast(`Running ${a.id}. ${askWho(a.by)} gets the output.`);
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-askopen]'); if (b) openAsk(b, b.dataset.askopen); });
 $('#asksBtn').onclick = () => setView('merge');
 loadAsks();

@@ -26,7 +26,7 @@ import { pinsLine } from './pins.mjs';
 import { createAsks, runAsk } from './asks.mjs';
 import { maskText, maskCut, maskEvent } from './secrets.mjs';
 import { createPicks } from './picks.mjs';
-import { needsList, alertWake, stepDone } from './needs.mjs';
+import { needsList, alertWake, stepDone, rewriteBrief } from './needs.mjs';
 import { stuckList, stuckBrief } from './stuck.mjs';
 import { createAttach, isImage } from './attach.mjs';
 import { reportHoldMs, reportsText, reportLines, away } from './focus.mjs';
@@ -885,7 +885,8 @@ function wake(id, why = 'scheduled', asker = '', due = 0, pre = '') {
     return true;
   }
   let news = []; try { news = board.suggestionNews(id); } catch {}
-  send(id, `Wake (${why}), ${wakeToken(due)}. Read your charter and the end of your journal, decide the single most valuable thing to do now, do it, verify it, append a dated journal entry, then end with a status line. You have ${s.maxTurns ?? 40} turns this wake; journal findings as you confirm them.${limitOf(roomCfg(), slotKey(providerOf(s))) ? ' Your provider runs a few turns at a time, so your next turn may start much later: leave work resumable, and file a wait rather than checking back.' : ''}${news.length ? `\n\nYour suggestions, decided by the lead:\n${news.map((x) => `- ${x}`).join('\n')}` : ''}${pre ? `\n\nA quick pre-check found: ${pre}` : ''}${why === 'burn' ? `\n\n${BURN_TEXT}` : ''}${s.lead ? leadStuck() : ''}`, 'harness', { asker });
+  let redo = ''; try { redo = rewriteBrief(board.view(), id, s.lead, USER); } catch {}
+  send(id, `Wake (${why}), ${wakeToken(due)}. Read your charter and the end of your journal, decide the single most valuable thing to do now, do it, verify it, append a dated journal entry, then end with a status line. You have ${s.maxTurns ?? 40} turns this wake; journal findings as you confirm them.${limitOf(roomCfg(), slotKey(providerOf(s))) ? ' Your provider runs a few turns at a time, so your next turn may start much later: leave work resumable, and file a wait rather than checking back.' : ''}${news.length ? `\n\nYour suggestions, decided by the lead:\n${news.map((x) => `- ${x}`).join('\n')}` : ''}${redo ? `\n\n${redo}` : ''}${pre ? `\n\nA quick pre-check found: ${pre}` : ''}${why === 'burn' ? `\n\n${BURN_TEXT}` : ''}${s.lead ? leadStuck() : ''}`, 'harness', { asker });
   return true;
 }
 

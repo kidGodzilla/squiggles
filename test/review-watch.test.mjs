@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
 
-// asks.js and review.js, run for real against stubs for the page around them.
+// steps.js, asks.js and review.js, run for real against stubs for the page around them.
 function page({ can, watches = [], asks = [] }) {
   const stub = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => '' : k === 'then' ? undefined : stub), set: () => true, apply: () => stub, construct: () => stub });
   const calls = [], box = { dataset: {}, innerHTML: '', querySelector: () => null };
@@ -13,7 +13,7 @@ function page({ can, watches = [], asks = [] }) {
     api: async (p, b) => { if (b) calls.push(b); return p === '/needs' ? [] : {}; }, askCode: async () => true, unlocked: async (go, title) => { calls.push(title); return go(); }, toast() {}, setView() {}, oneOnOne() {},
     S: { sq: { logs: { name: 'Logs' }, boss: { lead: true } } }, console,
     esc: (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]) });
-  vm.runInContext(`const PICK = { list: [], later: [] }, pickCard = () => '';\n${read('ui/asks.js')}\n${read('ui/review.js')}\nglobalThis.t = { ASK, RV, paintReview, rvWaiting, watchAct };`, ctx);
+  vm.runInContext(`const PICK = { list: [], later: [] }, pickCard = () => '';\n${read('ui/steps.js')}\n${read('ui/asks.js')}\n${read('ui/review.js')}\nglobalThis.t = { ASK, RV, paintReview, rvWaiting, watchAct };`, ctx);
   Object.assign(ctx.t.ASK, { can, list: asks }); ctx.t.RV.watches = watches; ctx.t.paintReview();
   return { html: box.innerHTML, calls, t: ctx.t };
 }

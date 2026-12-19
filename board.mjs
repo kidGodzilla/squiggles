@@ -7,6 +7,7 @@ import { timedSync } from './slow.mjs';
 import { refSha, symRef, branchNames, remotesOf, badRefName } from './gitrefs.mjs';
 const execFileSync = timedSync(cpSync);
 import { promisify } from 'node:util';
+import { hisStep, lineGap, toRewrite, lineRule } from './needs.mjs';
 
 const today = () => new Date(Date.now()).toISOString().slice(0, 10); // Date.now, so tests can set the clock
 const TIERS = ['active', 'hold', 'todo', 'done'];
@@ -188,7 +189,10 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
   // doesn't parse the whole file per caller. Callers that change tasks use tasks(), which always returns a fresh copy.
   let snap = null;
   const stamp = () => { try { const s = fs.statSync(TASKS); return `${s.ino}:${s.size}:${s.mtimeMs}`; } catch { return ''; } };
-  const view = () => { const k = stamp(); if (!k) return Object.freeze([]); if (snap?.k !== k) snap = { k, t: freeze(tasks()) }; return snap.t; };
+  const view = () => { const k = stamp(); if (!k) return Object.freeze([]); if (snap?.k !== k) snap = { k, t: freeze(tasks().map(marked)) }; return snap.t; };
+  // rewrite: a step of the user's that breaks the line rule. Only on what is read, never saved.
+  const markSteps = (l) => l.map((x) => { const why = toRewrite(x); return why ? { ...x, rewrite: why } : x; });
+  const marked = (t) => { for (const k of ['needs', 'after']) if (t[k]?.length) t[k] = markSteps(t[k]); return t; };
   const write = (f, v) => { fs.writeFileSync(f, JSON.stringify(v, null, 2) + '\n'); if (f === TASKS) snap = null; };
   const saveGoals = (g) => write(GOALS, g);
   // Ids never come back: tasks.json keeps the highest number ever handed out, so a dropped task's id stays retired.
@@ -206,14 +210,14 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
   // A step is a job someone does, never a permission. Only the opening verb counts: "open the page and press Approve" is a job.
   // A step tagged Owner is done from the Review tab with nothing else to go on: what's still unwritten in it, or ''.
   // A floor, not a proof: it catches the blanks a filer leaves; the prompt asks for the rest.
+  const blankIn = (t) => { const m = t.match(/<[a-z][^<>\n]{0,40}>|\{\{[^}\n]*\}\}|\bYOUR_[A-Z]\w*|\b(?:TBD|TODO|FIXME)\b/); return m ? `${m[0]} is a blank: put the real value` : ''; };
   function stepGap(t) {
-    const m = t.match(/<[a-z][^<>\n]{0,40}>|\{\{[^}\n]*\}\}|\bYOUR_[A-Z]\w*|\b(?:TBD|TODO|FIXME)\b/);
-    if (m) return `${m[0]} is a blank: put the real value`;
-    if (/\b(generate|make up|come up with|pick|choose)\b[^.\n]*\b(secret|password|passphrase|token|key)\b/i.test(t) && !t.includes('`')) return 'it leaves them to make a secret: give the exact command in backticks';
-    if (/\bask \w+ (for|to)\b|\bsee (the )?(note|journal|thread|chat|docs?)\b|\b(details|instructions|values?|steps?) (is |are )?(in|on) (the )?(note|journal|thread|chat|docs?)\b/i.test(t)) return 'it points somewhere else: paste what they need into the step';
+    const blank = blankIn(t); if (blank) return blank;
+    if (/\b(generate|make up|come up with|pick|choose)\b[^.\n]*\b(secret|password|passphrase|token|key)\b/i.test(t)) return 'it leaves them to make a secret: file the exact command with ask run, or give it in More';
+    if (/\bask \w+ (for|to)\b|\bsee (the )?(note|journal|thread|chat|docs?)\b|\b(details|instructions|values?|steps?) (is |are )?(in|on) (the )?(note|journal|thread|chat|docs?)\b/i.test(t)) return 'it points somewhere else: paste what they need into More';
     return '';
   }
-  const fullStep = (t, id) => { const g = stepGap(t); if (g) throw new Error(`the owner does this step from the Review tab with nothing else to go on, and ${g}. Give real values, exact commands in backticks and the page to open. If you can't yet, tag a squiggle to finish it, not Owner (${id}).`); };
+  const fullStep = (t, id, list, n) => { const g = stepGap(t) || lineGap(t); if (g) throw new Error(`the owner does this step from the Review tab with nothing else to go on, and ${g}. ${lineRule(list, id, n, userName)}. If you can't yet, tag a squiggle to finish it, not Owner.`); };
   const APPROVAL = /^(\d+\.\s*)?(please\s+)?(approve|sign[- ]off|give (the|a|your) (go|ok|okay)\b|green[- ]?light|ok(ay)?\s+(the|this|running)\b|authori[sz]e)/i;
   const plainJob = (t, id) => { if (APPROVAL.test(t)) throw new Error(`a step is a job someone does, not a permission. For a yes or no from the owner: pick ask "<question>" "Yes" "No" --task ${id}, then file the job itself once they answer. A console click is a job: say it as one ("open <page> and press Approve")`); };
   // Each tagged squiggle hears its open steps; the user's stay theirs, in the Review tab. Untagged ones go to the task's owner to tag.
@@ -394,6 +398,7 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
       // The ask: what this is, why, and what the user decides, readable cold. Squiggles can't put a branch in review without one.
       if (ask !== undefined) { if (String(ask).trim()) task.ask = String(ask).trim(); else delete task.ask; }
       if (status === 'review' && needAsk && !plainAsk(task.ask)) throw new Error(ASK_RULE);
+      if (status === 'review') for (const l of ['needs', 'after']) (task[l] || []).forEach((x, i) => { const why = toRewrite(x); if (why) throw new Error(`${l} step ${i + 1} on ${task.id} is the owner's and ${why}. ${lineRule(l, task.id, i + 1, userName)}. New line: task ${l} ${task.id} edit ${i + 1} "<line>"`); });
       if (status === 'review' && task.status !== 'review') tellSteps(task, 'needs');
       if (status !== task.status) task.since = Date.now(); // stuck.mjs ages a note from here: a re-note isn't movement
       task.status = status; task.confirmed = today(); if (status === 'done') Object.assign(task, { finished: today(), finishedAt: Date.now() }); else { delete task.finished; delete task.finishedAt; }
@@ -432,27 +437,36 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
         const g = tagStep(t);
         if (whoIs && !g.who) throw new Error(`tag the step's owner first, a squiggle or Owner: task ${op} ${task.id} add "Owner: ${t.replace(/"/g, "'")}"`);
         plainJob(g.t, task.id);
-        if (g.who === 'owner') fullStep(g.t, task.id);
+        if (g.who === 'owner') fullStep(g.t, task.id, op, list.length + 1);
         list.push({ t: g.t, done: false, ...(g.who ? { who: g.who } : {}) });
         if (op === 'needs' ? task.status === 'review' : task.status === 'done') { task[op] = list; tellSteps(task, op, [list.length - 1]); }
       }
       else if (act === 'tag') {
         if (!list[i]) throw new Error(`no ${what} ${n} on ${task.id}`);
         const w = whoIs?.(String(who || '').replace(/^@/, '')); if (!w) throw new Error(`tag ${n} with a squiggle's id or name, or Owner`);
-        if (w === 'owner') fullStep(list[i].t, task.id);
+        if (w === 'owner') fullStep(list[i].t, task.id, op, i + 1);
         list[i].who = w;
         if (op === 'needs' ? task.status === 'review' : task.status === 'done') { task[op] = list; tellSteps(task, op, [i]); }
+      }
+      // A new line for a step: its owner, More and place stay.
+      else if (act === 'edit') {
+        if (!list[i]) throw new Error(`no ${what} ${n} on ${task.id}`);
+        const t = String(text || '').trim(), g = tagStep(t); if (!t) throw new Error(`${op} ${task.id} edit ${n} "<new line>"`);
+        plainJob(g.t, task.id); const x = { ...list[i], t: g.t, ...(g.who && { who: g.who }) };
+        if (hisStep(x)) fullStep(x.t, task.id, op, i + 1);
+        list[i] = x;
       }
       // The full steps behind a one-line step: the Review tab shows them under More.
       else if (act === 'more') {
         if (!list[i]) throw new Error(`no ${what} ${n} on ${task.id}`);
         const m = String(text || '').trim(); if (m.length > 20000) throw new Error('more is 20000 characters at most');
+        const blank = hisStep(list[i]) && blankIn(m); if (blank) throw new Error(`the owner does this step with nothing else to go on, and ${blank}`);
         if (m) list[i].more = m; else delete list[i].more;
       }
       else if (act === 'done' || act === 'undo') { if (!list[i]) throw new Error(`no ${what} ${n} on ${task.id}`); if (step !== undefined && step !== list[i].t) throw new Error(`the steps on ${task.id} changed: look again`); list[i].done = act === 'done'; }
       else if (act === 'drop') { if (!list[i]) throw new Error(`no ${what} ${n} on ${task.id}`); list.splice(i, 1); }
       else if (act === 'clear') list.length = 0;
-      else throw new Error(`${op} add|done|undo|drop|tag|more|clear`);
+      else throw new Error(`${op} add|edit|done|undo|drop|tag|more|clear`);
       if (list.length) task[op] = list; else delete task[op];
     }
     else if (op === 'edit') {
@@ -656,7 +670,7 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
   // Concurrent callers share one listing; git runs off the event loop, 6 branches at a time.
   let listing = null;
   // Steps come off the board last: git takes seconds, and a step ticked meanwhile must not come back open.
-  const liveSteps = (list) => { const now = new Map(tasks().map((t) => [t.id, t])); return list.map((r) => { const t = now.get(r.id); return t ? { ...r, needs: t.needs || [], after: t.after || [] } : r; }); };
+  const liveSteps = (list) => { const now = new Map(tasks().map((t) => [t.id, t])); return list.map((r) => { const t = now.get(r.id); return t ? { ...r, needs: markSteps(t.needs || []), after: markSteps(t.after || []) } : r; }); };
   const merges = () => listing ||= (async () => { const q = memo(); await mergeSweep(q); return liveSteps(await conflictSweep(await pool(inQueue(), 6, (t) => mergeInfo(t, q)))); })().finally(() => { listing = null; });
   // Auto send-back: a review branch that conflicts with its base goes back to doing with the files, and onConflict
   // tells the owner. Once per conflict: the same branch and base commits stay in review if resubmitted unchanged.

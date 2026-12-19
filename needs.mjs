@@ -6,7 +6,32 @@ export const ESCALATE_MS = 2 * 3600e3;
 // The owner hears of a serious alert the moment it's filed, not at its next scheduled wake.
 export const alertWake = (t, from, user = 'the user') => `Serious alert ${t.id}${from ? ` from ${from}` : ''}: ${t.title}${t.note ? `\n${t.note}` : ''}\n\nFix it now, or say what you need (a teammate: BLOCKED naming them; ${user}: ask run or pick). Still open ${ESCALATE_MS / 3600e3} hours after filing, it joins ${user}'s Review list. Journal it and end with a status line.`;
 // The user's open steps on waiting tasks: the Merge row shows a step only once its task is in review. Untagged reads as theirs, as there.
-const hisStep = (x) => !x.who || x.who === 'owner';
+export const hisStep = (x) => !x.who || x.who === 'owner';
+// A step of the user's is one line of plain words; the rest goes in More or behind a Run button.
+// What's wrong with it, or ''. A floor: it catches the usual shapes, not every one.
+export const STEP_WORDS = 15;
+const PROGRAM = /(?:^|[\s(])(?:sudo|xcrun|curl|openssl|npm|npx|pnpm|yarn|docker|ssh|scp|rsync|brew|dokku|git|gh|node|python3?|pip3?|wrangler|rclone|psql|mongosh|kubectl|launchctl|claude|codex|chmod|cd) [a-z.\/~-]/;
+const SHELL = /[\x60]|\s--?[a-z][\w-]*(?=[\s=]|$)|&&|\|\||\s\|\s|\$[A-Za-z_{(]|\b[A-Za-z_]\w*=\S|\w\(\)|[{};]\s*$/;
+const FILE = /(?:^|[\s("'])(?:~|\.{1,2})?\/[\w.-]|\b[\w.-]+\/[\w.-]+\/[\w.-]+|\b(?!(?:Node|Next|Vue|Three)\.js\b)[\w-]+\.(?:[cm]?js|jsx|tsx?|sh|py|json|ya?ml|toml|sql|swift|plist|env|md)\b/;
+const LINK = /\b[a-z][a-z\d+.-]*:\/\/|\bwww\.|\b[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|io|app|dev|ai|co|me|us|uk|eu|cloud|email)\b/i;
+const HASH = /\b(?=[a-f]*\d)(?=\d*[a-f])[\da-f]{7,}\b|\b(?=\w*\d)(?=\w*[a-z])\w{20,}\b|\b(?:[\da-f]{2}:){4}/i;
+export function lineGap(t) {
+  const s = String(t || '').trim(), n = s.replace(/^\d+\.\s+/, '').split(/\s+/).length;
+  if (s.includes('\n')) return 'it has more than one line';
+  if (LINK.test(s)) return 'it holds a link';
+  if (PROGRAM.test(s) || SHELL.test(s) || FILE.test(s)) return 'it holds a command or code';
+  if (HASH.test(s)) return 'it holds a hash or key';
+  return n > STEP_WORDS ? `it is ${n} words` : '';
+}
+export const toRewrite = (x) => (!x.done && hisStep(x) ? lineGap(x.t) : '');
+export const lineRule = (list, id, n = '<n>', user = 'the user') => `Say it in one plain line of ${STEP_WORDS} words or fewer. A command: file it with ask run "<command>" "<why>", so ${user} gets a Run button. Click steps, links and values go in More: task ${list} ${id} more ${n} --file <path>`;
+// Old steps that break the rule: the owner hears at each wake, the user sees none of them (a finished task's before-merge steps are over).
+export function rewriteBrief(tasks, id, lead, user = 'the user') {
+  const rows = [];
+  for (const t of tasks) if (t.owner ? t.owner === id : lead) for (const list of t.status === 'done' ? ['after'] : ['needs', 'after'])
+    (t[list] || []).forEach((x, i) => { const why = toRewrite(x); if (why) rows.push(`- task ${list} ${t.id} edit ${i + 1} "<new line>" (${why}): ${ONE(x.t, 120)}`); });
+  return rows.length ? `Rewrite these steps for ${user}; they can't see them until you do. ${lineRule('needs|after', '<id>', '<n>', user)}\n${rows.slice(0, 10).join('\n')}${rows.length > 10 ? `\n…and ${rows.length - 10} more` : ''}` : '';
+}
 // What the task's owner hears when one is done: nothing else tells them. Null when there's nothing to tell.
 export function stepDone({ op, act, n, by }, task, user = 'the user') {
   const x = (op === 'needs' || op === 'after') && act === 'done' && task?.status === 'waiting' && task.owner && task.owner !== by && task[op]?.[Number(n) - 1];
@@ -22,7 +47,7 @@ export function needsList({ asks = [], picks = [], merges = [], tasks = [], watc
   for (const p of picks) if (!p.status || p.status === 'open') out.push({ kind: 'pick', id: p.id, by: p.by, text: p.question, options: (p.options || []).map((o) => o.label), task: p.task, at: p.created });
   // A goal on hold stays silent.
   for (const t of tasks) if (t.status === 'waiting' && !holds.includes(t.goal)) for (const list of ['needs', 'after']) (t[list] || []).forEach((x, i) => {
-    if (!x.done && hisStep(x)) out.push({ kind: 'step', id: t.id, by: t.owner, text: x.t, list, n: i + 1, ask: t.ask || t.title, ...(x.more && { more: x.more }), task: t.id });
+    if (!x.done && hisStep(x) && !lineGap(x.t)) out.push({ kind: 'step', id: t.id, by: t.owner, text: x.t, list, n: i + 1, ask: t.ask || t.title, ...(x.more && { more: x.more }), task: t.id });
   });
   for (const m of merges) {
     if (m.error || !m.shipped?.length || (m.needs || []).some((x) => !x.done) || m.conflicts?.length) continue;

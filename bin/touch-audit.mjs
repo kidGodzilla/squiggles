@@ -24,11 +24,16 @@ const today = new Date().toISOString().slice(0, 10);
 fs.writeFileSync(path.join(data, 'goals.json'), JSON.stringify({
   active: [{ id: 'site', title: 'Website', repos: [repo], owner: 'ada', merge: 'gated', last_confirmed: today, note: 'Gated demo goal.' },
     { id: 'writing', title: 'Writing', owner: 'bo', last_confirmed: today, note: 'Demo goal.' }], hold: [], todo: [], done: [] }, null, 2));
-fs.writeFileSync(path.join(data, 'tasks.json'), JSON.stringify({ last: 4, tasks: [
+fs.writeFileSync(path.join(data, 'tasks.json'), JSON.stringify({ last: 5, tasks: [
   { id: 't1', title: 'Draft the pricing page', status: 'todo', created: today, confirmed: today, goal: 'writing', owner: 'bo', by: 'boss' },
   { id: 't2', title: 'Fix the header layout', status: 'doing', created: today, confirmed: today, goal: 'site', owner: 'ada', by: 'boss' },
-  { id: 't3', title: 'New footer links', status: 'review', created: today, confirmed: today, goal: 'site', owner: 'ada', by: 'boss', repo, branch: 't3', note: 'Tests pass.', ask: 'Footer links look right?' },
+  { id: 't3', title: 'New footer links', status: 'review', created: today, confirmed: today, goal: 'site', owner: 'ada', by: 'boss', repo, branch: 't3', note: 'Tests pass.', ask: 'Footer links look right?',
+    needs: [{ t: 'Sync the images to the CDN', who: 'ada' }], after: [{ t: 'Fill in the footer links, 2 minutes', who: 'owner', more: 'Run `npm run seed -- --all` and check that the footer shows the links.' }] },
+  { id: 't5', title: 'Notarize the Mac app', status: 'waiting', created: today, confirmed: today, goal: 'site', owner: 'ada', by: 'boss', note: 'Waiting on the owner.', after: [{ t: 'Sign in to the notary service once, 5 minutes', who: 'owner',
+    more: 'It asks for your password, so it needs you.\n\n1. Open https://account.example.com/sign-in\n   - Choose App passwords\n2. Run this in Terminal:\n   ```\n   xcrun notarytool store-credentials site --apple-id ada@example.com --team-id AB12CD34EF\n   ```\n3. Paste the password when it asks. The profile name is `site`.' }] },
   { id: 't4', title: 'Blocked on DNS', status: 'blocked', created: today, confirmed: today, goal: 'site', owner: 'ada', by: 'boss', note: 'Waiting on the owner.' }] }, null, 2));
+fs.mkdirSync(path.join(data, 'runs'), { recursive: true });
+fs.writeFileSync(path.join(data, 'runs', 'asks.json'), JSON.stringify({ n: 1, asks: [{ id: 'a1', by: 'bo', status: 'pending', created: Date.now(), cwd: dir, real: dir, why: 'Clears the old build folders so the next build starts clean; it frees about 4 GB and touches nothing else.', cmd: 'rm -rf build/old\necho done' }] }));
 const stubs = path.join(dir, 'stubs'); fs.mkdirSync(stubs);
 fs.writeFileSync(path.join(stubs, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
 const port = await freePort(), base = `http://127.0.0.1:${port}`, cport = await freePort();
@@ -101,7 +106,8 @@ try {
     ['app menu', "document.getElementById('appsBtn').click()"], ['More menu', "document.querySelector('#moreBtn').click()"],
     ['chat', "setView('room'); openChat('ada')"], ['squiggle sheet', "openSheet('ada')"], ['new squiggle', 'openNew()'], ['inbox', 'openInbox()'],
     ['goal popup', `${nav('goals')};; editGoal(${first('[data-goal]')})`],
-    ['task popup', "openTaskNote('t3')"], ['diff', `${nav('merge')};; openDiff('t3')`], ['meeting form', `${nav('calendar')};; editMeeting(${first('#calAdd')})`],
+    ['task popup', "openTaskNote('t3')"], ['step modal', `${nav('merge')};; ${first('.plines [data-more]')}.click()`], ['merge row step modal', `${nav('merge')};; ${first('#mq [data-merge]')}.click();; ${first('.mstep [data-more]')}.click()`],
+    ['ask modal', `${nav('merge')};; ${first('[data-askopen]')}.click()`], ['ask confirm', `${nav('merge')};; ${first('[data-askopen]')}.click();; ${first('#pop [data-do=deny]')}.click()`], ['diff', `${nav('merge')};; openDiff('t3')`], ['meeting form', `${nav('calendar')};; editMeeting(${first('#calAdd')})`],
     ['keys', 'window.openKeys?.()'], ['jump', 'window.openJump?.()']];
   for (const [name, js] of views) {
     await go(name);

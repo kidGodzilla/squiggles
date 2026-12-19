@@ -57,7 +57,7 @@ test('a step is a job, never an approval: those go to picks', () => {
   for (const s of ['Owner: approve running `backfill --apply`', 'Owner: Approve the deploy', '1. Owner: sign off on the migration', 'Owner: give the go-ahead for Remy', 'Owner: OK the rollout', 'Remy: please approve this', 'Owner: green-light the sync'])
     for (const op of ['needs', 'after']) assert.throws(() => add(op, s), /pick ask/, s);
   add('after', 'Remy: run `backfill --apply`');
-  add('after', 'Owner: open https://example.com/consent and press Approve');
+  add('after', 'Owner: open the consent page and press Approve');
   add('needs', 'Remy: confirm the key is set on every app');
   const x = b.tasks().find((y) => y.id === t.id);
   assert.equal(x.after.length, 2); assert.equal(x.needs.length, 1);

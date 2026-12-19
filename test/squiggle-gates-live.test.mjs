@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const SRC = process.env.SRC || REPO;
@@ -458,4 +458,21 @@ test("the user's step on a waiting task is in needs, and its Done wakes the owne
   assert.match(inbox('pal'), /Sam's step on /);
   assert.deepEqual(await step(), []);
   await op(done); await sleep(400); assert.equal(heard(), 1, 'ticked twice, woken once');
+});
+
+test("an old step of the user's that breaks the line rule stays out of needs, and its owner's next wake lists it", async () => {
+  const id = 'told1', file = path.join(DATA, 'tasks.json'), d = JSON.parse(fs.readFileSync(file, 'utf8'));
+  d.tasks.push({ id, title: 'Notary login', owner: 'pal', status: 'waiting', needs: [{ t: 'Run `xcrun notarytool store-credentials`', done: false, who: 'owner' }] });
+  fs.writeFileSync(file, JSON.stringify(d));
+  const needs = async () => (await fetch(`${base}/api/needs?merges=0`, { headers: me })).json(), l = await needs();
+  assert.ok(!l.some((n) => n.id === id)); assert.ok(!JSON.stringify(l).includes('notarytool'));
+  const t = (await (await fetch(`${base}/api/board`, { headers: me })).json()).tasks.find((x) => x.id === id);
+  assert.match(t.needs[0].rewrite, /command/);
+  assert.equal((await api('/api/squiggles/pal/wake', { why: 'test' }, me)).status, 200);
+  await until(() => inbox('pal').includes(`needs ${id} edit 1`), () => `pal told: ${log.slice(-400)}`);
+  // The rewrite, through the CLI itself.
+  const cli = (line) => spawnSync(process.execPath, [path.join(SRC, 'bin/agents.mjs'), 'task', 'needs', id, 'edit', '1', line], { encoding: 'utf8', env: { ...process.env, HOME, SQUIGGLES_HOME: DATA, PORT: new URL(base).port } });
+  const no = cli('Run `xcrun notarytool` again'); assert.match(no.stdout + no.stderr, /ask run/);
+  const yes = cli('Type the notary login in Terminal, 2 minutes'); assert.equal(yes.status, 0, yes.stderr);
+  assert.ok(JSON.stringify((await needs()).filter((n) => n.id === id)).includes('Type the notary login'));
 });

@@ -46,7 +46,7 @@ for (const t of [
 
 for (const t of [
   'flip the flag',
-  'Run `openssl rand -hex 24` and paste the result into Settings > Webhooks > Inbound',
+  'Azure portal: add the Android platform, 5 minutes',
   'Deploys tab: deploy the app',
   'delete the old key in the dashboard',
 ]) test(`accepted: ${t}`, () => {
@@ -63,5 +63,12 @@ test('retagging an incomplete step to Owner is refused, and leaves it where it w
   const { b, dir } = rig();
   assert.throws(() => b.taskOp({ op: 'needs', id: 't1', act: 'tag', n: 1, who: 'Owner' }), WHY);
   assert.equal(b.tasks().find((x) => x.id === 't1').needs[0].who, 'ops');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+test('long steps keep their lines in More, not on the checkbox line', () => {
+  const { b, dir } = rig(), t = 'set the webhook:\n1. Open Settings > Webhooks\n2. Paste `https://hooks.example.com/in`\n3. Press Save';
+  assert.throws(() => add(b, `Owner: ${t}`), WHY);
+  add(b, 'Owner: set the webhook, 5 minutes'); b.taskOp({ op: 'after', id: 't2', act: 'more', n: 1, text: t });
+  assert.equal(b.tasks().find((x) => x.id === 't2').after[0].more, t);
   fs.rmSync(dir, { recursive: true, force: true });
 });

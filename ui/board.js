@@ -286,8 +286,19 @@ for (const v of ['#goalsView', '#tasksView']) {
     if (!e.target.closest('input,select,.seg')) closePop();
   });
 }
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });
-document.addEventListener('mousedown', (e) => { if (!e.target.closest('#pop,[data-task],.g,.area,.tlink')) closePop(); });
+// A confirm (#dask) opens over the modal that asked: Escape cancels it first, and clicks in it keep the modal.
+document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if ($('#dask').classList.contains('on')) $('#daskForm [data-a=no]')?.click(); else closePop(); });
+document.addEventListener('mousedown', (e) => { if (!e.target.closest('#pop,#dask,[data-task],.g,.area,.tlink')) closePop(); });
+
+// Tab goes round inside the open dialog, the confirm first, and never to the page behind it.
+document.addEventListener('keydown', (e) => {
+  const box = $('#dask').classList.contains('on') ? $('#daskForm') : $('#pop').matches('.modal.on') ? $('#pop') : null;
+  if (e.key !== 'Tab' || !box) return;
+  const stops = [...box.querySelectorAll('a[href],button,input,select,textarea,summary,[tabindex]')].filter((x) => !x.disabled && x.tabIndex >= 0 && x.getClientRects().length);
+  const cur = document.activeElement, end = e.shiftKey ? stops[0] : stops.at(-1);
+  if (box.contains(cur) && cur !== end && !(e.shiftKey && cur === box)) return;
+  e.preventDefault(); (e.shiftKey ? stops.at(-1) : stops[0])?.focus();
+});
 
 function addGoal(btn) {
   const tier = btn.dataset.addgoal, input = document.createElement('input');
@@ -312,8 +323,10 @@ const ownerOptions = (cur) => `<option value="">Nobody</option>` + S.order.map((
 const goalOptions = (cur) => `<option value="">No goal</option>` + ['active', 'hold', 'todo'].flatMap((t) => B.goals[t]).map((g) => `<option value="${esc(g.id)}" ${cur === g.id ? 'selected' : ''}>${esc(g.title)}</option>`).join('');
 // Shared editor: a centred dialog with a title and ×, a phone bottom sheet; only the body scrolls.
 // Callers mark the footer row class="mft" (destructive left, primary right). o.peek keeps the anchored glance (task links).
+let popFrom = null;   // what opened the dialog: closing puts the keyboard back there
 function showPop(anchor, html, wire, o = {}) {
   const pop = $('#pop');
+  if (o.peek) popFrom = null; else if (!pop.contains(anchor)) popFrom = anchor;
   pop.removeAttribute('style'); pop.className = 'pop'; pop.scrollTop = 0;
   if (o.peek) {
     $('#popScrim').classList.remove('on'); pop.innerHTML = html; pop.classList.add('on');
@@ -332,7 +345,11 @@ function showPop(anchor, html, wire, o = {}) {
   const x = pop.querySelector('[data-x]'); x.addEventListener('click', (e) => { e.stopPropagation(); closePop(); });
   if (!matchMedia('(pointer: coarse)').matches) pop.querySelector('.mbd :is(input,textarea)')?.focus();
 }
-function closePop() { $('#pop').classList.remove('on', 'tpop-on'); $('#popScrim').classList.remove('on'); }
+function closePop() {
+  const was = $('#pop').matches('.modal.on'), from = popFrom, k = ['more', 'askopen'].find((x) => from?.dataset?.[x]);
+  $('#pop').classList.remove('on', 'tpop-on'); $('#popScrim').classList.remove('on'); popFrom = null;
+  if (was && from) (from.isConnected || !k ? from : document.querySelector(`[data-${k}="${CSS.escape(from.dataset[k])}"]`))?.focus?.({ preventScroll: true });   // a repaint may have replaced the row
+}
 $('#popScrim').onclick = closePop;
 function editGoal(el) {
   const g = goalById(el.dataset.goal); if (!g) return;
@@ -443,7 +460,7 @@ function renderMerges() {
     const acts = `<button data-a="diff" ${m.error ? 'disabled' : ''}>Diff</button><button data-a="back">Send back</button><button class="go" data-a="merge" ${why ? 'disabled' : ''} title="${esc(why || `Merge into ${m.base}, delete the branch, mark done`)}">Merge</button>`;
     return `<tr class="mrow ${open ? 'open' : ''} ${m.error ? 'err' : ''}" data-merge="${esc(m.id)}">
       <td class="mid">${esc(m.id)}${m.stale ? ` <span class="mtag" title="In review ${m.age} days">Stale</span>` : ''}</td>
-      <td class="mtt" title="${esc(m.ask || m.title)}">${nc ? `<span class="mtag mneed mconf" title="${esc(m.conflicts.join('\n'))}">Conflicts</span>` : ''}${left ? `<span class="mtag mneed" title="${esc(m.needs.filter((x) => !x.done).map((x) => x.t).join('\n'))}">Needs ${left}</span>` : ''}<span>${esc(m.ask || m.title)}</span></td>
+      <td class="mtt" title="${esc(m.ask || m.title)}">${nc ? `<span class="mtag mneed mconf" title="${esc(m.conflicts.join('\n'))}">Conflicts</span>` : ''}${left ? `<span class="mtag mneed" title="${esc(m.needs.filter((x) => !x.done).map((x) => x.rewrite ? 'A step being rewritten' : x.t).join('\n'))}">Needs ${left}</span>` : ''}<span>${esc(m.ask || m.title)}</span></td>
       <td class="mrepo" title="${esc([m.repo, ...(m.others || []).map((o) => o.repo)].join('\n'))}">${esc([m.repo, ...(m.others || []).map((o) => o.repo)].map(repoName).join(' + '))}</td>
       <td class="mab">${ab}</td>
       <td class="mres ${m.error ? 'bad' : m.result ? '' : 'none'}" title="${esc(m.error || m.result)}">${m.error ? esc(m.error) : m.result ? esc(m.result) : 'No test result'}</td>
@@ -479,38 +496,11 @@ function fitDetail() {
 }
 addEventListener('resize', fitDetail);
 // The user's steps around the button, ticked here or with task needs|after <id> done <n>.
-// Only the checkbox ticks: clicking the text is reading it.
-// Each step says whose it is: a squiggle's waits on them, only the user's (and untagged) read as theirs.
-const stepWho = (x) => x.who === 'owner' ? 'You' : x.who ? (S.sq?.[x.who]?.name || x.who) : 'Untagged';
-const stepHis = (x) => !x.who || x.who === 'owner';
-// Backticked commands read as code. A step with full steps gets More: a modal with them as markdown.
-const stepText = (t) => esc(t).replace(/`([^`\n]+)`/g, '<code>$1</code>');
-const stepMore = (x, k) => x.more ? (B.smore.set(k, x), `<button class="mmore" type="button" data-more="${esc(k)}" aria-haspopup="dialog">More</button>`) : '';
-// Every open step reaches its owner: a squiggle's step asks that squiggle, the user's asks the task's owner who filed it.
-// Same Ask chip and message line as the Review items (review.js aboutLine); its document handler opens the chat.
-function stepAsk(x, a, id, n) {
-  const to = x.who && x.who !== 'owner' ? x.who : (B.tasks.find((t) => t.id === id) || B.merges.find((m) => m.id === id))?.owner;
-  if (x.done || !S.sq?.[to]) return '';
-  let l = x.t.replace(/`/g, ''); if (l.length > 90) l = `${l.slice(0, 89)}…`;
-  return `<button class="mmore" type="button" data-about="${esc(`About ${id}, ${a === 'need' ? 'before' : 'after'}-merge step ${n} (${l}): `)}" data-to="${esc(to)}">Ask ${esc(S.sq[to].name || to)}</button>`;
-}
-const stepGuide = (k) => { const [id, a, n] = k.split(':'), o = B.tasks.find((t) => t.id === id)?.owner; return S.sq[o] ? { id, a, n, o, name: S.sq[o].name } : null; };
-const stepsHtml = (l, a, h, id) => l?.length ? `<div class="mneeds"><h5>${h}${l.some((x) => !x.done) ? '' : ': all done'}</h5>${l.map((x, i) => `<div class="mstep ${x.done ? 'done' : ''} ${stepHis(x) ? '' : 'theirs'}"><label class="mtick"><input type="checkbox" data-a="${a}" data-n="${i + 1}" ${x.done ? 'checked' : ''} aria-label="${x.done ? 'Not done' : 'Done'}: ${esc(x.t)}" title="${x.done ? 'Not done' : 'Mark done'}"></label><span><b class="mwho">${esc(stepWho(x))}${x.done ? ', done' : stepHis(x) ? '' : ', waiting'}:</b> ${stepText(x.t)}${stepMore(x, `${id}:${a}:${i + 1}`)}${stepAsk(x, a, id, i + 1)}</span></div>`).join('')}</div>` : '';
-// The modal's button wakes the task's owner to walk the user through the full steps in its 1:1.
-function openStep(el, k) {
-  const x = B.smore.get(k), g = stepGuide(k); if (!x) return;
-  showPop(el, `<div class="mdfull">${md(x.more)}</div>${g ? `<div class="mft"><button type="button" class="btn go" data-guide>Walk through it with ${esc(g.name)}</button></div>` : ''}`, (pop) => {
-    const b = pop.querySelector('[data-guide]'); if (!b) return;
-    b.onclick = async () => {
-      const why = `${me().name} opened More on ${g.id} ${g.a} step ${g.n} ("${x.t}") and wants you to walk them through it in your 1:1, one step at a time. The full steps print under more: in tasks ${g.id}.`;
-      const r = await api(`/squiggles/${g.o}/wake`, { why }); closePop(); if (r?.error) return toast(r.error); oneOnOne(g.o);
-    };
-  }, { title: x.t.replace(/`([^`\n]+)`/g, '$1') });
-}
+// Only the checkbox ticks: clicking the text is reading it. The rows and their modal: steps.js.
 // Merged tasks with after-merge steps left. CLI: merges lists them too.
 function afterHtml() {
   const t = B.tasks.filter((x) => x.status === 'done' && x.after?.some((n) => !n.done)); if (!t.length) return '';
-  const his = t.reduce((n, x) => n + x.after.filter((y) => !y.done && stepHis(y)).length, 0);
+  const his = t.reduce((n, x) => n + x.after.filter((y) => stepOpen(y) && stepHis(y)).length, 0);
   return `<h3 class="wth">After merging <span>${his ? `${his} yours` : 'none yours'}</span></h3><div class="mafter">${t.map((x) => `<div class="mabox ${B.aopen.has(x.id) ? 'open' : ''}" data-merge="${esc(x.id)}">${stepsHtml(x.after, 'after', `${esc(x.id)} ${esc(x.title)}`, x.id)}</div>`).join('')}</div>`;
 }
 // Worktrees: every extra worktree in the goals' repos and the task that owns it. CLI: worktrees.
@@ -565,6 +555,13 @@ $('#mrefresh').onclick = async () => {
   if (r?.closed?.length) toast(`Closed ${r.closed.map((c) => `${c.id} (${c.why})`).join(', ')}`);
   return loadMerges();
 };
+// box: the row's checkbox, or Done in the step's modal, which sends the step's words along (step).
+async function tickMergeStep(a, id, box) {
+  const r = await api('/tasks', { op: a === 'need' ? 'needs' : 'after', id, act: box.checked ? 'done' : 'undo', n: Number(box.dataset.n), ...(box.step ? { step: box.step } : {}) }).catch(() => null);
+  if (!r?.id) toast(r?.error || 'Couldn’t save that step');
+  else if (a === 'after') { const t = B.tasks.find((x) => x.id === id); if (t) { t.after = r.after; renderMerges(); } }
+  return a === 'after' ? loadBoard() : loadMerges();
+}
 $('#mergeView').onclick = async (e) => {
   // Buttons in the expanded row (the only ones on phone) belong to the row above it.
   const a = e.target.closest('[data-a]')?.dataset.a, det = e.target.closest('.mdet'), row = e.target.closest('[data-merge]') || (a && det?.previousElementSibling);
@@ -598,7 +595,7 @@ $('#mergeView').onclick = async (e) => {
     return loadMerges();
   }
   if (a === 'merge') return mergeBranch(m, e.target);
-  if (a === 'need' || a === 'after') { const r = await api('/tasks', { op: a === 'need' ? 'needs' : 'after', id, act: e.target.checked ? 'done' : 'undo', n: e.target.dataset.n }); if (r?.error) toast(r.error); else if (a === 'after') { const t = B.tasks.find((x) => x.id === id); if (t && r?.id) { t.after = r.after; renderMerges(); } } return a === 'after' ? loadBoard() : loadMerges(); }
+  if (a === 'need' || a === 'after') return tickMergeStep(a, id, e.target);
 };
 
 // ---------- Team: every squiggle, what it cares about and guards, how it runs ----------
@@ -1044,7 +1041,7 @@ const TID = /\bt\d{1,5}\b/g;
 function linkTasks(root) {
   if (!root || !B.tasks.length) return;
   const here = new Set(B.tasks.map((t) => t.id)), ids = { has: (id) => here.has(id) || (+id.slice(1) > 0 && +id.slice(1) <= (B.last || 0) && !B.none.has(id)) }, walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) => n.parentElement.closest('code,pre,a,.tlink,textarea,input,select,script,style,.mmirror') || !/\bt\d/.test(n.data) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    acceptNode: (n) => n.parentElement.closest('code,pre,a,.pline,.tlink,textarea,input,select,script,style,.mmirror') || !/\bt\d/.test(n.data) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   }), hits = [];
   while (walk.nextNode()) hits.push(walk.currentNode);
   for (const n of hits) {

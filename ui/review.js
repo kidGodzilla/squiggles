@@ -38,21 +38,19 @@ function watchCard(w) {
     <div class="askb">${ASK.can.run || ASK.can.local ? `<button class="chip primary" type="button" data-wa="approve" data-w="${esc(w.id)}">Approve</button>` : '<span class="asknote">Approve works only on the computer running the room.</span>'}<button class="chip" type="button" data-wa="drop" data-w="${esc(w.id)}">Drop</button>${askOwner(w.by, w.id, w.why || w.cmd)}</div>
   </div>`;
 }
-// The user's step on a waiting task: what it's for, the step, More with the full steps, and Done. CLI: needs; task needs|after <id> done <n>.
-const stepCard = (x, i) => `<div class="ask" data-id="${esc(x.id)}">
-    <div class="askh"><button class="rvwho" type="button" data-one="${esc(x.by)}" title="Open ${esc(rvWho(x.by))}'s 1:1">${esc(rvWho(x.by))}</button> needs you to do this <small>${esc(x.id)}</small></div>
-    <p class="askwhy rvfor">${esc(x.ask)}</p>
-    <p class="askwhy rvdo">${stepText(x.text)}${stepMore({ t: x.text, more: x.more }, `${x.id}:${x.list === 'needs' ? 'need' : 'after'}:${x.n}`)}</p>
-    <div class="askb"><button class="chip primary" type="button" data-sd="${i}">Done</button>${askOwner(x.by, `${x.id} step ${x.n}`, x.text.replace(/`/g, ''))}</div>
-  </div>`;
-// The step's own words go along, so a list its owner changed meanwhile never ticks the wrong one.
-async function stepDid(b) {
-  const x = RV.steps[b.dataset.sd]; if (!x) return;
-  b.disabled = true;
+// The user's step on a waiting task: one plain line that opens the step's modal (steps.js). CLI: needs; task needs|after <id> done <n>.
+function stepCard(x) {
+  const a = x.list === 'needs' ? 'need' : 'after', k = stepKey(x.id, a, x.n);
+  B.smore.set(k, { x: { t: x.text, more: x.more, who: 'owner' }, id: x.id, a, n: x.n, ask: x.ask, did: () => stepDid(x) });
+  return plainRow(rvWho(x.by), plainLine(x.text), `data-more="${esc(k)}"`);
+}
+// The step's own words go along, so a list its owner changed meanwhile never ticks the wrong one. False when it didn't save.
+async function stepDid(x) {
   const r = await api('/tasks', { op: x.list, id: x.id, act: 'done', n: x.n, step: x.text }).catch(() => null);
   toast(r?.id ? `Done: ${x.id} step ${x.n}` : r?.error || 'Couldn’t save that step');
-  if (r?.id) { RV.steps = RV.steps.filter((y) => y !== x); paintApprovals(); } else b.disabled = false;
+  if (r?.id) { RV.steps = RV.steps.filter((y) => !(y.id === x.id && y.list === x.list && y.n === x.n)); paintApprovals(); }
   loadBlocked();
+  return !!r?.id;
 }
 function paintReview() {
   const box = $('#rv'); if (!box) return;
@@ -60,14 +58,14 @@ function paintReview() {
   const sec = (title, body) => `<section class="rvs"><h3>${title}</h3>${body}</section>`;
   const row = (by, text, id) => `<div class="rvb"><p><button class="rvwho" type="button" data-one="${esc(by)}" title="Open ${esc(rvWho(by))}'s 1:1">${esc(rvWho(by))}</button>: ${esc(String(text || '').split('\n')[0])}</p>${askOwner(by, id, text) || `<button class="chip" type="button" data-one="${esc(by)}">Open 1:1</button>`}</div>`;
   // Commands and watches act only on the room's computer: elsewhere they fold to one line, so branches stay in view.
-  const cmds = a.length ? sec(`${a.length} command${a.length > 1 ? 's' : ''} to run`, a.map(askCard).join('')) : '';
+  const cmds = a.length ? sec(`${a.length} command${a.length > 1 ? 's' : ''} to run`, `<div class="plines">${a.map(askCard).join('')}</div>`) : '';
   const watches = wa.length ? sec(`${wa.length} watch${wa.length > 1 ? 'es' : ''} to approve`, wa.map(watchCard).join('')) : '';
   const counts = [a.length && `${a.length} command${a.length > 1 ? 's' : ''}`, wa.length && `${wa.length} watch${wa.length > 1 ? 'es' : ''}`].filter(Boolean).join(', ');
   // Serious alerts its squiggle hasn't fixed in 2 hours lead the list.
   const html = (al.length ? sec(`${al.length} serious alert${al.length > 1 ? 's' : ''} open over 2 hours`, al.map((x) => row(x.by, `${x.text} (${x.id})`, x.id)).join('')) : '')
     + (p.length ? sec(`${p.length} pick${p.length > 1 ? 's' : ''}`, `<div class="picks">${pickCard(p)}</div>`) : '')
     + (PICK.later.length ? `<details class="rvs rvlater"><summary>${PICK.later.length} pick${PICK.later.length > 1 ? 's' : ''} set for later</summary>${pickLaterList(PICK.later)}</details>` : '')
-    + (st.length ? sec(`${st.length} step${st.length > 1 ? 's' : ''} for you`, st.map(stepCard).join('')) : '')
+    + (st.length ? sec(`${st.length} step${st.length > 1 ? 's' : ''} for you`, `<div class="plines">${st.map(stepCard).join('')}</div>`) : '')
     + (!offHost() ? cmds + watches : counts ? `<details class="rvs rvhost"><summary>${counts} for the computer running the room</summary>${cmds}${watches}</details>` : '')
     + (!al.length && !p.length && !a.length && !wa.length && !st.length ? '<p class="rvnone">No alerts, picks, steps, asks or watches.</p>' : '')
     + (ran.length ? `<details class="rvs rvran"><summary>Ran today (${ran.length})</summary>${ran.map(askDone).join('')}</details>` : '');
@@ -101,7 +99,6 @@ async function watchAct(b) {
 }
 document.addEventListener('click', (e) => {
   const wb = e.target.closest('#mergeView [data-wa]'); if (wb) return watchAct(wb);
-  const sb = e.target.closest('#mergeView [data-sd]'); if (sb) return stepDid(sb);
   if (e.target.closest('.waitbar')) return setView('merge');
   const ab = e.target.closest('#mergeView [data-about]'); if (ab) { e.stopPropagation(); return discuss(ab.dataset.to, ab.dataset.about); }
   const o = e.target.closest('#mergeView [data-one]'); if (o) { e.stopPropagation(); oneOnOne(o.dataset.one); }

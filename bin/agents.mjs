@@ -5,7 +5,7 @@ import { callWithUnlock } from './unlock.mjs';
 import { createRequire } from 'node:module';
 import { macHelper } from '../mac-helper.mjs';
 const base = `http://127.0.0.1:${loadConfig().port}/api`;
-const steps = (l, w) => (l || []).map((x, i) => `\n    ${w} ${i + 1} (${x.who || 'untagged'}${x.done ? ', done' : x.who && x.who !== 'owner' ? ', waiting' : ''}): ${x.t}${x.more ? `\n      more: ${x.more.replace(/\n/g, '\n      ')}` : ''}`).join('');
+const steps = (l, w) => (l || []).map((x, i) => `\n    ${w} ${i + 1} (${x.who || 'untagged'}${x.done ? ', done' : x.who && x.who !== 'owner' ? ', waiting' : ''}${x.rewrite ? `, the owner can't see it: ${x.rewrite}` : ''}): ${x.t}${x.more ? `\n      more: ${x.more.replace(/\n/g, '\n      ')}` : ''}`).join('');
 // Merges whose main isn't on GitHub.
 const uploadLines = async () => (await call('/uploads')).map((u) => `${u.repo} ${u.base}  ${u.status === 'failed' ? `merged here, NOT ON GITHUB: ${u.why}. Retry: merge upload ${u.repo}` : 'uploading to GitHub'}`).join('\n');
 // Merged tasks whose after-merge steps aren't all ticked, each with its owner.
@@ -188,7 +188,7 @@ const cmds = {
   tasks: async () => {
     const t = (await call('/board')).tasks.filter((x) => (x.kind !== 'suggestion' || x.decision === 'accepted') && (!a[0] || x.goal === a[0] || x.owner === a[0]));
     return t.filter((x) => x.status !== 'done' || a[0]).map((x) =>
-      `${x.id}  ${x.status}  ${x.split ? '(needs splitting) ' : ''}${x.title}${x.parent ? `  (part of ${x.parent})` : ''}${x.goal ? `  [${x.goal}]` : ''}${x.owner ? `  @${x.owner}` : ''}${x.branch ? `  branch ${x.repo ? x.repo + ':' : ''}${x.branch}${x.base ? ` into ${x.base}` : ''}` : ''}${x.needs?.some((n) => !n.done) ? `  needs ${x.needs.filter((n) => !n.done).length} before merge` : ''}${x.after?.some((n) => !n.done) ? `  ${x.after.filter((n) => !n.done).length} after merge` : ''}  confirmed ${x.confirmed}${x.note ? `  — ${x.note}` : ''}`).join('\n') || 'no tasks';
+      `${x.id}  ${x.status}  ${x.split ? '(needs splitting) ' : ''}${x.title}${x.parent ? `  (part of ${x.parent})` : ''}${x.goal ? `  [${x.goal}]` : ''}${x.owner ? `  @${x.owner}` : ''}${x.branch ? `  branch ${x.repo ? x.repo + ':' : ''}${x.branch}${x.base ? ` into ${x.base}` : ''}` : ''}${x.needs?.some((n) => !n.done) ? `  needs ${x.needs.filter((n) => !n.done).length} before merge` : ''}${x.after?.some((n) => !n.done) ? `  ${x.after.filter((n) => !n.done).length} after merge` : ''}${[...(x.needs || []), ...(x.after || [])].some((n) => n.rewrite) ? `  REWRITE a step for the owner (${x.needs?.some((n) => n.rewrite) ? 'needs' : 'after'} list)` : ''}  confirmed ${x.confirmed}${x.note ? `  — ${x.note}` : ''}`).join('\n') || 'no tasks';
   },
   // Command approvals: asks [all] | ask run "<cmd>" "<why>" (squiggles file) | ask show <id> | ask deny <id> ["note"].
   // Running is the owner's Run button only: no CLI run.
@@ -290,6 +290,8 @@ const cmds = {
     // task base <id> <branch>|auto: what the Review tab merges into; set on review when the branch was cut from another branch.
     if (op === 'base') return call('/tasks', { op, id: x, branch: y || 'auto' }).then((t) => `${t.id} merges into ${t.base || 'the default branch'}`);
     if (op === 'worktree') return call('/tasks', { op, id: x, ...(y ? { repo: y } : {}) }).then((t) => `${t.created ? 'created' : 'already there'}: ${t.path} on ${t.branch}`);
+    // task needs|after <id> edit <n> "<new line>": its owner, More and place stay.
+    if ((op === 'needs' || op === 'after') && y === 'edit') return call('/tasks', { op, id: x, act: 'edit', n: z, text: a[4] ?? '' });
     if ((op === 'needs' || op === 'after') && y === 'more') { const text = a[4] === '--file' ? createRequire(import.meta.url)('node:fs').readFileSync(a[5], 'utf8') : a[4] ?? ''; return call('/tasks', { op, id: x, act: 'more', n: z, text }).then((t) => t?.error ? t : `${x} ${op} ${z}: ${t?.[op]?.[Number(z) - 1]?.more ? 'full steps stored' : 'full steps cleared'}`); }
     if (op === 'needs' || op === 'after' || (op === 'edit' && (y === 'needs' || y === 'after'))) { const [list, act, v] = op === 'edit' ? [y, z, a[4]] : [op, y, z]; return call('/tasks', { op: list, id: x, act, ...(/^\d+$/.test(v || '') ? { n: v } : { text: v }), ...(act === 'tag' ? { who: op === 'edit' ? a[5] : a[4] } : {}) }); }
     // task ship <id> [note]: a guardian's sign-off, pinned to the commit under review.
@@ -666,6 +668,7 @@ if (!cmds[cmd]) {
     'task add|move|confirm|edit|needs|drop ...',
     'task needs <id> add "<owner>: <text>"|done|undo|drop <n>|tag <n> <owner>|clear',
     'task after <id> add "<owner>: <text>"|done|undo|drop <n>|tag <n> <owner>|clear',
+    'task needs|after <id> edit <n> "<new line>"',
     'task needs|after <id> more <n> "<full steps>"|--file <path>',
     'task move <id> review [repo:]<branch> ["<test result>"] --ask "<plain words>"',
     'meetings [days] [from YYYY-MM-DD]',

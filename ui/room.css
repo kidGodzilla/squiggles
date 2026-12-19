@@ -222,7 +222,7 @@ main { flex: 1; display: flex; min-height: 0 }
 /* ---------- overlays ---------- */
 .overlay { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center; background: rgba(6,7,12,.66); backdrop-filter: blur(4px) }
 .overlay.on { display: flex; animation: fadein .2s }
-#dask { z-index: 30 } /* confirms and unlock prompts open over the sheet and the hire form */
+#dask { z-index: 70 } /* confirms and unlock prompts open over the sheet, the hire form and the shared modal */
 .panel { width: min(640px, 92vw); max-height: 86vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 70px rgba(0,0,0,.6); padding: 20px 22px }
 .panel h2 { margin: 0; font-size: 18px } .panel h3 { margin: 18px 0 6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim) }
 .panel label { display: block; margin: 12px 0 4px; font-size: 12px; color: var(--dim) }
@@ -497,9 +497,17 @@ html[data-theme=clean] .mrow .mres { color: var(--dim) } html[data-theme=clean] 
 .mneeds { margin: 0 0 10px; padding: 8px 10px; border: 1px solid rgba(217,162,74,.45); border-radius: 10px; font-size: 12.5px }
 .mneeds h5 { margin: 0 0 4px; font-size: 11.5px; font-weight: 600; color: #d9a24a }
 .mafter { display: grid; gap: 8px; margin: 0 0 14px } .mabox .mneeds { margin: 0 } .mabox { min-width: 0 } .mabox h5 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.mmore { margin-left: 6px; padding: 0 6px; border: 0; background: none; color: var(--accent, #d9a24a); font: inherit; cursor: pointer; text-decoration: underline } .mdfull ol { padding-left: 22px } .mdfull li { margin: 6px 0 } .mdfull a { color: var(--accent); overflow-wrap: anywhere }
-@media (pointer: coarse) { .mmore { min-height: 44px; min-width: 44px } }
-.mstep { display: flex; gap: 8px; align-items: baseline; padding: 2px 0 } .mstep > span { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0 } .mstep.done span { color: var(--dim); text-decoration: line-through } .mtick { cursor: pointer } .mwho { font-weight: 600 } .mstep.theirs:not(.done) span { color: var(--dim) }
+.mstep { display: flex; gap: 8px; align-items: center; padding: 2px 0 } .mstep.done .pline span { color: var(--dim); text-decoration: line-through } .mtick { cursor: pointer } .mstep.theirs:not(.done) .pline span { color: var(--dim) } .mrewrite { margin: 0; color: var(--dim) }
+.pline { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; cursor: pointer; border-radius: 6px }
+.pline span { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.4 } .pline b { font-weight: 600 } .pline i { flex: none; font-style: normal; font-size: 18px; line-height: 1; color: var(--dim) }
+.pline:hover span { text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 3px } .pline:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.plines { max-width: 720px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel) } .plines .pline { min-height: 44px; padding: 8px 12px; font-size: 14px } .plines .pline + .pline { border-top: 1px solid var(--line); border-radius: 0 }
+.pop.detail { outline: none } .pop.detail .mhd h2 { white-space: normal; overflow-wrap: anywhere } .pop.detail .mbd { font-size: 14px; line-height: 1.5 } .pop.detail .asknote { overflow-wrap: anywhere } .pop.detail .askwhy { margin: 12px 0; font-size: 14px }
+.stfor { margin: 12px 0; color: var(--dim); overflow-wrap: anywhere }
+.mdfull { overflow-wrap: anywhere } .mdfull ol, .mdfull ul { padding-left: 22px } .mdfull li { margin: 6px 0 } .mdfull a { color: var(--accent); overflow-wrap: anywhere } .mdfull code { font: 12.5px var(--mono); background: var(--panel2); border-radius: 4px; padding: 1px 4px }
+.cpb { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 } .cpb pre { flex: 1; min-width: 0; margin: 0; padding: 8px 10px; background: var(--panel2); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px } .cpb pre code { padding: 0; background: none }
+.cpbtn { flex: none; height: 26px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text); font: 500 12px/1 var(--sans); cursor: pointer } .cpbtn:hover { border-color: var(--dim) } .cpi .cpbtn { margin: 0 4px 0 6px }
+@media (pointer: coarse) { .cpbtn { height: 44px; min-width: 60px } .cpi { display: inline-flex; align-items: center; max-width: 100%; vertical-align: middle } .cpi code { min-width: 0 } .mstep .pline { min-height: 44px } .mdfull a { display: inline-block; padding: 11px 0 } }
 .mabox { cursor: pointer } .mabox.open h5 { white-space: normal } /* click reads, the box ticks */
 @media (pointer: coarse) { .mstep { min-height: 44px; align-items: center } .mtick { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; margin: 0 -10px } } /* tick a step with a thumb */
 .mdbox dl { display: grid; grid-template-columns: 100px 1fr; gap: 4px 12px; margin: 0; font-size: 12.5px } .mdbox dt { color: var(--dim) } .mdbox dd { margin: 0; word-break: break-word }
@@ -867,7 +875,7 @@ body.invited :is(#newBtn, #restartBtn, #quitBtn, #teamMeet, #teamPerson, #teamHi
 #peerBody .chip:disabled { opacity: .45 }
 @media (max-width: 760px) { .ptable .hide-s { display: none } .ptable .psub { display: block } .pact .chip { flex: 1 } }
 @media (pointer: coarse) { .ptable .chip, .pact .chip, .ppanel .chip { height: 44px } .ppanel input[type=text] { height: 44px } }
-.dask { width: min(480px, 92vw); font-size: 13px } .dask p { margin: 10px 0 0 }
+.dask { width: min(480px, 92vw); font-size: 13px; overflow-wrap: anywhere } .dask p { margin: 10px 0 0 }
 .daskb { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px }
 @media (pointer: coarse) { .daskb .chip, .dask input { height: 44px } }
 @media (pointer: coarse) { #pgD { min-height: 44px } } /* goal due picker */
@@ -892,7 +900,7 @@ body.invited :is(#newBtn, #restartBtn, #quitBtn, #teamMeet, #teamPerson, #teamHi
 .askcmd { margin: 4px 0; padding: 6px 8px; background: var(--panel2); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px }
 .ask.past .askcmd { max-height: 240px; overflow: auto }
 .dask { max-height: 90vh; overflow: auto }
-.askcmd .inv, .askh .inv, .dask .inv { background: #fde68a; color: #7c2d12; border-radius: 3px; padding: 0 2px }
+.askcmd .inv, .askh .inv, .dask .inv, .pop .inv { background: #fde68a; color: #7c2d12; border-radius: 3px; padding: 0 2px }
 .askout { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 240px; overflow: auto }
 .askb { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px }
 .asksb { font-weight: 600 }
@@ -1151,7 +1159,6 @@ html[data-theme=clean] .ksel { outline-color: #fff } html[data-theme=clean] .not
 .rvs .picks { max-height: none; margin: 0 } .rvs .pickh { display: none }
 .rvs .ask { margin: 0 0 8px } .rvs .asknote { overflow-wrap: anywhere } /* a long folder path wraps inside the card at 390 */
 .rvb { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line) } .rvb p { flex: 1; margin: 0; overflow-wrap: anywhere }
-.rvfor { color: var(--dim) } .rvdo { font-size: 14px }
 .rvran summary, .rvhost summary, .rvlater summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--dim); padding: 4px 0 }
 .rvhost[open] summary { margin-bottom: 8px }
 /* Review scrolls as one: .rv can't shrink, so a tall card used to squeeze .mq to nothing with no way to reach the branches. */
@@ -1169,7 +1176,7 @@ html[data-theme=clean] .ksel { outline-color: #fff } html[data-theme=clean] .not
 .pickaway { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 4px 0 } .pickaway p { margin: 0; font-size: 13px; overflow-wrap: anywhere } .pickaway small { color: var(--dim); white-space: nowrap } .pickaway .chip { flex-shrink: 0 }
 @media (pointer: coarse) { .picklater, .pickaway .chip { min-height: 44px } }
 .pickwhy { margin: 2px 0 8px; font-size: 13px; color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere }
-@media (pointer: coarse) { .rvwho { padding: 12px 0; margin: -12px 0 } }
+@media (pointer: coarse) { .rvwho { padding: 12px 10px; margin: -12px -10px } }
 @media (pointer: coarse) { .waitbar { min-height: 44px } .waitbar b { padding: 10px 14px } .rvb .chip { min-height: 44px } .rvran summary, .rvhost summary, .rvlater summary { box-sizing: border-box; min-height: 44px; padding: 12px 0 } }
 @media (max-width: 480px) { #calAdd .wd { display: none } }
 /* On a phone the Who list grows with the sheet (no 3-row box inside a scroll); 44px rows need no row gap. */

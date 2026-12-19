@@ -1194,8 +1194,7 @@ async function loadShare() { const r = await fetch('/api/share').then((x) => x.j
 // Copy the tailnet link. The clipboard API needs a secure page (localhost or https); otherwise copy through a selection.
 $('#shareCopy').onclick = $('#shareCfCopy').onclick = async (e) => {
   const b = e.currentTarget, url = b.dataset.url;
-  try { await navigator.clipboard.writeText(url); } catch { const t = document.createElement('textarea'); t.value = url; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
-  b.textContent = 'Copied'; clearTimeout(b.t); b.t = setTimeout(() => (b.textContent = 'Copy link'), 1500);
+  await copyText(url); copied(b, 'Copy link'); // steps.js
 };
 $('#shareOn').onchange = async (e) => {
   const on = e.target.checked; e.target.disabled = true;

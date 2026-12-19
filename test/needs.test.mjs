@@ -64,7 +64,7 @@ test('findAbout finds a Review item or a task, and aboutText opens the message w
 });
 
 const steps = () => [
-  { id: 't1', owner: 'ops', title: 'Back up the databases', goal: 'g1', status: 'waiting', needs: [{ t: 'Run `backup.sh`', who: 'owner' }, { t: 'Make a key', who: 'owner', more: '1. Open the page\n2. Press Create' }, { t: 'old', who: 'owner', done: true }, { t: 'Build the app', who: 'ada' }] },
+  { id: 't1', owner: 'ops', title: 'Back up the databases', goal: 'g1', status: 'waiting', needs: [{ t: 'Run the backup', who: 'owner' }, { t: 'Make a key', who: 'owner', more: '1. Open the page\n2. Press Create' }, { t: 'old', who: 'owner', done: true }, { t: 'Build the app', who: 'ada' }] },
   { id: 't2', owner: 'ada', title: 'Share links', ask: 'Turn on sharing for readers', status: 'waiting', after: [{ t: 'Untagged job' }] },
   { id: 't3', owner: 'lead', title: 'Parked', goal: 'g2', status: 'waiting', needs: [{ t: 'Never shown', who: 'owner' }] },
   ...['review', 'done', 'doing', 'todo'].map((status) => ({ id: `t-${status}`, owner: 'ops', title: status, status, needs: [{ t: 'x', who: 'owner' }], after: [{ t: 'y', who: 'owner' }] })),
@@ -82,7 +82,7 @@ test("needs: the user's open steps on waiting tasks, held goals silent", () => {
 test("stepDone tells the owner when the user's step on a waiting task is done", () => {
   const [t1] = steps(); t1.needs[0].done = true;
   const b = { op: 'needs', act: 'done', n: 1 };
-  assert.match(stepDone(b, t1, 'Sam'), /^Sam's step on t1 "Back up the databases" is done: Run `backup\.sh`\nStill open for Sam on it: 1\./);
+  assert.match(stepDone(b, t1, 'Sam'), /^Sam's step on t1 "Back up the databases" is done: Run the backup\nStill open for Sam on it: 1\./);
   assert.match(stepDone(b, t1), /^The user's step on t1 /);
   t1.needs[1].done = true;
   assert.match(stepDone({ ...b, n: '2' }, t1), /Nothing else on it waits on the user\./);

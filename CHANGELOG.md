@@ -229,6 +229,8 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - The private-data fence refuses a script fed in by xargs (`xargs sh`, `xargs -I{} sh -c '{} box'`), reads xargs flags clustered ahead of the mark (`-0I{}`), and stays fast on a long run of `function` words, so a slow check can't fail open.
 
 ### Changed
+- Review: your steps and command asks are one plain line each; tap it for the full text with Copy on every command, Ask, Walk through it and Done or Run. Merge tab steps open the same way.
+- Your steps must read as one plain line of 15 words at most: no commands, links, hashes or file names. Commands go to `ask run`, the rest behind More. Older steps that break this leave Review until their owner rewrites them; the owner hears about it each wake, and the task can't go to review before then.
 - The room opens fast over a slow link: each view's first load is under 300 KB, where a busy room took several MB. Page files go out compressed, the board sends only what changed, and older history and the larger avatar packs load when you reach them.
 - Voices and radio start off. A browser still on the old defaults turns them off once; turn them back on in the Menu or Settings.
 - Squiggles' full test suites and browser runs take turns: two at once, below your own apps, and a third says it is waiting (at most 15 minutes, then it runs). Single test files and every other `node` command start at once. A run that holds its place over 30 minutes loses it. `AGENTS_RUN_SLOTS` in the server's environment changes the two.
@@ -301,6 +303,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- Pop-ups keep Tab inside and give focus back to what opened them.
 - Pressing Join before the page knows the room has a passcode no longer asks you to set one.
 - `room voices` and `room radio` refuse a missing or unknown value instead of turning sound on.
 - A command you run from Review in the first seconds after the room starts is no longer marked cut off while it's still running.
