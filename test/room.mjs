@@ -25,5 +25,5 @@ export async function boot(d, cfg = {}, env = {}) {
     p.kill(); await gone;
   };
   const stop = async () => { await halt(); fs.rmSync(d, { recursive: true, force: true }); };
-  return { up, out, port, halt, stop };
+  return { up, out, port, pid: p.pid, halt, stop };
 }

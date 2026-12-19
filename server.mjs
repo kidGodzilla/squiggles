@@ -8,7 +8,7 @@ import http from 'node:http';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import crypto from 'node:crypto';
-import { slowSync, timed } from './slow.mjs';
+import { slowSync, timed, takeHeld, countSpawns, otherClock } from './slow.mjs';
 import { gitDirs } from './gitrefs.mjs';
 import { snapshot as dirtySnapshot, installHook, noteWrite, bashStart, bashEnd } from './commit-guard.mjs';
 import fs from 'node:fs';
@@ -1736,12 +1736,14 @@ async function peerJoin(req, res) {
 }
 // Event-loop stalls over 1s, and any timed sync work over 200ms: logged to runs/stalls.jsonl with the requests in flight, so slow ops can be found and moved off the loop.
 // cpu: our CPU time over the gap. Near ms means our code ran; near 0 means the process was paused (App Nap, sleep, swap), not our code.
+// syncMs, spawnMs: what timed sync calls and starting children took of it. other: how late a second thread was (slow.mjs): near ms, the Mac starved the process; near 0, our loop was blocked.
+countSpawns(); const otherLate = otherClock();
 const inflight = new Map(); let reqN = 0, tick = Date.now(), cpu0 = process.cpuUsage();
 setInterval(() => {
-  const now = Date.now(), ms = now - tick - 250, sync = slowSync.splice(0), c = process.cpuUsage(cpu0); tick = now; cpu0 = process.cpuUsage(); if (ms < 1000 && !sync.length) return; // sync over 200ms is logged even without a 1s stall
+  const now = Date.now(), ms = now - tick - 250, sync = slowSync.splice(0), held = takeHeld(), other = otherLate(), c = process.cpuUsage(cpu0); tick = now; cpu0 = process.cpuUsage(); if (ms < 1000 && !sync.length) return; // sync over 200ms is logged even without a 1s stall
   const cpu = Math.round((c.user + c.system) / 1000);
   const ops = [...inflight.values()].map((o) => `${o.what} ${now - o.at}ms`);
-  fs.appendFile(path.join(RUNS, 'stalls.jsonl'), JSON.stringify({ ts: now, ms, cpu, ops, ...(sync.length ? { sync } : {}) }) + '\n', () => {});
+  fs.appendFile(path.join(RUNS, 'stalls.jsonl'), JSON.stringify({ ts: now, ms, cpu, other, ...held, ops, ...(sync.length ? { sync } : {}) }) + '\n', () => {});
 }, 250).unref();
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
