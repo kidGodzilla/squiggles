@@ -8,11 +8,11 @@ export const freePort = () => new Promise((res, rej) => {
   const s = net.createServer().once('error', rej).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); });
 });
 
-// Writes config.json (with a free port) into d, starts server.mjs there and waits for it to listen.
-export async function boot(d, cfg = {}, env = {}) {
+// Writes config.json (with a free port) into d, starts server.mjs (or the given copy) there and waits for it to listen.
+export async function boot(d, cfg = {}, env = {}, server = new URL('../server.mjs', import.meta.url).pathname) {
   const port = await freePort();
   fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({ schema: 1, port, ...cfg }));
-  const p = spawn(process.execPath, [new URL('../server.mjs', import.meta.url).pathname], { env: { ...process.env, SQUIGGLES_HOME: d, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(process.execPath, [server], { env: { ...process.env, SQUIGGLES_HOME: d, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   const up = await new Promise((res) => {
     const t = setTimeout(() => res(false), 15000);

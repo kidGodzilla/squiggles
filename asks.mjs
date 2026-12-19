@@ -53,7 +53,7 @@ export function mask(text) {
 }
 // Runs a claimed ask once: zsh -c (sh where there's no zsh) in the frozen cwd, the server's env minus the squiggle markers, stdin closed,
 // SIGTERM at the timeout then SIGKILL, output capped. Resolves { exit, ms, out } with out masked.
-export function runAsk(a, { spawn = spawn_, ms: limit = RUN_MS, cap = MAX_OUT, onSpawn } = {}) {
+export function runAsk(a, { spawn = spawn_, ms: limit = RUN_MS, cap = MAX_OUT, onSpawn, onExit } = {}) {
   return new Promise((resolve) => {
     const t0 = Date.now(), env = { ...process.env }; delete env.AGENTS_ID; delete env.CLAUDE_ENV_FILE;
     let out = '', size = 0, cut = false, timedOut = false, done = false;
@@ -62,7 +62,7 @@ export function runAsk(a, { spawn = spawn_, ms: limit = RUN_MS, cap = MAX_OUT, o
       resolve({ exit, ms: Date.now() - t0, out: mask(out + (cut ? `\n[output cut at ${cap / 1024} KB]` : '') + (timedOut ? `\n[stopped after ${Math.round(limit / 1000)}s]` : '') + extra) });
     };
     let p; try { p = spawn(SH, ['-c', a.cmd], { cwd: a.real || a.cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true }); } catch (e) { return end(127, e.message); }
-    onSpawn?.(p.pid);
+    p.on('exit', () => onExit?.(p.pid)); onSpawn?.(p.pid);
     const take = (d) => { if (size >= cap) { cut = true; return; } const s = d.toString('utf8'); size += d.length; out += size > cap ? s.slice(0, cap - (size - d.length)) : s; if (size > cap) cut = true; };
     p.stdout.on('data', take); p.stderr.on('data', take);
     const group = (sig) => { try { process.kill(-p.pid, sig); } catch { try { p.kill(sig); } catch {} } };

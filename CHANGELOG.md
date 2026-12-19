@@ -296,6 +296,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- A command you approve from Review can now push a repo with `push <repo>`; it used to stop and ask for the room passcode. It counts as the squiggle that filed it, and only while the command runs.
 - Renaming your Mac in Tailscale no longer needs a room restart. The first visit on the new name is refused while the room asks Tailscale for it; reload and you're in. The old name stops working.
 - A person and a squiggle can't share an id: a new person gets the next free one (`ux-2`), and a new squiggle with a person's id is refused. A person who already has a squiggle's id can't sign off with it.
 - A Homebrew Node upgrade under a running server no longer makes every squiggle's commands and commits refuse: the guards and the commit check move to Homebrew's current Node. With no working Node they still refuse.

@@ -1666,6 +1666,14 @@ async function callerSquiggle(req) {
   const procs = new Map([...rt].flatMap(([id, r]) => [r.proc?.pid, r.cx?.proc?.pid].filter(Boolean).map((p) => [p, id])));
   return (await callerChain(req)).map((p) => procs.get(p)).find(Boolean) || '';
 }
+// The squiggle whose ask the owner approved, for a request from under that ask's shell while the shell runs. The shell is the
+// server's child, so it is in no squiggle's tree; a child that outlives it gets ''. Only /api/push asks this.
+const askShells = new Map(); // shell pid -> filer
+async function askFiler(req) {
+  if (!askShells.size) return '';
+  const by = (await callerChain(req)).map((p) => askShells.get(p)).find(Boolean) || '';
+  return by && loadSquiggle(by) ? by : '';
+}
 // Who a route's request is: the process tree first, then a person's page, never `from` or `human` in the body.
 // caller: pass one already found, to skip a second process-tree walk.
 async function whoSent(req, human, caller) {
@@ -2080,7 +2088,7 @@ const server = http.createServer(async (req, res) => {
           if (who) return json(res, { error: `only ${USER} runs an ask, with Run on the page` }, 403);
           try { pass.owner(req); } catch (e) { return json(res, { error: e.message, ...(e.unlock && { unlock: true }) }, e.code || 401); }
           const a = asks.claim(String(b.id || ''), b.sha, 'owner'); broadcast('*room', { k: 'room', action: 'asks' });
-          runAsk(a, { onSpawn: (n) => asks.pid(a.id, n) }).then((r) => {
+          runAsk(a, { onSpawn: (n) => { if (n) askShells.set(n, a.by); asks.pid(a.id, n); }, onExit: (n) => askShells.delete(n) }).then((r) => {
             const f = asks.finish(a.id, r); broadcast('*room', { k: 'room', action: 'asks' });
             try { send(a.by, `${User} ran your ask ${a.id} (exit ${r.exit}, ${Math.round(r.ms / 1000)}s):\n$ ${a.cmd}\n${(r.out.length > 16e3 ? `${r.out.slice(0, 16e3)}\n[first 16 KB; all of it: ask show ${a.id}]` : r.out).trim() || '(no output)'}`, 'harness'); } catch (e) { console.error('ask result', a.id, e.message); }
             return f;
@@ -2191,7 +2199,7 @@ const server = http.createServer(async (req, res) => {
     }
     // Push: one branch to its GitHub origin, fast-forward only, with every check in push.mjs. `by` is the caller.
     if (url.pathname === '/api/push' && req.method === 'POST') {
-      const b = await body(req, res), c = await callerSquiggle(req);
+      const b = await body(req, res), c = (await callerSquiggle(req)) || (await askFiler(req));
       const no = pushRefusal({ caller: c, page: await pass.page(req), passcode: !!roomCfg().passcode?.hash });
       if (no) return json(res, { error: no.error, ...(no.unlock && { unlock: true }) }, no.status);
       try { return json(res, await pusher.push({ repo: b.repo, branch: b.branch, by: c || 'owner' })); }
