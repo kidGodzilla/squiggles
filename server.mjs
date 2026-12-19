@@ -334,7 +334,7 @@ const modelFor = (s) => pickModel(s, CONFIG.model);
 const compactAt = (s) => s.autocompact ?? (s.lead ? 300000 : 120000);
 const launchSig = (s) => JSON.stringify([!!s.chrome, modelFor(s), s.permissionMode, compactAt(s), s.maxTurns, s.effort, s.cwd, readText(path.join(sqDir(s.id), 'settings.json'), ''), 'fence:chrome', 'mcp', s.mcp || '', toolsFor(s), systemPrompt(s)]);
 // Busy Mac: every squiggle but the lead runs at nice 10 and its builds and tests inherit it, so the lead and the page stay quick.
-// Build cap: bin/builds holds xcodebuild and gradle to two at once; ./gradlew can't be caught by PATH, so its workers are capped instead.
+// Build cap: bin/builds holds xcodebuild and gradle to two at once, and (its node) full test suites and browser runs to two; ./gradlew can't be caught by PATH, so its workers are capped instead.
 const BUILDS = path.join(ROOT, 'bin', 'builds');
 const buildEnv = () => ({ PATH: `${BUILDS}:${process.env.PATH}`, AGENTS_BUILDS: BUILDS, GRADLE_OPTS: [process.env.GRADLE_OPTS, '-Dorg.gradle.workers.max=2'].filter(Boolean).join(' ') });
 // Also guards the spawn: a missing CLI fails that squiggle's turn, not the server.
@@ -1160,10 +1160,11 @@ function releaseHeld() {
   const leadId = listSquiggles().find((x) => x.lead)?.id;
   for (const h of held) try { const lines = h.id === leadId && h.from === 'harness' && reportLines(h.text, USER); if (lines) { inbox.push(...lines); flushInbox(); continue; } send(h.id, h.text, h.from, { replay: true, human: h.human, images: h.images || [], ch: h.ch, context: h.context || '' }); } catch (e) { console.error('held', h.id, e.message); }
 }
+const BOOTED = Date.now();
 setTimeout(() => {
   releaseHeld(); flushInbox();
   // Asks the old server was running when it stopped.
-  for (const a of asks.interrupted()) {
+  for (const a of asks.interrupted(BOOTED)) {
     try { send(a.by, `Your ask ${a.id} was cut off: the server restarted while it ran${a.stillRunning ? ` (pid ${a.pid} still running)` : ''}. Its output is lost. Check what it did before filing it again:\n$ ${a.cmd}`, 'harness'); } catch (e) { console.error('ask interrupted', a.id, e.message); }
   }
   broadcast('*room', { k: 'room', action: 'asks' });

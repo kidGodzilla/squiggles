@@ -151,6 +151,12 @@ test('interrupted: a run the old server left is marked, logged and handed back o
   assert.equal(log().filter((x) => x.ev === 'interrupted').length, 1);
 });
 
+test('interrupted: a run this server started itself is left to finish', () => {
+  const { d, asks } = setup();
+  const a = asks.file({ by: 'ops', cwd: d, cmd: 'echo a' }), { started } = asks.claim(a.id, a.sha, 'owner');
+  assert.deepEqual(asks.interrupted(started), []); assert.equal(asks.finish(a.id, { exit: 0, ms: 1 }).status, 'done');
+});
+
 test('a folder swapped after filing is refused, and the run uses the folder resolved at filing', async () => {
   const { d, asks } = setup();
   const a1 = path.join(d, 'one'), b1 = path.join(d, 'two'), link = path.join(d, 'link');

@@ -227,6 +227,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - The private-data fence refuses a script fed in by xargs (`xargs sh`, `xargs -I{} sh -c '{} box'`), reads xargs flags clustered ahead of the mark (`-0I{}`), and stays fast on a long run of `function` words, so a slow check can't fail open.
 
 ### Changed
+- Squiggles' full test suites and browser runs take turns: two at once, below your own apps, and a third says it is waiting (at most 15 minutes, then it runs). Single test files and every other `node` command start at once. A run that holds its place over 30 minutes loses it. `AGENTS_RUN_SLOTS` in the server's environment changes the two.
 - `runs/stalls.jsonl` says what held the room: time in sync calls and in starting child processes, however short each was, and `other`, how late a second thread ran (near the stall's length: the Mac paused or starved the whole process; near 0: the room's own work blocked it).
 - The board and the Chat list no longer wait on git: branch tips, branch names, the origin URL and the default branch are read straight from `.git` (git only for a layout it doesn't know), commit counts for a review are taken before the task edit, and the Chat list reads each task once per load.
 - The Mac stays awake while any turn or watch runs (one `caffeinate`, let go when all are idle and ended with the server), so the guard's time limit holds at night with the lid closed. A sleep that still gets past it is logged to `runs/awake.jsonl`.
@@ -296,6 +297,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- A command you run from Review in the first seconds after the room starts is no longer marked cut off while it's still running.
 - A command you approve from Review can now push a repo with `push <repo>`; it used to stop and ask for the room passcode. It counts as the squiggle that filed it, and only while the command runs.
 - Renaming your Mac in Tailscale no longer needs a room restart. The first visit on the new name is refused while the room asks Tailscale for it; reload and you're in. The old name stops working.
 - A person and a squiggle can't share an id: a new person gets the next free one (`ux-2`), and a new squiggle with a person's id is refused. A person who already has a squiggle's id can't sign off with it.

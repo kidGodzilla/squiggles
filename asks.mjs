@@ -132,8 +132,9 @@ export function createAsks({ file, log, now = () => Date.now() }) {
   }
   const pid = (id, n) => { const s = load(), a = s.asks.find((x) => x.id === id); if (a?.status === 'running') { a.pid = n; save(s); } };
   // At boot: a run the old server started can't be finished by this one. Mark it, log it, hand back for the filer.
-  function interrupted() {
-    const s = load(), hit = s.asks.filter((a) => a.status === 'running');
+  // before: when this server started, so a run of its own is left alone.
+  function interrupted(before = Infinity) {
+    const s = load(), hit = s.asks.filter((a) => a.status === 'running' && a.started < before);
     for (const a of hit) {
       let alive = false; try { if (a.pid) { process.kill(-a.pid, 0); alive = true; } } catch {}
       Object.assign(a, { status: 'interrupted', ended: now(), ...(alive && { stillRunning: true }) }); note('interrupted', a, { pid: a.pid, alive });
