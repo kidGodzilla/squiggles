@@ -23,19 +23,20 @@ export function makeGuard(port, tailnetHost = () => '', tunnelHost = () => '') {
   };
 }
 
-// This Mac's MagicDNS name (e.g. mac.tailXXXX.ts.net), looked up now and again whenever a .ts.net Host
-// arrives before it is known (tailscale may start after the server). At most every 30 s.
+// This Mac's MagicDNS name (e.g. mac.tailXXXX.ts.net), looked up again whenever another .ts.net Host
+// arrives: tailscale may start after the server, or the Mac may be renamed. At most every 30 s. The Host
+// only prompts the lookup; the name always comes from tailscale. No answer keeps the last name.
 export function tailnetName(ts, env = process.env) {
   let name = '', last = 0;
   const look = () => {
     last = Date.now();
     execFile(ts, ['status', '--json'], { timeout: 10000, env: { ...env, TAILSCALE_BE_CLI: '1' } }, (e, out) => {
-      try { name = String(JSON.parse(out).Self.DNSName || '').replace(/\.$/, '').toLowerCase(); } catch {}
+      try { name = String(JSON.parse(out).Self.DNSName || '').replace(/\.$/, '').toLowerCase() || name; } catch {}
     });
   };
   look();
   return {
     get: () => name,
-    seen: (host) => { if (!name && /\.ts\.net$/i.test(host || '') && Date.now() - last > 30000) look(); },
+    seen: (host) => { const h = String(host || '').toLowerCase(); if (h !== name && h.endsWith('.ts.net') && Date.now() - last > 30000) look(); },
   };
 }
