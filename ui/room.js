@@ -13,7 +13,14 @@ const api = async (p, body) => (p === '/passcode' || await GATE, fetch('/api' + 
 // Every api() call waits here until the passcode gate opens (at once when there is none).
 const GATE = passGate();
 
-const prefs = Object.assign({ voice: true, music: true, station: 'fip', musicVol: 0.3, chatter: 'normal', theme: 'flat' }, (() => { try { return JSON.parse(localStorage.agentsPrefs || '{}'); } catch { return {}; } })());
+// Voices and radio start off. Every save stores the whole object, so without the soundOff mark a stored "on" is only the
+// old default, not a choice; a station other than the first one was picked by hand, so that radio stays on.
+const startPrefs = (saved) => {
+  const p = { voice: false, music: false, station: 'fip', musicVol: 0.3, chatter: 'normal', theme: 'flat', typing: false, ...saved };
+  if (!p.soundOff) { p.voice = false; p.music = !!p.music && p.station !== 'fip'; p.soundOff = 1; }
+  return p;
+};
+const prefs = startPrefs((() => { try { return JSON.parse(localStorage.agentsPrefs || '{}'); } catch { return {}; } })());
 const savePrefs = () => { try { localStorage.agentsPrefs = JSON.stringify(prefs); } catch {} };
 // Theme: flat (the original look) or clean. theme.js applies it before first paint; this keeps it in step.
 const applyTheme = () => { const m = prefs.theme === 'clean'; if (m) document.documentElement.dataset.theme = 'clean'; else delete document.documentElement.dataset.theme; themeColor(); };
@@ -21,7 +28,7 @@ applyTheme();
 
 const S = {
   sq: {}, order: [], term: {}, todos: {}, run: {}, speakers: new Set(), present: null, pin: {}, vis: {}, focus: null, office: '', officeIds: [], meeting: null,
-  queue: [], level: {}, hist: {}, rx: {}, rxOn: true, unread: {}, spokeAt: performance.now(), fill: 0, joined: false, lastFill: '', forUser: {},
+  queue: [], level: {}, hist: {}, rx: {}, rxOn: true, got: new Map(), late: {}, unread: {}, spokeAt: performance.now(), fill: 0, joined: false, lastFill: '', forUser: {},
 };
 const P = (id) => persona(S.sq[id]);
 
@@ -375,7 +382,7 @@ function showPresent(id) {
   if (S.office && presenter() !== id) return;
   if (S.speakers.size && !S.speakers.has(id) && presenter() !== id) return;
   const first = S.present !== id; S.present = id; $('#present').classList.add('on'); renderPresent();
-  if (first) { layout(); sharing(); AUD.tone(880, 0.12, 'sine', 0.04); }
+  if (first) { if (/^(room|lead|one|meeting)$/.test(B.view)) wantHist(id); layout(); sharing(); AUD.tone(880, 0.12, 'sine', 0.04); }
   armPresent();
 }
 function armPresent() {
@@ -558,10 +565,10 @@ function rxUpdate({ chat, ts, list }) {
 // A chat stays pinned to its newest message unless the user scrolls up. Hidden windows (lock screen, another tab,
 // minimized) can't scroll, so the pin is re-applied whenever the list becomes visible or changes size.
 const pinBottom = (box) => { box.pinned = true; box.scrollTop = box.scrollHeight; };
-const pinObserver = new ResizeObserver((es) => { for (const e of es) if (e.target.pinned !== false && e.target.clientHeight) e.target.scrollTop = e.target.scrollHeight; });
+const pinObserver = new ResizeObserver((es) => { for (const e of es) if (e.target.pinned !== false && e.target.clientHeight) { e.target.scrollTop = e.target.scrollHeight; if (e.target.scrollHeight <= e.target.clientHeight) wantOlder(e.target.closest('.cw')?.dataset.id); } });
 function pinChat(box) {
   // Only the user's scrolling moves the pin; a resize also fires scroll, and the observer re-pins after it.
-  box.onscroll = () => { const h = box.clientHeight; if (h && h === box.lastH) box.pinned = box.scrollHeight - box.scrollTop - h < 80; box.lastH = h; };
+  box.onscroll = () => { const h = box.clientHeight; if (h && h === box.lastH) box.pinned = box.scrollHeight - box.scrollTop - h < 80; box.lastH = h; if (h && !box.pinned && box.scrollTop < 300) wantOlder(box.closest('.cw')?.dataset.id); };
   pinObserver.observe(box);
 }
 function setAct(id, text) { const el = document.querySelector(`#cw-${id} .act`); if (el) el.textContent = text || ''; }
@@ -588,23 +595,68 @@ function discuss(id, text, office = true) {
   if (text && !ta.value.trim()) { ta.value = text; ta.dispatchEvent(new Event('input')); }
   ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
 }
+const LOADING = 'Loading…', hello = (s) => (s.lead ? 'Ask the lead anything. It runs the team and only brings you what needs you.' : `Talk to ${esc(s.name)} directly. It answers here and keeps working on its responsibility.`);
+const fillChat = (cw) => { for (const line of S.hist[cw.dataset.id] || []) { line.el?.remove(); appendLine(cw, line, false); } };
+// A chat's history loads when something shows it, once: all of them up front were over a megabyte on every page load.
+// Three tries, then say so; a failed one is asked again next time it's opened.
+function wantHist(id) {
+  if (!S.sq[id]) return Promise.resolve();
+  if (!S.got.has(id)) S.got.set(id, loadHist(id, S.got));
+  return S.got.get(id);
+}
+// The newest part first, the rest when you scroll up to it (or when the first part doesn't fill the box).
+const HIST = { lead: [100, 300], other: [60, 150] }, histSize = (id, all) => HIST[S.sq[id]?.lead ? 'lead' : 'other'][all ? 1 : 0];
+function wantOlder(id) {
+  const g = S.got, p = g.get(id); if (!p?.in || !p.more) return;
+  p.more = false; return loadHist(id, g, true);
+}
+const evKey = (ev) => [ev.ts, ev.k, ev.tid || ev.text || ev.status || ''].join('|');
+async function loadHist(id, got, all = false) {
+  let evs = null;
+  for (let i = 0; i < 3 && !evs; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 1000));
+    S.late[id] = []; // what arrives live while this is on its way
+    const a = await api(`/squiggles/${id}/events?n=${histSize(id, all)}`).catch(() => null);
+    if (S.got !== got || !S.sq[id]) return; // the room loaded afresh meanwhile
+    if (Array.isArray(a)) evs = a;
+  }
+  const late = S.late[id], s = S.sq[id], cw = document.getElementById('cw-' + id), box = cw?.querySelector('.msgs'), up = box && all && box.pinned === false ? box.scrollHeight - box.scrollTop : 0; delete S.late[id];
+  if (evs) {
+    const had = new Set(evs.map(evKey));
+    for (const l of S.hist[id] || []) l.el?.remove();
+    S.hist[id] = []; S.term[id] = [];
+    for (const ev of [...evs, ...late.filter((e) => !had.has(evKey(e)))]) apply(id, ev, false);
+    Object.assign(got.get(id), { in: true, more: !all && evs.length >= histSize(id) });
+    if (up) { box.pinned = false; box.scrollTop = box.scrollHeight - up; } // older lines go in above; what you were reading stays put
+    else if (box?.clientHeight && box.scrollHeight <= box.clientHeight) wantOlder(id);
+  } else if (all) { got.get(id).more = true; toast(`Couldn’t load older messages of ${s.name}. Scroll up again to retry.`); } else { got.delete(id); toast(`Couldn’t load the chat history of ${s.name}. Open it again to retry.`); }
+  const none = cw?.querySelector('.msgs .empty'); if (none?.textContent === LOADING) none.innerHTML = hello(s);
+  paintTile(id); if (cw) { window.paintAsks?.(cw); window.paintPicks?.(cw); } if (S.present === id) renderPresent();
+}
+// What a working squiggle is doing right now, for its tile: the last few steps, not the history.
+async function lastStep(id) {
+  const evs = await api(`/squiggles/${id}/events?n=6`).catch(() => null);
+  if (!Array.isArray(evs) || S.term[id]?.length) return;
+  for (const ev of evs) if (ev.k === 'tool') pushTool(id, ev); else if (ev.k === 'out') attachOut(id, ev);
+  setTicker(id, S.term[id]?.slice(-1)[0]);
+}
 function openChat(id) {
   const s = S.sq[id]; if (!s) return;
   let cw = document.getElementById('cw-' + id);
   const v = (typeof B !== 'undefined' && B.view) || 'room', page = v === 'lead' || v === 'one' ? 'room' : v;
-  if (cw) { if (!cw.dataset.pages.split(' ').includes(page)) cw.dataset.pages += ' ' + page; cw.classList.remove('min'); front(cw); pinBottom(cw.querySelector('.msgs')); cw.querySelector('textarea').focus(); clearUnread(id); return cw; }
+  if (cw) { if (!cw.dataset.pages.split(' ').includes(page)) cw.dataset.pages += ' ' + page; if (cw.classList.contains('min')) { cw.classList.remove('min'); fillChat(cw); } wantHist(id); front(cw); pinBottom(cw.querySelector('.msgs')); cw.querySelector('textarea').focus(); clearUnread(id); return cw; }
   const p = P(id), open = document.querySelectorAll('.cw').length, saved = winPos()[id];
   cw = document.createElement('div'); cw.className = 'cw' + (s.lead ? ' lead' : ''); cw.id = 'cw-' + id; cw.dataset.id = id; cw.dataset.pages = page;
   cw.innerHTML = `<div class="chead"><button class="cback" data-a="back">Back</button><div class="tile mini">${avatarSVG(p, undefined, 'cw' + p.gid + '_')}</div>
       <div class="who"><b>${esc(s.name)}</b><small></small></div>
       <button class="ib" data-a="clear" title="Clear chat" aria-label="Clear chat"><svg viewBox="0 0 16 16"><path d="M6 3.5h7.5v9H6L2 8z"/><path d="M8 6l3.5 4M11.5 6L8 10"/></svg></button><button class="ib" data-a="min" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 16 16"><path d="M3.5 8h9"/></svg></button><button class="ib" data-a="close" title="Close" aria-label="Close"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button><button class="cclose" data-a="close">Close</button></div>
-    <div class="msgs"><div class="empty">${s.lead ? 'Ask the lead anything. It runs the team and only brings you what needs you.' : `Talk to ${esc(s.name)} directly. It answers here and keeps working on its responsibility.`}</div></div>
+    <div class="msgs"><div class="empty">${S.got.get(id)?.in ? hello(s) : LOADING}</div></div>
     <div class="act"></div>
     <form><textarea rows="1" placeholder="Message ${esc(s.name)}"></textarea><button type="button" class="mic">Dictate</button><button class="send">Send</button></form>`;
   const W = 380, H = 520, x = saved ? saved.x : innerWidth - W - 20 - open * 34, y = saved ? saved.y : innerHeight - H - 20 - open * 28;
   Object.assign(cw.style, { left: Math.max(8, Math.min(innerWidth - 200, x)) + 'px', top: Math.max(60, Math.min(innerHeight - 80, y)) + 'px', width: (saved?.w || W) + 'px', height: (saved?.h || H) + 'px' });
   $('#chats').appendChild(cw); pinChat(cw.querySelector('.msgs'));
-  for (const line of S.hist[id] || []) appendLine(cw, line, false);
+  fillChat(cw); wantHist(id);
   sends.of(id).forEach(sendShow);
   wireChat(cw, id); paintTile(id); front(cw); clearUnread(id); window.paintAsks?.(cw); window.paintPicks?.(cw);
   cw.querySelector('textarea').focus();
@@ -805,7 +857,7 @@ function apply(id, ev, live) {
       if (!live) break;
       setAct(id, `${s.name} is ${ACT[ev.kind](ev)}…`);
       if (S.office && !S.officeIds.includes(id)) break;
-      if (ev.kind === 'cmd' || ev.kind === 'edit' || ev.kind === 'write') AUD.typing(5 + Math.floor(Math.random() * 7)); else AUD.click();
+      if (!prefs.typing) {} else if (ev.kind === 'cmd' || ev.kind === 'edit' || ev.kind === 'write') AUD.typing(5 + Math.floor(Math.random() * 7)); else AUD.click();
       showPresent(id); break;
     case 'out': {
       const e = attachOut(id, ev); if (!e) break; setTicker(id, e);
@@ -834,7 +886,7 @@ function apply(id, ev, live) {
       break;
     case 'meta': if (live) refreshMeta(id); break;
     case 'cleared': {
-      S.hist[id] = []; S.unread[id] = 0;
+      S.hist[id] = []; if (live) S.unread[id] = 0;
       const box = document.querySelector(`#cw-${id} .msgs`);
       if (box) { box.innerHTML = '<div class="empty">Chat cleared. It still remembers everything.</div>'; const cw = box.closest('.cw'); cw.dataset.cleared = +new Date(ev.ts || Date.now()); window.paintAsks?.(cw); }
       if (live) paintTile(id);
@@ -847,10 +899,11 @@ function apply(id, ev, live) {
   }
 }
 
-async function refreshMeta(id) {
-  const fresh = (await api('/squiggles')).find((x) => x.id === id); if (!fresh) return;
+// whole: with its full charter, which the sheet saves back.
+async function refreshMeta(id, whole) {
+  const fresh = (await api(whole ? '/squiggles' : '/squiggles?lean')).find((x) => x.id === id); if (!fresh) return;
   const relook = ['look', 'lookSeed'].some((k) => (S.sq[id][k] ?? '') !== (fresh[k] ?? ''));
-  Object.assign(S.sq[id], fresh); const t = tileOf(id); if (relook) reskin(id);
+  Object.assign(S.sq[id], fresh); S.sq[id].cut = !!fresh.cut; const t = tileOf(id); if (relook) { reskin(id); lateLooks(); }
   if (t) { t.querySelector('.tag b').textContent = fresh.name; t.querySelector('.tag span').textContent = fresh.role; }
   if (B.view === 'settings' && !document.activeElement?.closest('#setSqs')) renderSettings(); // CLI set/look shows live
   const cw = document.getElementById('cw-' + id); if (cw) cw.querySelector('.chead b').textContent = fresh.name;
@@ -866,6 +919,7 @@ async function roomCommand(ev) {
     case 'radio': prefs.music = v !== 'off'; if (prefs.music && STATIONS.some(([s]) => s === v)) prefs.station = v; paintSound(); break;
     case 'volume': prefs.musicVol = Math.max(0, Math.min(1, +v || 0)); paintSound(); break;
     case 'voices': prefs.voice = v !== 'off'; paintSound(); break;
+    case 'typing': prefs.typing = v === 'on'; paintSound(); break; // keys and clicks while squiggles work
     case 'reactions': rxPower(v !== 'off'); break;
     case 'burn': case 'uploads': { const c = document.getElementById(`${ev.action}On`); if (c) c.checked = v === 'on'; break; }
     case 'react': rxUpdate(ev); break;
@@ -890,7 +944,7 @@ async function roomCommand(ev) {
     case 'picks': loadPicks(); return;
     case 'waits': return;
     case 'watches': loadWatches(); loadBlocked(); return;
-    case 'characters': roomGen(v); S.order.forEach(reskin); if (B.view === 'settings') renderSettings(); break;
+    case 'characters': S.gen = v; roomGen(v); S.order.forEach(reskin); lateLooks(); if (B.view === 'settings') renderSettings(); break;
   }
   savePrefs(); AUD.apply();
 }
@@ -899,35 +953,34 @@ function showLimit(until) {
   $('#limit').classList.toggle('on', !!until);
   if (until) $('#limit').textContent = `Session limit hit, stated reset ${when(until)}. Wakes carry on.`;
 }
+// Chats are in, or the room gave up on them: what can wait for them does.
+window.roomFilled = new Promise((r) => { window.roomIn = r; });
+// A view restored before the room loaded (URL or last view) gets its office as soon as the squiggles are known, not after every history.
+function restoreOffice() {
+  if (S.restored) return; S.restored = true;
+  if (B.view === 'lead') setOffice(leadId()); else if (B.view === 'one') { if (S.sq[B.who]) setOffice(B.who); else setView('room', '', 'replace'); } else if (S.office) setOffice(S.officeIds);
+}
 async function load() {
   api('/limit').then((l) => showLimit(l.until || 0));
-  const room = await api('/room').catch(() => ({})); rxPower(room.reactions !== 'off'); { const rx = await api('/react').catch(() => null); S.rx = rx?.items || {}; S.rxPack = rx?.pack || []; } roomGen(room.characters || 'cast'); S.roots = room.fileRoots || {}; S.realRoots = room.fileReal || {}; S.home = room.home || ''; S.piModels = room.piModels || []; S.cursorModels = room.cursorModels || [];
-  const list = await api('/squiggles').catch(() => null);
+  const reads = Promise.all([api('/room').catch(() => ({})), api('/react').catch(() => null), api('/squiggles?lean').catch(() => null)]), [room, rx, list] = await reads;
+  rxPower(room.reactions !== 'off'); { S.rx = rx?.items || {}; S.rxPack = rx?.pack || []; } S.gen = room.characters || 'cast'; roomGen(S.gen); S.roots = room.fileRoots || {}; S.realRoots = room.fileReal || {}; S.home = room.home || ''; S.piModels = room.piModels || []; S.cursorModels = room.cursorModels || [];
   // A failed read must not empty the room: keep what's on screen and try again. load() only resolves on a real list,
   // so what waits on it (the office a refresh restores) never runs on an empty room.
   if (!Array.isArray(list)) { if (!S.unreachable) toast('The room isn’t answering. Trying again.'); S.unreachable = true; await new Promise((r) => setTimeout(r, 2000)); return load(); }
   S.unreachable = false;
   S.sq = {}; for (const s of list) S.sq[s.id] = s;
-  S.hist = {}; S.term = {}; S.todos = {};
+  S.hist = {}; S.term = {}; S.todos = {}; S.got = new Map(); S.late = {};
   document.querySelectorAll('.cw .msgs').forEach((m) => (m.innerHTML = ''));
   S.order = list.sort((a, b) => (b.lead ? 1 : 0) - (a.lead ? 1 : 0) || String(a.created || '').localeCompare(String(b.created || ''))).map((s) => s.id);
   renderStage(); if (B.view === 'settings' && typeof renderSettings === 'function') renderSettings();
   window.paintApprovals?.(); // Review rows painted before the list arrived showed ids; names now
-  // One squiggle's history failing costs that history, not the room: three tries, then say so.
-  const missed = [];
-  await Promise.all(S.order.map(async (id) => {
-    for (let i = 0; i < 3; i++) {
-      const evs = await api(`/squiggles/${id}/events?n=${S.sq[id].lead ? 300 : 150}`).catch(() => null);
-      if (Array.isArray(evs)) { for (const ev of evs) apply(id, ev, false); return; }
-      if (i < 2) await new Promise((r) => setTimeout(r, 1000));
-    }
-    missed.push(S.sq[id].name);
-  }));
-  if (missed.length) toast(`Couldn’t load the chat history of ${missed.join(', ')}. Refresh to try again.`);
-  for (const id of S.order) paintTile(id);
-  document.querySelectorAll('.cw').forEach((cw) => { window.paintAsks?.(cw); window.paintPicks?.(cw); });
+  // Only the chats on screen load their history now (wantHist). One failing costs that history, not the room.
+  window.restoreOffice?.();
+  const open = new Set([...(S.officeIds || []), ...[...document.querySelectorAll('.cw')].map((cw) => cw.dataset.id)]);
+  await Promise.all([...open].map(wantHist)); window.roomIn?.();
+  if (B.view === 'room') for (const id of S.order) if (S.sq[id].status === 'working' && !open.has(id)) lastStep(id);
   window.onBoard?.();
-  renderJoinCast();
+  renderJoinCast(); lateLooks();
 }
 function listen() {
   const es = new EventSource('/api/stream');
@@ -936,8 +989,11 @@ function listen() {
     if (id === '*board') { window.onBoard?.(); return; }
     if (id === '*room') { roomCommand(ev); return; }
     if (!S.sq[id]) { await load(); return; }
-    apply(id, ev, true); window.onChatEv?.(id, ev);
+    S.late[id]?.push(ev); apply(id, ev, true); window.onChatEv?.(id, ev);
   };
+  // The browser keeps a page you left for "back", with its stream open. Six of those and it sends this room no request at all.
+  addEventListener('pagehide', () => es.close());
+  addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); }); // back again: it missed what happened meanwhile
 }
 
 // =====================================================================
@@ -985,7 +1041,9 @@ function lookCustom(p) {
   return `<div class="row2">${picks.map(cell).join('')}</div>`;
 }
 async function openSheet(id) {
-  await refreshMeta(id);
+  await Promise.all([refreshMeta(id, true).catch(() => {}), allGens()]); // offline: what the page has, or the line below
+  if (S.sq[id].cut) return toast(`Couldn’t load ${S.sq[id].name}’s details. Open it again to retry.`); // Save must never write back a shortened charter
+  $('#sheetBody').dataset.id = id;
   const s = S.sq[id], p = P(id);
   const [journal, events, wl] = await Promise.all([api(`/squiggles/${id}/journal`), api(`/squiggles/${id}/events?n=60`), api(`/waits?by=${encodeURIComponent(id)}`).catch(() => [])]);
   const feed = events.map(brief).filter(Boolean).slice(-30).reverse();
@@ -1059,6 +1117,18 @@ async function openSheet(id) {
 }
 // Look changes apply at once: the server saves them, and the meta event redraws every copy of the avatar.
 const restyle = (id, look) => api(`/squiggles/${id}/update`, look).then((r) => { Object.assign(S.sq[id], r); reskin(id); });
+// Fetch the art of any look in use that isn't here yet, then redraw who wears it.
+// Other artists' drawings are 40 to 100 KB each: fetched when a stand-in is on screen, then every one of theirs is redrawn in place.
+const lateSeen = new IntersectionObserver((es) => {
+  for (const g of new Set(es.filter((e) => e.isIntersecting).map((e) => lateGen(S.sq[e.target.dataset.late]?.look || S.gen)).filter(Boolean))) wantGen(g).then((ok) => {
+    if (!ok) return;
+    if (S.gen === g) roomGen(g);
+    for (const el of document.querySelectorAll('svg[data-late][viewBox="0 0 100 75"]')) { const p = S.sq[el.dataset.late] && P(el.dataset.late); if (p && !p.late) el.outerHTML = avatarSVG(p, undefined, el.dataset.uid); }
+    if (B.view === 'settings') renderSettings();
+  });
+});
+let lateDue = 0;
+function lateLooks() { cancelAnimationFrame(lateDue); lateDue = requestAnimationFrame(() => { lateSeen.disconnect(); for (const el of document.querySelectorAll('svg[data-late]')) lateSeen.observe(el); }); }
 function reskin(id) {
   const p = P(id), t = tileOf(id);
   if (t) t.querySelector('svg').outerHTML = avatarSVG(p, undefined, 't' + p.gid + '_');
@@ -1100,12 +1170,13 @@ const leadId = () => S.order.find((id) => S.sq[id].lead);
 const snd = (k, f) => document.querySelectorAll(`[data-snd="${k}"]`).forEach(f);
 const paintSound = () => {
   snd('station', (e) => { e.value = prefs.music ? prefs.station : 'off'; }); snd('musicVol', (e) => { e.value = prefs.musicVol; });
-  snd('voice', (e) => { e.checked = !!prefs.voice; }); snd('chatter', (e) => { e.value = prefs.chatter; }); snd('theme', (e) => { e.value = prefs.theme; });
+  snd('voice', (e) => { e.checked = !!prefs.voice; }); snd('typing', (e) => { e.checked = !!prefs.typing; }); snd('chatter', (e) => { e.value = prefs.chatter; }); snd('theme', (e) => { e.value = prefs.theme; });
 };
 const sndSet = (fn) => (e) => { fn(e.target); savePrefs(); AUD.apply(); paintSound(); };
 snd('station', (e) => { e.innerHTML = `<option value="off">Off</option>` + STATIONS.map(([v, n]) => `<option value="${v}">${n}</option>`).join(''); e.onchange = sndSet((t) => { prefs.music = t.value !== 'off'; if (prefs.music) prefs.station = t.value; }); });
 snd('musicVol', (e) => { e.oninput = sndSet((t) => { prefs.musicVol = +t.value; }); });
 snd('voice', (e) => { e.onchange = sndSet((t) => { prefs.voice = t.checked; }); });
+snd('typing', (e) => { e.onchange = sndSet((t) => { prefs.typing = t.checked; }); });
 snd('chatter', (e) => { e.onchange = sndSet((t) => { prefs.chatter = t.value; }); });
 snd('theme', (e) => { e.onchange = sndSet((t) => { prefs.theme = t.value; applyTheme(); }); });
 paintSound();
@@ -1174,7 +1245,7 @@ function setOffice(who) {
     for (const id of [...S.speakers]) if (!ids.includes(id)) { stopTalk(id); S.src?.stop?.(); }
     hidePresent();
     // A meeting has one shared thread, not a chat per attendee.
-    for (const id of ids) { tileOf(id)?.classList.add('office'); if (!document.body.classList.contains('v-meet')) openChat(id)?.classList.add('office'); }
+    for (const id of ids) { wantHist(id); tileOf(id)?.classList.add('office'); if (!document.body.classList.contains('v-meet')) openChat(id)?.classList.add('office'); }
     $('#officeBack').textContent = `Back to the Room`;
   }
   syncPin(); layout(); layoutMeet();
@@ -1366,13 +1437,13 @@ $('#joinBtn').onclick = () => {
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
   const rejoin = !!AUD.ctx; lastActive = Date.now();
   AUD.init(); S.joined = true; $('#join').classList.remove('on'); document.body.classList.remove('locked'); AUD.join();
-  if (rejoin) { S.spokeAt = performance.now(); AUD.apply(); return focusOffice(true); }
-  if (!PASS.set) askPasscode();
+  if (rejoin) { S.spokeAt = performance.now(); AUD.apply(); return window.focusOffice?.(true); }
+  GATE.then(() => { if (!PASS.set) askPasscode(); }); // over a slow link, Join can be pressed before the room says whether it has one
   const lead = leadId(), chat = new URLSearchParams(URL0).get('chat');
   // On phone the lead's chat would cover the room; its unread count sits on the Lead tab instead.
   if (lead) { if (!PHONE.matches) openChat(lead); say(lead, pick(['Hey. Everyone’s here.', `${(h => h < 5 ? 'Late one' : h < 12 ? 'Morning' : h < 18 ? 'Afternoon' : 'Evening')(new Date().getHours())}. The team is in.`, 'Hi. We’re all set up.']), { priority: true }); }
   if (S.sq[chat]) openChat(chat);
-  focusOffice(true);
+  window.focusOffice?.(true); // board.js may still be on its way over a slow link
 };
 document.addEventListener('keydown', (e) => { if (e.key === '/' && S.joined && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); const l = leadId(); if (l) openChat(l); } });
 
@@ -1402,6 +1473,4 @@ async function passGate() {
   };
   await new Promise(() => {});
 }
-GATE.then(() => load()).catch((e) => console.error('load', e)).then(() => { listen(); loadMeeting(); loadShare(); fetch('/api/config').then((x) => x.json()).then((c) => { $('#callBar').hidden = !c.call; }).catch(() => {});
-  // A view restored before the room loaded (URL or last view) gets its office now.
-  if (B.view === 'lead') setOffice(leadId()); else if (B.view === 'one') { if (S.sq[B.who]) setOffice(B.who); else setView('room', '', 'replace'); } else if (S.office) setOffice(S.officeIds); });
+GATE.then(() => load()).catch((e) => console.error('load', e)).then(() => { listen(); loadMeeting(); loadShare(); fetch('/api/config').then((x) => x.json()).then((c) => { $('#callBar').hidden = !c.call; }).catch(() => {}); roomIn(); });

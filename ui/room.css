@@ -787,7 +787,7 @@ body.v-one.screen:not(.v-meet) #chats .cw.office { left: auto !important; width:
 .sets { width: 100%; max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px }
 .sets h1 { margin: 4px 0 0; font-size: 22px }
 .setcard { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px } .setcard[hidden] { display: none }
-.setcard h2 { margin: 0; font-size: 16px } .sethint { margin: 0; color: var(--dim); font-size: 13px }
+.setcard h2 { margin: 0; font-size: 16px } .sethint { margin: 0; color: var(--dim); font-size: 13px } .sethint code { overflow-wrap: anywhere }
 .setrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px } .setrow .sp { flex: 1 } #setNow { color: var(--dim); font-size: 13px }
 .setrow .ctl { display: flex; align-items: center; gap: 8px; font-size: 13px }
 .setgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px }

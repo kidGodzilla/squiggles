@@ -535,7 +535,8 @@ function detPaint() {
   if (d.kind === 'thread') { const ta = el.querySelector('#cdta'); ta.value = C.detDraft?.[d.ts] || ''; growTa(ta)(); }
 }
 function taskDet(id) {
-  const t = B.tasks.find((x) => x.id === id);
+  const t = held(id);
+  if (t ? t.cut : !B.none.has(id)) { const n = C.detTry === id ? null : (C.detTry = id, noteOf(id)); n?.then(() => { if (C.det?.id === id) detPaint(); C.detTry = ''; }); if (!t) return `<p class="cdnone">${B.asking.has(id) ? 'Loading…' : 'Couldn’t load that note.'}</p>`; }
   if (!t) return `<p class="cdnone">${esc(id)} isn't on the board.</p>`;
   const st = COLS.find(([s]) => s === t.status)?.[1] || t.status, g = t.goal && goalById(t.goal);
   const row = (k, v) => (v ? `<dt>${k}</dt><dd>${v}</dd>` : '');

@@ -3,7 +3,7 @@
 // static renders (o given: { m: 0|1|2, working, done }) draw one state, for files like the call face.
 // ui/cast-preview.html shows the whole cast for testing.
 // Only these names are global (var, so Node's vm sees them too); everything else stays inside, clear of room.js and board.js.
-var { hash, PAL, mix, avatarSVG, persona, LOOKS, GENS, hasGen, parseLook, roomGen, KIT } = (() => {
+var { hash, PAL, mix, avatarSVG, persona, LOOKS, GENS, hasGen, parseLook, roomGen, lateGen, wantGen, allGens, KIT } = (() => {
 const hash = (s) => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
 const PAL = ['#ff7a6b', '#ffb347', '#ffd84a', '#4fd1a5', '#4cc3ff', '#7c8cff', '#b583ff', '#ff7eb6'];
 const hexRGB = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -272,7 +272,19 @@ const GENS = {
 // No look, or an unknown generator, means the room default.
 let DEF = 'cast';
 const hasGen = (g) => typeof g === 'string' && Object.hasOwn(GENS, g); // own keys only: 'constructor' or '__proto__' is no generator
-const roomGen = (g) => { if (g !== undefined) DEF = hasGen(g) ? g : 'cast'; return DEF; };
+// Looks whose art is big (40 to 120 KB each) load when something wears them. Until then the cast stands in.
+const LATE = ['avataaars', 'notionists', 'lorelei'], coming = new Map();
+const lateGen = (look) => { const g = String(look || '').trim().split(':')[0].toLowerCase(); return LATE.includes(g) && !hasGen(g) ? g : ''; };
+const script = (src) => new Promise((ok, no) => { const el = document.createElement('script'); el.src = src; el.onload = ok; el.onerror = () => { el.remove(); no(new Error(`${src} did not load`)); }; document.head.append(el); });
+// True once its art is here, false when it didn't load (the next call tries again).
+function wantGen(g) {
+  if (!LATE.includes(g) || hasGen(g)) return Promise.resolve(hasGen(g));
+  if (!coming.has(g)) coming.set(g, script(`/ui/gen/${g}-parts.js`).then(() => script(`/ui/gen/${g}.js`)).catch(() => {}).then(() => { coming.delete(g); return hasGen(g); }));
+  return coming.get(g);
+}
+const allGens = () => Promise.all(LATE.map(wantGen));
+let soon = ''; // the room's default, while its art is still on the way
+const roomGen = (g) => { if (g !== undefined) soon = lateGen(g); if (g !== undefined) DEF = hasGen(g) ? g : 'cast'; return DEF; };
 function parseLook(look) {
   const str = String(look || '').trim(); if (!str) return { gen: DEF, opts: {} };
   const i = str.indexOf(':'), head = i < 0 ? str : str.slice(0, i), rest = i < 0 ? '' : str.slice(i + 1);
@@ -286,8 +298,10 @@ function parseLook(look) {
   }
   return { gen: id, opts };
 }
-function persona(s) { const { gen, opts } = parseLook(s.look); return { ...GENS[gen].persona(s, opts), gen, opts }; }
-const avatarSVG = (p, o, uid = '') => (hasGen(p.gen) ? GENS[p.gen] : GENS.cast).render(p, o, uid);
+function persona(s) { const { gen, opts } = parseLook(s.look); return { ...GENS[gen].persona(s, opts), gen, opts, late: (lateGen(s.look) || (!s.look && soon)) && s.id }; }
+const draw = (p, o, uid) => (hasGen(p.gen) ? GENS[p.gen] : GENS.cast).render(p, o, uid);
+// A stand-in says whose it is, so it can be redrawn where it stands once the art arrives.
+const avatarSVG = (p, o, uid = '') => (p.late ? (globalThis.lateLooks?.(), draw(p, o, uid).replace('<svg', `<svg data-late="${esc(p.late)}" data-uid="${esc(uid)}"`)) : draw(p, o, uid));
 // What generator files (ui/gen/*.js) build on: the shared room scene, state layers and a seeded random.
 const KIT = {
   hash, mix, scene, V: (cls, show, html) => V(cls, show, html), rooms: ROOMS.length, decor: Object.keys(DECOR),
@@ -295,5 +309,5 @@ const KIT = {
   rng: (seed) => { let v = (seed >>> 0) || 1; return () => { v ^= v << 13; v >>>= 0; v ^= v >>> 17; v ^= v << 5; v >>>= 0; return v / 4294967296; }; },
   seed: (s) => (s.lookSeed != null && s.lookSeed !== '' ? Number(s.lookSeed) : hash(s.id)),
 };
-return { hash, PAL, mix, avatarSVG, persona, LOOKS, GENS, hasGen, parseLook, roomGen, KIT };
+return { hash, PAL, mix, avatarSVG, persona, LOOKS, GENS, hasGen, parseLook, roomGen, lateGen, wantGen, allGens, KIT };
 })();

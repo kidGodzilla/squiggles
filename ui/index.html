@@ -31,6 +31,7 @@
         <label class="ctl"><span>Radio</span><select data-snd="station"></select></label>
         <label class="ctl"><span>Volume</span><input data-snd="musicVol" type="range" min="0" max="1" step="0.05"></label>
         <label class="ctl"><span>Voices</span><input type="checkbox" data-snd="voice"></label>
+        <label class="ctl"><span>Typing sounds</span><input type="checkbox" data-snd="typing"></label>
         <label class="ctl"><span>Chatter</span><select data-snd="chatter"><option value="quiet">Quiet</option><option value="normal" selected>Some chatter</option><option value="lively">Lively</option></select></label>
       </div>
       <button class="chip" id="lockBtn" title="Lock: back to the splash, sound off (the team keeps working)"><svg viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>Lock</button>
@@ -98,11 +99,12 @@
       <nav class="settabs" role="tablist" aria-label="Settings"><button type="button" role="tab" data-stab="room">Room</button><button type="button" role="tab" data-stab="characters">Characters</button><button type="button" role="tab" data-stab="squiggles">Squiggles</button><button type="button" role="tab" data-stab="people">People</button><button type="button" role="tab" data-stab="sharing">Sharing</button><button type="button" role="tab" data-stab="defaults">Defaults</button><button type="button" role="tab" data-stab="security">Security</button></nav>
       <section class="setcard" role="tabpanel" data-stab="room">
         <h2>Room</h2>
-        <p class="sethint">Sound and look in this browser. CLI: <code>room radio|volume|voices|chatter|theme|reactions &lt;value&gt;</code>.</p>
+        <p class="sethint">Sound and look in this browser. CLI: <code>room radio|volume|voices|typing|chatter|theme|reactions &lt;value&gt;</code>.</p>
         <div class="setform">
           <label for="station">Radio</label><select id="station" data-snd="station"></select>
           <label for="musicVol">Music volume</label><input id="musicVol" data-snd="musicVol" type="range" min="0" max="1" step="0.05">
           <label for="voiceOn">Voices</label><span><input type="checkbox" id="voiceOn" data-snd="voice"> <label for="voiceOn">Read messages aloud</label></span>
+          <label for="typingOn">Typing sounds</label><span><input type="checkbox" id="typingOn" data-snd="typing"> <label for="typingOn">Keys and clicks while squiggles work</label></span>
           <label for="reactOn">Reactions</label><span><input type="checkbox" id="reactOn"> <label for="reactOn">Emoji on messages, for everyone</label></span>
           <label for="chatter">Idle chatter</label><select id="chatter" data-snd="chatter"><option value="quiet">Quiet</option><option value="normal" selected>Some chatter</option><option value="lively">Lively</option></select>
           <label for="theme">Theme</label><select id="theme" data-snd="theme"><option value="flat">Flat</option><option value="clean">Clean</option></select>
@@ -215,7 +217,7 @@
   <div class="joinbox">
     <div id="joinCast"></div>
     <h1>Your team is in the room</h1>
-    <p>Join to hear them. Sound, voices and radio start when you do.</p>
+    <p>Voices and radio start off. Turn them on in Settings.</p>
     <p class="locked" id="lockNote"></p>
     <div id="joinWho" hidden><p>Who are you?</p><div class="who"></div></div>
     <form id="passForm" hidden><input type="password" id="passIn" autocomplete="current-password" aria-label="Passcode" placeholder="Passcode"><button class="cta">Unlock</button><p id="passErr" role="alert"></p></form>
@@ -225,12 +227,6 @@
 
 <div id="speakcap" aria-live="polite"></div>
 <script src="/ui/cast.js"></script>
-<script src="/ui/gen/avataaars-parts.js"></script>
-<script src="/ui/gen/avataaars.js"></script>
-<script src="/ui/gen/notionists-parts.js"></script>
-<script src="/ui/gen/notionists.js"></script>
-<script src="/ui/gen/lorelei-parts.js"></script>
-<script src="/ui/gen/lorelei.js"></script>
 <script src="/ui/chatline.js"></script>
 <script src="/ui/sending.js"></script>
 <script src="/ui/room.js"></script>

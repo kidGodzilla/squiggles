@@ -1,5 +1,5 @@
 // Goals (whiteboard) and Tasks (cork board), each in its own tab. Shares state with room.js (S, api, esc, avatarSVG, openChat).
-const B = { goals: { active: [], hold: [], todo: [], done: [] }, tasks: [], fresh: new Set(), seen: false, view: 'room',
+const B = { goals: { active: [], hold: [], todo: [], done: [] }, tasks: [], fresh: new Set(), seen: false, view: 'room', rev: 'new',
   gfold: (() => { try { return new Set(JSON.parse(localStorage.agentsGoalFold || '[]')); } catch { return new Set(); } })(),
   gq: '', tq: '', tgoal: '', towner: '', tshow: 'open', tidy: (() => { try { return localStorage.agentsTidy !== '0'; } catch { return true; } })() };
 const TIER_NAMES = { active: 'Active', hold: 'On hold', todo: 'Next up', done: 'Done' };
@@ -20,11 +20,56 @@ const hl = (text, q) => { const t = esc(text); if (!q) return t; const i = t.toL
 const taskStale = (t) => (t.status === 'todo' || t.status === 'blocked' || t.status === 'review' || t.status === 'waiting') && daysSince(t.confirmed) >= STALE_DAYS;
 const branchOf = (t) => (t.branch ? `${t.repo ? t.repo + ':' : ''}${t.branch}` : '');
 
+// Reads landing out of order are dropped.
+B.reads = 0; B.landed = { board: 0 };
+// The page never holds the whole board: the open notes without their long text (cut: true), then what changes.
+// The rest comes when something on screen needs it: the Tasks view (fillTasks), a link, card or editor (noteOf).
+B.touched = new Map(); B.stamp = 0; B.none = new Set(); B.asking = new Map();
+const held = (id) => B.tasks.find((t) => t.id === id);
+const byId = (tasks) => tasks.sort((x, y) => x.id.slice(1) - y.id.slice(1));
+function mergeBoard(b) {
+  B.stamp++; B.total = b.total; B.last = b.last;
+  const at = new Map(b.tasks ? [] : B.tasks.map((t) => [t.id, t]));
+  if (b.tasks) { B.filled = false; B.found = null; B.none.clear(); } // the first reply, or the room restarted
+  for (const t of b.changed || b.tasks) { at.set(t.id, t); B.touched.set(t.id, B.stamp); B.none.delete(t.id); }
+  for (const id of b.gone || []) { at.delete(id); B.touched.set(id, B.stamp); }
+  B.rev = b.rev; B.tasks = byId([...at.values()]);
+}
+// Notes asked for by name or filter. One a newer reply already changed or removed wins.
+async function moreNotes(query) {
+  const stamp = B.stamp, boot = String(B.rev).split('.')[0], b = await api('/board?' + query).catch(() => null);
+  if (!b?.tasks || boot !== String(B.rev).split('.')[0]) return null;
+  const at = new Map(B.tasks.map((t) => [t.id, t]));
+  for (const t of b.tasks) { if ((B.touched.get(t.id) || 0) > stamp) continue; const o = at.get(t.id); if (!o || o.cut || !t.cut) at.set(t.id, t); }
+  B.tasks = byId([...at.values()]); return b;
+}
+// Whole copies of these notes; each is asked for once at a time.
+function wantNotes(ids) {
+  const ask = ids.filter((id) => !B.none.has(id) && !B.asking.has(id) && (held(id) || { cut: true }).cut);
+  if (ask.length) {
+    const p = moreNotes(`ids=${ask.join(',')}`).then((b) => { if (b) for (const id of ask) if (!held(id)) B.none.add(id); return b; }).finally(() => ask.forEach((id) => B.asking.delete(id)));
+    ask.forEach((id) => B.asking.set(id, p));
+  }
+  return Promise.all(ids.map((id) => B.asking.get(id)));
+}
+const noteOf = async (id) => { const t = held(id); if (t && !t.cut) return t; await wantNotes([id]); return held(id) || null; };
+// What the Tasks view shows: open notes whole, then whatever All or Suggestions match.
+const findKey = () => (B.tshow === 'all' || B.tshow === 'suggest' ? new URLSearchParams({ find: 1, show: B.tshow, q: B.tq, goal: B.tgoal, owner: B.towner }).toString() : '');
+async function fillTasks() {
+  if (B.view !== 'tasks') return;
+  if (!B.filled && !B.filling) { B.filling = true; const b = await moreNotes('open'); B.filling = false; if (b) { B.filled = true; renderTasks(); } }
+  const key = findKey(); if (!key || B.found?.key === key || B.finding === key) return;
+  B.finding = key; if (B.tq) await new Promise((r) => setTimeout(r, 250));
+  const b = key === findKey() ? await moreNotes(key) : null; if (B.finding === key) B.finding = '';
+  if (b && key === findKey()) { B.found = { key, count: b.count ?? 0 }; renderTasks(); }
+}
 async function loadBoard() {
-  const b = await api('/board');
+  const read = ++B.reads, b = await api(B.rev ? `/board?since=${B.rev}&lean` : '/board');
+  if (read < B.landed.board || !(b?.tasks || b?.changed)) return;
+  B.landed.board = read;
   const before = new Set(B.tasks.map((t) => t.id));
-  B.goals = { active: [], hold: [], todo: [], done: [], ...b.goals }; B.tasks = b.tasks;
-  if (B.seen) for (const t of B.tasks) if (!before.has(t.id)) B.fresh.add(t.id);
+  B.goals = { active: [], hold: [], todo: [], done: [], ...b.goals }; mergeBoard(b);
+  if (B.seen) for (const t of B.tasks) if (!before.has(t.id) && b.changed) B.fresh.add(t.id);
   B.seen = true;
   renderGoals(); renderTasks(); B.fresh.clear(); linkAll();
   if (B.view === 'team') { renderTeam(); loadHumans(); loadCost(); loadUsage(); loadWatches(); }
@@ -32,7 +77,14 @@ async function loadBoard() {
   if (B.view === 'merge') loadMerges();
   if (B.view === 'tasks') loadStuck();
 }
-window.onBoard = () => { loadBoard(); if (B.view === 'merge') loadUploads(); window.onChatBoard?.(); };
+// A burst of changes is one read and one more after it, never a pile of them.
+let boardBusy = false, boardAgain = false;
+const boardSoon = async () => {
+  if (boardBusy) { boardAgain = true; return; }
+  boardBusy = true;
+  try { do { boardAgain = false; await loadBoard(); } while (boardAgain); } catch (e) { console.error('board', e); } finally { boardBusy = false; }
+};
+window.onBoard = () => { boardSoon(); if (B.view === 'merge') loadUploads(); window.onChatBoard?.(); };
 
 // ---------- Goals: the whiteboard ----------
 // Areas: ongoing responsibilities with no finish line sit in one strip above the columns, never in a tier.
@@ -131,6 +183,8 @@ function renderTasks() {
   if (B.tshow === 'stuck') return renderStuck($('#corkcols'));
   $('#corkcols').classList.remove('stuckv');
   const vis = B.tasks.filter(taskVisible), cols = $('#corkcols');
+  fillTasks();
+  if (B.view === 'tasks' && B.filled) { const up = [...new Set(vis.map((t) => t.parent).filter((id) => id && !held(id) && !B.none.has(id) && !B.asking.has(id)))]; if (up.length) wantNotes(up).then(([b]) => b && renderTasks()); }
   // Filters that match nothing get one line, not five empty columns.
   const none = !vis.length && (B.tq || B.tgoal || B.towner);
   cols.classList.toggle('none', !!none);
@@ -149,7 +203,8 @@ function renderTasks() {
   }).join(''), '.notes', 'data-status');
   linkTasks($('#corkcols'));
   const sb = $('#tshow [data-v=suggest]'), open = B.tasks.filter((t) => t.kind === 'suggestion' && !t.decision).length; if (sb) sb.textContent = open ? `Suggestions ${open}` : 'Suggestions';
-  $('#tcount').textContent = `${vis.length} of ${B.tasks.length} notes`;
+  const found = B.found && B.found.key === findKey() ? B.found.count : 0; // All is the newest matches: typing finds older ones
+  $('#tcount').textContent = found > vis.length ? `Newest ${vis.length} of ${found} notes` : `${vis.length} of ${B.total ?? B.tasks.length} notes`;
   $('#ttidy').classList.toggle('on', B.tidy); $('#ttidy').textContent = B.tidy ? 'Tidy: piles' : 'Tidy: off';
 }
 const kidsOf = (t) => B.tasks.filter((x) => x.parent === t.id);
@@ -209,8 +264,8 @@ for (const v of ['#goalsView', '#tasksView']) {
       const col = e.target.closest('.ccol'); if (!col) return; e.preventDefault();
       // Waiting needs who or what it waits on: the sheet opens with that field instead of moving it bare.
       if (col.dataset.status === 'waiting') { const n = document.querySelector(`[data-task="${d.task}"]`); if (n) editTask(n, true); return; }
-      const t = B.tasks.find((x) => x.id === d.task); if (t) t.status = col.dataset.status; renderTasks();
-      const r = await api('/tasks', { op: 'move', id: d.task, status: col.dataset.status }); if (r?.error) { toast(r.error); loadBoard(); } else AUD.click();
+      const t = B.tasks.find((x) => x.id === d.task); const was = t?.status; if (t) t.status = col.dataset.status; renderTasks();
+      const r = await api('/tasks', { op: 'move', id: d.task, status: col.dataset.status }); if (r?.error) { toast(r.error); if (t) t.status = was; renderTasks(); loadBoard(); } else AUD.click();
     } else {
       const col = e.target.closest('.wbcol'); if (!col) return; e.preventDefault();
       const items = [...col.querySelectorAll('.g')].filter((x) => x.dataset.goal !== d.goal);
@@ -307,7 +362,9 @@ function editGoal(el) {
   }, { title: area ? 'Edit area' : 'Edit goal' });
 }
 function editTask(el, wait = false) {
-  const t = B.tasks.find((x) => x.id === el.dataset.task); if (!t) return;
+  const t = held(el.dataset.task); if (!t) return;
+  // Save sends every field, so the whole note has to be here first.
+  if (t.cut) return void noteOf(t.id).then((w) => { const n = el.isConnected ? el : document.querySelector(`#corkcols [data-task="${t.id}"]`); if (w && !w.cut && n) editTask(n, wait); else toast('Couldn’t open that note. Try again'); });
   showPop(el, `<label>Note</label><textarea id="ptT" class="grow">${esc(t.title)}</textarea>
     <label>Goal</label><select id="ptG">${goalOptions(t.goal)}</select>
     <label>Claimed by</label><select id="ptO">${ownerOptions(t.owner)}</select>
@@ -670,7 +727,12 @@ $('#meBtn').onclick = (e) => showPop(e.currentTarget, `<div class="who">${whoBut
 loadHumans();
 $('#teamPerson').onclick = (e) => editHuman(e.currentTarget);
 $('#peopleList').onclick = $('#setPeople').onclick = (e) => { const b = e.target.closest('[data-human],[data-human-add]'); if (b) editHuman(b, b.dataset.human); };
-$('#teamq').oninput = renderTeam;
+// The page holds two lines of each charter; the first search fetches the rest.
+let wholeTeam = null;
+$('#teamq').oninput = () => {
+  renderTeam(); if (!$('#teamq').value.trim() || !Object.values(S.sq).some((s) => s.cut)) return;
+  wholeTeam ??= api('/squiggles').then((l) => { for (const s of Array.isArray(l) ? l : []) if (S.sq[s.id]) Object.assign(S.sq[s.id], { charter: s.charter, cut: false }); renderTeam(); }).catch(() => toast('Search covers names and roles only: charters didn’t load.')).finally(() => { wholeTeam = null; });
+};
 $('#teamHire').onclick = () => openNew();
 $('#teamList').onclick = async (e) => {
   const card = e.target.closest('[data-sq]'); if (!card) return;
@@ -890,7 +952,7 @@ function setView(v, who, nav) {
   // The view lives in the URL (?view=tasks, ?view=one&with=<id>): back, forward, new tabs and copied links.
   const q = viewUrl(v, who);
   if (nav !== 'none' && location.search !== q) history[nav === 'replace' ? 'replaceState' : 'pushState'](null, '', location.pathname + q);
-  if (v === 'room' || office) layout(); else loadBoard();
+  if (v === 'room' || office) layout(); else boardSoon();
   if (v === 'merge') { loadMerges(); loadUploads(); }
   if (v === 'team') { renderTeam(); loadHumans(); loadCost(); loadUsage(); loadWatches(); }
   if (v === 'calendar') loadCal();
@@ -958,7 +1020,7 @@ setTimeout(() => {
   let v = ''; try { v = localStorage.agentsView || ''; } catch {}
   if (['room', 'goals', 'tasks', 'lead', 'merge', 'files', 'team', 'calendar', 'settings'].includes(v)) setView(v, '', 'replace'); else if (v.startsWith('one:')) setView('one', v.slice(4), 'replace'); else setView('chat', '', 'replace');
 }, 0);
-loadBoard();
+boardSoon();
 
 // ---------- the lead in a call (Lead tab); CLI: call <url> | call status | call leave ----------
 async function loadCall() {
@@ -981,7 +1043,7 @@ window.onCall = loadCall;
 const TID = /\bt\d{1,5}\b/g;
 function linkTasks(root) {
   if (!root || !B.tasks.length) return;
-  const ids = new Set(B.tasks.map((t) => t.id)), walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+  const here = new Set(B.tasks.map((t) => t.id)), ids = { has: (id) => here.has(id) || (+id.slice(1) > 0 && +id.slice(1) <= (B.last || 0) && !B.none.has(id)) }, walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (n) => n.parentElement.closest('code,pre,a,.tlink,textarea,input,select,script,style,.mmirror') || !/\bt\d/.test(n.data) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
   }), hits = [];
   while (walk.nextNode()) hits.push(walk.currentNode);
@@ -994,7 +1056,8 @@ function linkTasks(root) {
 }
 const linkAll = () => ['#chats', '#meetThread', '#corkcols', '#stage'].forEach((s) => linkTasks(document.querySelector(s)));
 function taskPop(a) {
-  const t = B.tasks.find((x) => x.id === a.dataset.tid); if (!t) return;
+  const t = held(a.dataset.tid);
+  if (!t?.created) return void noteOf(a.dataset.tid).then((w) => { if (!a.isConnected) return; if (w?.created) taskPop(a); else toast(`${a.dataset.tid} isn't on the board`); }); // not here, or only its title
   const st = COLS.find(([s]) => s === t.status)?.[1] || t.status;
   showPop(a, `<div class="tpop"><div class="tph"><b>${esc(t.id)}</b><span>${esc(st)}</span></div><div class="tpt">${esc(t.title)}</div>
     <dl>${t.owner ? `<dt>Owner</dt><dd>${esc(ownerName(t.owner))}</dd>` : ''}${t.goal ? `<dt>Goal</dt><dd>${esc(goalById(t.goal)?.title || t.goal)}</dd>` : ''}${t.branch ? `<dt>Branch</dt><dd><code>${esc(t.branch)}</code></dd>` : ''}</dl>
@@ -1004,8 +1067,8 @@ function taskPop(a) {
   }, { peek: true });
 }
 // Shows one note on the Tasks board with filters cleared enough to include it, then opens it.
-function openTaskNote(id) {
-  const t = B.tasks.find((x) => x.id === id); if (!t) return;
+async function openTaskNote(id) {
+  const t = await noteOf(id); if (!t) return toast(`${id} isn't on the board`);
   B.tgoal = ''; B.tq = ''; B.towner = t.owner && S.sq[t.owner] ? t.owner : ''; if (!taskVisible(t)) B.tshow = 'all';
   $('#tq').value = ''; setView('tasks'); renderTasks();
   const n = document.querySelector(`#corkcols [data-task="${id}"]`); if (!n) return;

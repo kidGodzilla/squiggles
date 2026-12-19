@@ -14,6 +14,7 @@ $('.settabs').onkeydown = (e) => {
 };
 function renderSettings() {
   paintSetTab();
+  if (!SET.all) { SET.all = true; allGens().then((ok) => { SET.all = ok.every(Boolean); if (!SET.all) return toast('Some avatar packs didn’t load. Open Settings again to retry.'); roomGen(S.gen); S.order.forEach(reskin); if (B.view === 'settings') renderSettings(); }); } // their art loads on the first visit
   const room = roomGen(), sel = $('#setGen');
   if (!hasGen(SET.gen)) SET.gen = room;
   sel.innerHTML = Object.values(GENS).map((g) => `<option value="${esc(g.id)}"${g.id === SET.gen ? ' selected' : ''}>${esc(g.name)}</option>`).join('');
@@ -144,7 +145,7 @@ for (const [action, box, label] of SWITCHES) $(box).onchange = async (e) => {
   if (r === null || r.error) { if (r) toast(r.error); e.target.checked = !e.target.checked; } else toast(`${label} ${e.target.checked ? 'on' : 'off'}`);
 };
 $('#reactOn').onchange = async (e) => { const r = await unlocked(() => api('/room', { action: 'reactions', value: e.target.checked ? 'on' : 'off' }), 'Unlock this browser'); if (r === null || r.error) { if (r) toast(r.error); e.target.checked = S.rxOn; } };
-$('#setRoom').onclick = async () => { const r = await unlocked(() => api('/room', { action: 'characters', value: SET.gen }), 'Unlock this browser'); if (r === null) return; if (r && r.error) return toast(r.error); roomGen(SET.gen); S.order.forEach(reskin); renderSettings(); };
+$('#setRoom').onclick = async () => { const r = await unlocked(() => api('/room', { action: 'characters', value: SET.gen }), 'Unlock this browser'); if (r === null) return; if (r && r.error) return toast(r.error); S.gen = SET.gen; roomGen(SET.gen); S.order.forEach(reskin); renderSettings(); };
 $('#setGrid').onclick = async (e) => {
   const id = e.target.closest('[data-use]')?.dataset.use; if (!id) return;
   const s = S.sq[id], look = s.look && parseLook(s.look).gen === SET.gen ? s.look : SET.gen;

@@ -11,10 +11,12 @@ import crypto from 'node:crypto';
 import { slowSync, timed, takeHeld, countSpawns, otherClock } from './slow.mjs';
 import { gitDirs } from './gitrefs.mjs';
 import { snapshot as dirtySnapshot, installHook, noteWrite, bashStart, bashEnd } from './commit-guard.mjs';
+import zlib from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import vm from 'node:vm';
+import { makeFeed, sendJson, zips } from './board-feed.mjs';
 import { createBoard, ownIdeas, plainAsk, ASK_WORDS, blockedReport, namesUser } from './board.mjs';
 import { blockedAsk, blockedOn, forReview, REPEAT_MS, toldAlready } from './blocked.mjs';
 import { createReactions, findMessage, packNames } from './reactions.mjs';
@@ -225,6 +227,7 @@ const board = createBoard(DATA, boardChanged, { userName: CONFIG.userName, onCon
     ? `${id} "${String(title).slice(0, 80)}" has merge steps with no owner:\n${l}\nTag each: task ${list} ${id} tag <n> <squiggle or owner>.`
     : `${id} "${String(title).slice(0, 80)}" has a step for you ${when}:\n${l}\nDo it, then task ${list} ${id} done <n>. It shows in the Review tab until then. Journal it and end with a status line.`, 'harness');
 } });
+const feed = makeFeed({ goals: board.goals, view: board.view });
 const meetings = createMeetings(DATA, () => {
   const line = `data: ${JSON.stringify({ id: '*board', ev: { k: 'meetings' } })}\n\n`;
   for (const res of clients) res.write(line);
@@ -1604,21 +1607,34 @@ function body(req, res, max = BODY_MAX) {
     req.on('end', () => { if (over) return; const d = Buffer.concat(parts).toString('utf8'); let b = {}; try { b = d ? JSON.parse(d) : {}; } catch {} if (req.flight && typeof b?.op === 'string') req.flight.what += ` ${b.op.slice(0, 20)}${typeof b.id === 'string' ? ` ${b.id.slice(0, 20)}` : ''}`; resolve(b); });
   });
 }
-const json = (res, v, code = 200) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(v)); };
+const json = sendJson;
 // CSP: the UI runs only its own scripts and can't be framed; dropped files and media are sandboxed so an HTML or SVG never runs as this origin.
 const UI_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: https://icecast.radiofrance.fr; connect-src 'self'; frame-src http: https:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const FILE_CSP = 'sandbox allow-scripts allow-forms allow-popups';
 // Pages revalidate every file: no-cache plus an ETag from size and mtime, so an upgrade never runs a stale cast.js and unchanged files cost a 304.
+// The page's own files go out in brotli at its best setting, a sixth smaller than gzip. Squeezed once per version, off the main thread.
+const squeezed = new Map();
+function brotli(file, etag) {
+  const was = squeezed.get(file); if (was?.etag === etag) return was.buf;
+  const buf = fs.promises.readFile(file).then((b) => new Promise((ok, no) => zlib.brotliCompress(b, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: b.length } }, (e, z) => (e ? no(e) : ok(z)))));
+  squeezed.set(file, { etag, buf }); buf.catch(() => squeezed.delete(file));
+  return buf;
+}
 function serveFile(res, file, csp = FILE_CSP) {
   const st = fs.statSync(file, { throwIfNoEntry: false });
   if (!st?.isFile()) return json(res, { error: 'not found' }, 404);
   const etag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`, head = { 'cache-control': 'no-cache', etag, 'content-security-policy': csp, 'x-content-type-options': 'nosniff' };
   if (res.req?.headers['if-none-match'] === etag) { res.writeHead(304, head); return res.end(); }
-  res.writeHead(200, { 'content-type': mimeFor(file, csp === UI_CSP), ...head });
-  fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+  const type = mimeFor(file, csp === UI_CSP), zip = zips(res.req, type, st.size);
+  if (zip && csp === UI_CSP && /\bbr\b/.test(String(res.req.headers['accept-encoding']))) return brotli(file, etag).then((b) => {
+    res.writeHead(200, { 'content-type': type, ...head, 'content-encoding': 'br', vary: 'accept-encoding', 'content-length': b.length }); res.end(b);
+  }).catch(() => res.destroy());
+  const from = fs.createReadStream(file).on('error', () => res.destroy());
+  res.writeHead(200, { 'content-type': type, ...head, ...(zip && { 'content-encoding': 'gzip', vary: 'accept-encoding' }) });
+  (zip ? from.pipe(zlib.createGzip()) : from).pipe(res);
 }
 const view = (s) => {
-  const { proc, caff, cx, cxThread, cxLast, sig, mid, held, heldT, ...r } = R(s.id);
+  const { proc, caff, cx, cxThread, cxLast, sig, mid, held, heldT, board0, charterAt, ...r } = R(s.id); // board0 and charterAt: turn bookkeeping no page reads, megabytes of it
   if (r.note) r.note = maskText(r.note); // saved before the mask
   return { ...s, ...r, alwaysWakes: alwaysWakes(s), compactAt: compactAt(s), voice: voiceFor(s.id), charter: readText(path.join(sqDir(s.id), 'charter.md')) };
 };
@@ -1743,6 +1759,8 @@ async function peerJoin(req, res) {
   broadcast('*room', { k: 'room', action: 'peers' });
   return json(res, r);
 }
+// The page's list keeps only the two charter lines its cards show; the whole charter comes when the sheet or a Team search asks.
+const leanSquiggle = (s) => ({ ...s, cut: true, charter: String(s.charter || '').split('\n').filter((l) => /What you (care about|guard):/i.test(l)).join('\n') });
 // Event-loop stalls over 1s, and any timed sync work over 200ms: logged to runs/stalls.jsonl with the requests in flight, so slow ops can be found and moved off the loop.
 // cpu: our CPU time over the gap. Near ms means our code ran; near 0 means the process was paused (App Nap, sleep, swap), not our code.
 // syncMs, spawnMs: what timed sync calls and starting children took of it. other: how late a second thread was (slow.mjs): near ms, the Mac starved the process; near 0, our loop was blocked.
@@ -1805,7 +1823,7 @@ const server = http.createServer(async (req, res) => {
       req.on('close', () => { clients.delete(res); if (gate?.phase === 'later' && !clients.size) restartOp('ready'); }); // last page gone: restart as before
       return;
     }
-    if (url.pathname === '/api/squiggles' && req.method === 'GET') return json(res, listSquiggles().map(view));
+    if (url.pathname === '/api/squiggles' && req.method === 'GET') return json(res, url.searchParams.has('lean') ? listSquiggles().map(view).map(leanSquiggle) : listSquiggles().map(view));
     if (url.pathname === '/api/squiggles' && req.method === 'POST') {
       const b = await body(req, res), c = await callerSquiggle(req), owner = () => { try { return pass.session(req); } catch { return false; } };
       const no = createRefusal(b, { caller: c, callerLead: !!(c && loadSquiggle(c)?.lead), owner, passcode: !!roomCfg().passcode?.hash, user: USER });
@@ -2021,7 +2039,7 @@ const server = http.createServer(async (req, res) => {
       } catch (e) { return json(res, { error: e.message }, 400); }
       return json(res, { error: 'no such chat route' }, 404);
     }
-    if (url.pathname === '/api/board') return json(res, { goals: board.goals(), tasks: board.view() });
+    if (url.pathname === '/api/board') return json(res, feed.reply(url.searchParams)); // whole by default; a page asks for parts
     if (url.pathname === '/api/goals' && req.method === 'POST') {
       const gb = await body(req, res), gc = await callerSquiggle(req), no = goalsRefusal({ caller: gc, lead: !!(gc && loadSquiggle(gc)?.lead), page: await pass.page(req), passcode: !!roomCfg().passcode?.hash });
       if (no) return json(res, { error: no.error, ...(no.unlock && { unlock: true }) }, no.status);
