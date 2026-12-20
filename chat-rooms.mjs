@@ -63,6 +63,11 @@ export function createChatRooms(root) {
     append(c.slug, { ts: now, k: 'sys', text: `${nameOf(by)} removed ${nameOf(id)}` });
     return get(ch);
   }
+  // Throws when a post in a private channel names someone who isn't in it.
+  function mayName(ch, ids, { nameOf = (x) => x } = {}) {
+    const c = must(ch), out = c.private ? ids.filter((x) => !c.members.includes(x)) : [];
+    if (out.length) throw new Error(`Not sent: ${names(out, nameOf)} ${out.length > 1 ? "aren't" : "isn't"} in #${c.name}, which is private. Add them first, or take the @ off.`);
+  }
   // Joining a public channel makes you a member; leaving stops it (the creator stays its owner).
   function join(ch, who) {
     const c = must(ch);
@@ -93,5 +98,5 @@ export function createChatRooms(root) {
     let t = ''; try { t = fs.readFileSync(logOf(slugOf(ch)), 'utf8'); } catch { return []; }
     return t.split('\n').filter(Boolean).slice(-n).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
   }
-  return { get, list, canSee, create, add, remove, join, leave, edit, post, rows };
+  return { get, list, canSee, create, add, remove, mayName, join, leave, edit, post, rows };
 }

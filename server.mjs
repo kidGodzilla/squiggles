@@ -2006,7 +2006,10 @@ const server = http.createServer(async (req, res) => {
         if (url.pathname === '/api/chat/post' && req.method === 'POST') {
           const b = await body(req, res), who = await actor(b.human), ch = idOf(b.ch, who), text = String(b.text || '').trim(), imgs = Array.isArray(b.images) ? b.images.slice(0, 8) : [];
           if (!text && !imgs.length) return json(res, { error: 'nothing to post' }, 400);
+          if (ch.startsWith('ch:')) seeRoom(ch, who);
           const r = chatRoute(ch, text, { ...ctx, toLead: b.toLead === true });
+          // A private channel wakes only people in it: anyone else would get its last lines. Refused before anything is saved.
+          if (ch.startsWith('ch:')) chatRooms.mayName(ch, r.to.filter((x) => x !== c), { nameOf });
           if (r.ask) return json(res, { ask: r.ask, error: 'No one named. Send to Lead? (post again with toLead, or @name someone)' }, 409);
           const w = await sent(b.human);
           // Images are saved once and go to everyone the post wakes, as the 1:1's do.
@@ -2014,7 +2017,6 @@ const server = http.createServer(async (req, res) => {
           // A custom channel keeps its own log; whoever it wakes gets its last 20 lines, since the post alone lacks the thread.
           let context = '';
           if (ch.startsWith('ch:')) {
-            seeRoom(ch, who);
             const before = chatStream(ch, { ...ctx, squiggles: all, tasks: board.view(), visible, n: 20, events: (id) => tailEvents(id, 400), roomRows: (x) => chatRooms.rows(x, 20) });
             chatRooms.join(ch, who);
             chatRooms.post(ch, { kind: c ? 'squiggle' : 'human', id: who }, text, { imgs: images.map((f) => `/files/${f}`) });

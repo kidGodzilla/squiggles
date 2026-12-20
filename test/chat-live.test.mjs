@@ -212,6 +212,18 @@ test('custom channels: made by CLI, in both lists; plain posts wake no one, @nam
   assert.ok((await get('/api/chat/channels?all=1')).channels.some((x) => x.id === 'ch:secret-room'), 'the owner sees it');
   const r = await api('/api/chat/post', { ch: 'ch:secret-room', text: 'let me in', human: 'ann' }, PAGE);
   assert.notEqual(r.status, 200);
+  // Naming someone outside a private channel is refused: nothing sent, nothing in the log, nothing in their 1:1.
+  const irisBefore = inbox('iris').length;
+  assert.match(cli('post', '#secret-room', 'secret plan alpha'), /woke no one/);
+  assert.match(cli('post', '#secret-room', '@iris look at this'), /Iris isn't in #secret-room, which is private/);
+  const page = await api('/api/chat/post', { ch: 'ch:secret-room', text: '@bob @iris both of you' }, PAGE);
+  assert.notEqual(page.status, 200);
+  await sleep(500); assert.equal(inbox('iris').length, irisBefore, 'Iris got nothing');
+  assert.doesNotMatch(cli('read', '#secret-room'), /look at this|both of you/);
+  assert.doesNotMatch(cli('read', '@iris'), /look at this|both of you|secret plan/);
+  assert.match(cli('channels', 'add', '#secret-room', 'iris'), /iris/i);
+  assert.match(cli('post', '#secret-room', '@iris now you can'), /woke iris/, 'once added, naming works');
+  await until(() => inbox('iris').slice(irisBefore).includes('secret plan alpha'), () => log.slice(-600));
   // Rename keeps the id; archive makes it read-only.
   assert.match(cli('channels', 'rename', '#launch-plan', 'Launch'), /rename #launch: done/);
   assert.match(cli('channels', 'archive', '#launch-plan'), /archive #launch: done/);
