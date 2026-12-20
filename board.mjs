@@ -7,7 +7,7 @@ import { timedSync } from './slow.mjs';
 import { refSha, symRef, branchNames, remotesOf, badRefName } from './gitrefs.mjs';
 const execFileSync = timedSync(cpSync);
 import { promisify } from 'node:util';
-import { hisStep, lineGap, toRewrite, lineRule } from './needs.mjs';
+import { hisStep, lineGap, toRewrite, lineRule, triedGap, withLead } from './needs.mjs';
 
 const today = () => new Date(Date.now()).toISOString().slice(0, 10); // Date.now, so tests can set the clock
 const TIERS = ['active', 'hold', 'todo', 'done'];
@@ -179,7 +179,7 @@ export const askedFor = (t) => !!t.asked;
 export const ownIdeas = (tasks, id, since) => { const t0 = Date.parse(since) || 0; return tasks.filter((t) => t.owner === id && t.by === id && t.idea && !askedFor(t) && t.status === 'done' && (t.finishedAt || 0) >= t0).map((t) => t.id); };
 export function similar(a, b) { const x = words(a), y = words(b); if (!x.size || !y.size) return false; let i = 0; for (const w of x) if (y.has(w)) i++; return i / (x.size + y.size - i) >= 0.5; }
 const freeze = (o) => { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) freeze(v); } return o; };
-export function createBoard(root, onChange, { userName, onConflict, whoIs, onSteps } = {}) {
+export function createBoard(root, onChange, { userName, onConflict, whoIs, onSteps, leadFirst = () => false } = {}) {
   const GOALS = path.join(root, 'goals.json'), TASKS = path.join(root, 'tasks.json');
   const read = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
   const goals = () => { const g = read(GOALS, {}); for (const t of TIERS) { g[t] = g[t] || []; for (const x of g[t]) x.merge = x.merge === 'open' ? 'open' : 'gated'; } return g; };
@@ -191,7 +191,22 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
   const stamp = () => { try { const s = fs.statSync(TASKS); return `${s.ino}:${s.size}:${s.mtimeMs}`; } catch { return ''; } };
   const view = () => { const k = stamp(); if (!k) return Object.freeze([]); if (snap?.k !== k) snap = { k, t: freeze(tasks().map(marked)) }; return snap.t; };
   // rewrite: a step of the user's that breaks the line rule. Only on what is read, never saved.
-  const markSteps = (l) => l.map((x) => { const why = toRewrite(x); return why ? { ...x, rewrite: why } : x; });
+  // lead 'pending': the lead hasn't passed it yet, so the user doesn't see it; steps from before the rule read that way too.
+  const markSteps = (l) => l.map((x) => {
+    const why = toRewrite(x), hold = !x.done && hisStep(x) && x.lead !== 'passed' && leadFirst();
+    return why || hold ? { ...x, ...(why && { rewrite: why }), ...(hold && { lead: 'pending' }) } : x;
+  });
+  // gate is the server's word on the caller, never the request's: { free } for the user and the lead, else { by }. No gate is the harness itself.
+  // fresh: the step is only now becoming the user's. A squiggle that rewords a passed step sends it back through the lead.
+  function toLead(x, { gate, tried, asked }, how, fresh) {
+    const { lead, tried: t0, asked: a0, by, ...plain } = x;
+    if (!hisStep(x) || !leadFirst()) return plain;
+    if (!gate || gate.free) return fresh ? { ...plain, lead: 'passed' } : x;
+    if (fresh && !gate.by) throw Object.assign(new Error(`unlock to give ${userName || 'the user'} a step`), { code: 401, unlock: true });
+    if (fresh) { const gap = triedGap({ tried, asked, by: gate.by, whoIs, user: userName }, how); if (gap) throw new Error(gap); }
+    const cut = (s) => String(s || '').slice(0, 1000), from = gate.by || by;
+    return { ...plain, lead: 'pending', tried: cut(tried || t0), asked: cut(asked || a0), ...(from && { by: from }) };
+  }
   const marked = (t) => { for (const k of ['needs', 'after']) if (t[k]?.length) t[k] = markSteps(t[k]); return t; };
   const write = (f, v) => { fs.writeFileSync(f, JSON.stringify(v, null, 2) + '\n'); if (f === TASKS) snap = null; };
   const saveGoals = (g) => write(GOALS, g);
@@ -316,7 +331,7 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
     task.repo = repo; task.branch = have?.branch || br; task.worktrees = [...new Set([...(task.worktrees || []), p])]; task.confirmed = today();
     saveTasks(t); return { ...task, path: p, created: !have };
   }
-  function taskOp({ op, id, title, goal, owner, status, note, by, asked, idea, parent, split, titles, branch, act, text, n, who, repo: repoArg, evidence, why, ask, needAsk, bySquiggle, alert, size, step }) {
+  function taskOp({ op, id, title, goal, owner, status, note, by, asked, idea, parent, split, titles, branch, act, text, n, who, repo: repoArg, evidence, why, ask, needAsk, bySquiggle, alert, size, step, gate, tried, askedOf }) {
     const t = tasks();
     // Suggestions: a squiggle notices something outside its task and files it for the lead, unowned and off every goal.
     // Similar titles (open or declined) count as the same suggestion. accept turns it into a normal task; decline closes it.
@@ -355,7 +370,7 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
       if (task.kind !== 'suggestion' || task.decision) throw new Error(`${task.id} is not an open suggestion`);
       const line = String(text || '').trim().slice(0, 300); if (!line) throw new Error(`say why, or the catch: suggestion back ${task.id} "<one line>"`);
       if (by && by === task.by) throw new Error(`${task.id} is your own idea: edit it with suggest, not back`);
-      task.voices = [...(task.voices || []).filter((v) => v.by !== (by || 'james')), { by: by || 'james', text: line, at: today() }];
+      task.voices = [...(task.voices || []).filter((v) => v.by !== (by || 'owner')), { by: by || 'owner', text: line, at: today() }];
       saveTasks(t); return task;
     }
     if (op === 'accept' || op === 'decline') {
@@ -430,6 +445,7 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
     // order, syncs) and after merging (e.g. a one-time migration). A squiggle's own checks go on neither.
     else if (op === 'needs' || op === 'after') {
       const list = task[op] || [], i = Number(n) - 1, what = op === 'needs' ? 'need' : 'after-merge step';
+      const filing = { gate, tried, asked: askedOf }, how = `task ${op} ${task.id} ${act}${act === 'add' ? '' : ` ${n}`} ${act === 'tag' ? 'owner' : '"Owner: <step>"'}`;
       if (act === 'add') {
         const t = String(text || '').trim();
         if (!t) throw new Error(op === 'needs' ? 'needs add "<owner>: <what they must do before merging>"' : 'after add "<owner>: <what they must do after merging>"');
@@ -438,14 +454,14 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
         if (whoIs && !g.who) throw new Error(`tag the step's owner first, a squiggle or Owner: task ${op} ${task.id} add "Owner: ${t.replace(/"/g, "'")}"`);
         plainJob(g.t, task.id);
         if (g.who === 'owner') fullStep(g.t, task.id, op, list.length + 1);
-        list.push({ t: g.t, done: false, ...(g.who ? { who: g.who } : {}) });
+        list.push(toLead({ t: g.t, done: false, ...(g.who ? { who: g.who } : {}) }, filing, how, true));
         if (op === 'needs' ? task.status === 'review' : task.status === 'done') { task[op] = list; tellSteps(task, op, [list.length - 1]); }
       }
       else if (act === 'tag') {
         if (!list[i]) throw new Error(`no ${what} ${n} on ${task.id}`);
         const w = whoIs?.(String(who || '').replace(/^@/, '')); if (!w) throw new Error(`tag ${n} with a squiggle's id or name, or Owner`);
         if (w === 'owner') fullStep(list[i].t, task.id, op, i + 1);
-        list[i].who = w;
+        list[i] = toLead({ ...list[i], who: w }, filing, how, !hisStep(list[i]));
         if (op === 'needs' ? task.status === 'review' : task.status === 'done') { task[op] = list; tellSteps(task, op, [i]); }
       }
       // A new line for a step: its owner, More and place stay.
@@ -454,7 +470,7 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
         const t = String(text || '').trim(), g = tagStep(t); if (!t) throw new Error(`${op} ${task.id} edit ${n} "<new line>"`);
         plainJob(g.t, task.id); const x = { ...list[i], t: g.t, ...(g.who && { who: g.who }) };
         if (hisStep(x)) fullStep(x.t, task.id, op, i + 1);
-        list[i] = x;
+        list[i] = toLead(x, filing, how, !hisStep(list[i]));
       }
       // The full steps behind a one-line step: the Review tab shows them under More.
       else if (act === 'more') {
@@ -462,11 +478,26 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
         const m = String(text || '').trim(); if (m.length > 20000) throw new Error('more is 20000 characters at most');
         const blank = hisStep(list[i]) && blankIn(m); if (blank) throw new Error(`the owner does this step with nothing else to go on, and ${blank}`);
         if (m) list[i].more = m; else delete list[i].more;
+        list[i] = toLead(list[i], filing, how, false);
+      }
+      // The lead's check: pass puts the step before the user, back hands it to the squiggle who should do it.
+      else if (act === 'pass' || act === 'back') {
+        if (gate && !gate.free) throw Object.assign(new Error('only the lead or the owner passes a step or sends it back'), { code: 403 });
+        if (!list[i]) throw new Error(`no ${what} ${n} on ${task.id}`);
+        if (step !== undefined && step !== list[i].t) throw new Error(`the steps on ${task.id} changed: look again`);
+        if (!withLead(markSteps([list[i]])[0])) throw new Error(`step ${n} on ${task.id} isn't waiting on the lead`);
+        if (act === 'pass') { fullStep(list[i].t, task.id, op, i + 1); list[i] = { ...list[i], who: 'owner', lead: 'passed' }; }
+        else {
+          const g = tagStep(String(text || '').trim());
+          if (!g.who || g.who === 'owner' || !g.t) throw new Error(`say who should do it: task ${op} ${task.id} back ${n} "<squiggle>: <what to do>"`);
+          plainJob(g.t, task.id);
+          list[i] = toLead({ ...list[i], t: g.t, who: g.who }, filing, how, false);
+        }
       }
       else if (act === 'done' || act === 'undo') { if (!list[i]) throw new Error(`no ${what} ${n} on ${task.id}`); if (step !== undefined && step !== list[i].t) throw new Error(`the steps on ${task.id} changed: look again`); list[i].done = act === 'done'; }
       else if (act === 'drop') { if (!list[i]) throw new Error(`no ${what} ${n} on ${task.id}`); list.splice(i, 1); }
       else if (act === 'clear') list.length = 0;
-      else throw new Error(`${op} add|edit|done|undo|drop|tag|more|clear`);
+      else throw new Error(`${op} add|edit|done|undo|drop|tag|more|pass|back|clear`);
       if (list.length) task[op] = list; else delete task[op];
     }
     else if (op === 'edit') {

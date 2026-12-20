@@ -474,5 +474,9 @@ test("an old step of the user's that breaks the line rule stays out of needs, an
   const cli = (line) => spawnSync(process.execPath, [path.join(SRC, 'bin/agents.mjs'), 'task', 'needs', id, 'edit', '1', line], { encoding: 'utf8', env: { ...process.env, HOME, SQUIGGLES_HOME: DATA, PORT: new URL(base).port } });
   const no = cli('Run `xcrun notarytool` again'); assert.match(no.stdout + no.stderr, /ask run/);
   const yes = cli('Type the notary login in Terminal, 2 minutes'); assert.equal(yes.status, 0, yes.stderr);
-  assert.ok(JSON.stringify((await needs()).filter((n) => n.id === id)).includes('Type the notary login'));
+  // Reworded, it waits for the lead's pass when the room has a lead; only then is it the user's.
+  const seen = async (q) => JSON.stringify((await (await fetch(`${base}/api/needs?${q}`, { headers: me })).json()).filter((n) => n.id === id));
+  assert.ok(!(await seen('merges=0')).includes('Type the notary login')); assert.ok((await seen('lead=1')).includes('Type the notary login'));
+  const pass = await api('/api/tasks', { op: 'needs', id, act: 'pass', n: 1 }, me); assert.equal(pass.status, 200, JSON.stringify(pass));
+  assert.ok((await seen('merges=0')).includes('Type the notary login'));
 });

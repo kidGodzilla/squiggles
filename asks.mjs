@@ -87,7 +87,7 @@ export function createAsks({ file, log, now = () => Date.now() }) {
     if (changed) save(s);
     return s;
   }
-  function file_({ by, cwd, cmd, why }) {
+  function file_({ by, cwd, cmd, why, lead = false, tried = '', asked = '' }) {
     if (!by) throw err('only a squiggle files asks', 403);
     cmd = typeof cmd === 'string' ? cmd : '';
     if (!cmd.trim()) throw err('ask run "<command>" "<why>": the command is empty');
@@ -96,11 +96,13 @@ export function createAsks({ file, log, now = () => Date.now() }) {
     if (!path.isAbsolute(String(cwd || '')) || !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw err(`cwd ${cwd} is not a folder`);
     const s = fresh();
     if (s.asks.filter((a) => a.by === by && a.status === 'pending').length >= MAX_PENDING) throw err(`${by} already has ${MAX_PENDING} pending asks: wait or withdraw one`, 429);
-    const a = { id: `a${++s.n}`, by, cwd, cmd, why: String(why || '').slice(0, MAX_WHY), real: fs.realpathSync(cwd), sha: askHash(cwd, cmd), status: 'pending', created: now(), expires: now() + DAY };
-    s.asks.push(a); save(s); note('filed', a, { cwd, cmd });
+    const a = { id: `a${++s.n}`, by, cwd, cmd, why: String(why || '').slice(0, MAX_WHY), real: fs.realpathSync(cwd), sha: askHash(cwd, cmd), status: 'pending', created: now(), expires: now() + DAY,
+      ...(lead && { lead: 'pending', tried: String(tried).slice(0, MAX_WHY), asked: String(asked).slice(0, MAX_WHY) }) };
+    s.asks.push(a); save(s); note('filed', a, { cwd, cmd, ...(lead && { lead: 'pending' }) });
     return a;
   }
-  const list = ({ all = false } = {}) => fresh().asks.filter((a) => all || a.status === 'pending');
+  // The owner's list holds only what the lead passed; lead: true is the lead's own pile. An ask with no lead mark never needed one.
+  const list = ({ all = false, lead = false } = {}) => fresh().asks.filter((a) => all || (a.status === 'pending' && (a.lead === 'pending') === lead));
   const get = (id) => { const a = fresh().asks.find((x) => x.id === id); if (!a) throw err(`no ask ${id}`, 404); return a; };
   // The owner denies any pending ask; a squiggle withdraws only its own. Final either way.
   function deny(id, { by = '', owner = false, note: why = '' } = {}) {
@@ -112,11 +114,32 @@ export function createAsks({ file, log, now = () => Date.now() }) {
     save(s); note(a.status, a, { who: owner ? 'owner' : by, ...(a.note ? { note: a.note } : {}) });
     return a;
   }
+  // The lead's check before the owner sees it. The server has already settled that `who` is the lead or the owner.
+  function withLead(id) {
+    const s = fresh(), a = s.asks.find((x) => x.id === id);
+    if (!a) throw err(`no ask ${id}`, 404);
+    if (a.status !== 'pending') throw err(`${id} is ${a.status}`, 409);
+    if (a.lead !== 'pending') throw err(`${id} is already with the owner`, 409);
+    return { s, a };
+  }
+  function pass(id, who) {
+    const { s, a } = withLead(id);
+    Object.assign(a, { lead: 'passed', passedBy: who, passed: now(), expires: now() + DAY });
+    save(s); note('passed', a, { who });
+    return a;
+  }
+  function back(id, who, why) {
+    const { s, a } = withLead(id);
+    Object.assign(a, { status: 'returned', ended: now(), note: String(why).slice(0, MAX_WHY) });
+    save(s); note('returned', a, { who, note: a.note });
+    return a;
+  }
   // pending -> running, once, only for the bytes the owner saw. The runner calls this after its own auth checks.
   function claim(id, sha, who) {
     const s = fresh(), a = s.asks.find((x) => x.id === id);
     if (!a) throw err(`no ask ${id}`, 404);
     if (a.status !== 'pending') throw err(`${id} is ${a.status}`, 409);
+    if (a.lead === 'pending') throw err(`${id} is still with the lead`, 409);
     if (typeof sha !== 'string' || sha !== askHash(a.cwd, a.cmd) || sha !== a.sha) throw err(`${id} changed since the page showed it: reload and check it again`, 409);
     // The folder is pinned as resolved at filing: a symlink swapped since then would run the command somewhere else.
     if (a.real && realOf(a.cwd) !== a.real) throw err(`${id}'s folder ${a.cwd} no longer leads to ${a.real}: deny it and ask again`, 409);
@@ -142,5 +165,5 @@ export function createAsks({ file, log, now = () => Date.now() }) {
     if (hit.length) save(s);
     return hit;
   }
-  return { file: file_, list, get, deny, claim, finish, pid, interrupted };
+  return { file: file_, list, get, deny, pass, back, claim, finish, pid, interrupted };
 }

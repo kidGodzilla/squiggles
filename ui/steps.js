@@ -95,7 +95,8 @@ function openDetail(el, title, html, act) {
 const stepWho = (x) => x.who === 'owner' ? 'You' : x.who ? (S.sq?.[x.who]?.name || x.who) : 'Untagged';
 const stepHis = (x) => !x.who || x.who === 'owner';
 // A step of theirs whose line breaks the rule: its owner rewrites it first, so it shows no box and none of its text.
-const stepOpen = (x) => !x.done && !x.rewrite;
+// Nor do they see one the lead hasn't passed yet.
+const stepOpen = (x) => !x.done && !x.rewrite && x.lead !== 'pending';
 // Every open step reaches its owner: a squiggle's step asks that squiggle, the user's asks the task's owner who filed it.
 function stepTo(x, id) {
   const to = x.who && x.who !== 'owner' ? x.who : (B.tasks.find((t) => t.id === id) || B.merges.find((m) => m.id === id))?.owner;
@@ -122,6 +123,7 @@ function openStep(el, k, got) {
 // The steps around the Merge button (needs before, after): the box ticks, the line opens the modal.
 const mergeStep = (x, a, id, n) => {
   if (x.rewrite) { const to = stepTo(x, id); return `<div class="mstep theirs"><p class="mrewrite">${to ? `${esc(S.sq[to].name || to)} is` : 'Its owner is'} rewriting this step</p></div>`; }
+  if (!x.done && x.lead === 'pending') return `<div class="mstep theirs"><p class="mrewrite">${esc(Object.values(S.sq || {}).find((s) => s.lead)?.name || 'The lead')} is checking this step</p></div>`;
   const k = stepKey(id, a, n), line = plainLine(x.t);
   B.smore.set(k, { x, id, a, n, did: () => { tickMergeStep(a, id, { dataset: { n }, checked: true, step: x.t }); } });
   return `<div class="mstep ${x.done ? 'done' : ''} ${stepHis(x) ? '' : 'theirs'}"><label class="mtick"><input type="checkbox" data-a="${a}" data-n="${n}" ${x.done ? 'checked' : ''} aria-label="${x.done ? 'Not done' : 'Done'}: ${esc(line)}" title="${x.done ? 'Not done' : 'Mark done'}"></label>${plainRow(`${stepWho(x)}${x.done ? ', done' : stepHis(x) ? '' : ', waiting'}`, line, `data-more="${esc(k)}"`)}</div>`;

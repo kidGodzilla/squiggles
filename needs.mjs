@@ -24,6 +24,15 @@ export function lineGap(t) {
   return n > STEP_WORDS ? `it is ${n} words` : '';
 }
 export const toRewrite = (x) => (!x.done && hisStep(x) ? lineGap(x.t) : '');
+// The lead sees an ask or a step of the user's first, so Review holds only what nobody on the team can do.
+// Filing one says what was tried and which teammate was asked. What's missing, or ''. whoIs(word) gives a squiggle id or 'owner'.
+export function triedGap({ tried, asked, by, whoIs, user = 'the user' }, how) {
+  const words = (s) => String(s || '').trim().split(/\s+/).filter(Boolean).length;
+  const m = String(asked || '').trim().match(/^@?([\w-]+)\s*:\s*([\s\S]+)$/), who = m && whoIs(m[1]);
+  const gap = words(tried) < 3 ? 'say what you tried' : !who || who === 'owner' ? 'name the teammate you asked' : who === by ? 'ask a teammate, not yourself' : words(m[2]) < 2 ? `say what ${m[1]} answered` : '';
+  return gap && `the lead checks this before ${user} sees it: ${gap}. ${how} --tried "<what you tried>" --asked "<teammate>: <what they said>"`;
+}
+export const withLead = (x) => !x.done && hisStep(x) && x.lead === 'pending';
 export const lineRule = (list, id, n = '<n>', user = 'the user') => `Say it in one plain line of ${STEP_WORDS} words or fewer. A command: file it with ask run "<command>" "<why>", so ${user} gets a Run button. Click steps, links and values go in More: task ${list} ${id} more ${n} --file <path>`;
 // Old steps that break the rule: the owner hears at each wake, the user sees none of them (a finished task's before-merge steps are over).
 export function rewriteBrief(tasks, id, lead, user = 'the user') {
@@ -47,7 +56,7 @@ export function needsList({ asks = [], picks = [], merges = [], tasks = [], watc
   for (const p of picks) if (!p.status || p.status === 'open') out.push({ kind: 'pick', id: p.id, by: p.by, text: p.question, options: (p.options || []).map((o) => o.label), task: p.task, at: p.created });
   // A goal on hold stays silent.
   for (const t of tasks) if (t.status === 'waiting' && !holds.includes(t.goal)) for (const list of ['needs', 'after']) (t[list] || []).forEach((x, i) => {
-    if (!x.done && hisStep(x) && !lineGap(x.t)) out.push({ kind: 'step', id: t.id, by: t.owner, text: x.t, list, n: i + 1, ask: t.ask || t.title, ...(x.more && { more: x.more }), task: t.id });
+    if (!x.done && hisStep(x) && !withLead(x) && !lineGap(x.t)) out.push({ kind: 'step', id: t.id, by: t.owner, text: x.t, list, n: i + 1, ask: t.ask || t.title, ...(x.more && { more: x.more }), task: t.id });
   });
   for (const m of merges) {
     if (m.error || !m.shipped?.length || (m.needs || []).some((x) => !x.done) || m.conflicts?.length) continue;
@@ -55,6 +64,18 @@ export function needsList({ asks = [], picks = [], merges = [], tasks = [], watc
   }
   return out;
 }
+// What waits on the lead's pass: asks, then steps (a finished task's before-merge steps are over).
+export function leadList({ asks = [], tasks = [], holds = [] } = {}) {
+  const out = asks.map((a) => ({ kind: 'ask', id: a.id, by: a.by, text: a.why, cmd: a.cmd, cwd: a.cwd, tried: a.tried, asked: a.asked, at: a.created }));
+  for (const t of tasks) if (!holds.includes(t.goal)) for (const list of t.status === 'done' ? ['after'] : ['needs', 'after']) (t[list] || []).forEach((x, i) => {
+    if (withLead(x)) out.push({ kind: 'step', id: t.id, list, n: i + 1, by: x.by || t.owner, text: x.t, for: t.title, status: t.status, ...(x.more && { more: x.more }), tried: x.tried, asked: x.asked });
+  });
+  return out;
+}
+export const describeLead = (l) => l.map((x) => {
+  const at = (act) => (x.kind === 'ask' ? `ask ${act} ${x.id}` : `task ${x.list} ${x.id} ${act} ${x.n}`);
+  return `${x.kind === 'ask' ? 'Run ' : 'Step'}  ${x.id}  ${x.by}  ${x.text}${x.cmd ? `\n    cwd ${x.cwd}\n    ${JSON.stringify(x.cmd)}` : ''}${x.for ? `\n    for: ${ONE(x.for)} (${x.status})` : ''}${x.more ? `\n    more: ${x.more.replace(/\n/g, '\n      ')}` : ''}\n    tried: ${x.tried || 'not said'}\n    asked: ${x.asked || 'not said'}\n    ${at('pass')}  or  ${at('back')} "<who>: <what to do>"`;
+}).join('\n');
 const WORD = { alert: 'Alert', ask: 'Run', watch: 'Watch', pick: 'Pick', merge: 'Merge' };
 const stepLine = (n) => `Step  ${n.id}  ${n.by}  ${n.text}\n  for: ${ONE(n.ask, 300)}${n.more ? `\n  full steps:\n${n.more.replace(/^/gm, '    ')}` : ''}\n  when done: task ${n.list} ${n.id} done ${n.n}`;
 export const describeNeeds = (l) => l.length

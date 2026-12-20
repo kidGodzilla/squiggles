@@ -5,7 +5,9 @@ import { callWithUnlock } from './unlock.mjs';
 import { createRequire } from 'node:module';
 import { macHelper } from '../mac-helper.mjs';
 const base = `http://127.0.0.1:${loadConfig().port}/api`;
-const steps = (l, w) => (l || []).map((x, i) => `\n    ${w} ${i + 1} (${x.who || 'untagged'}${x.done ? ', done' : x.who && x.who !== 'owner' ? ', waiting' : ''}${x.rewrite ? `, the owner can't see it: ${x.rewrite}` : ''}): ${x.t}${x.more ? `\n      more: ${x.more.replace(/\n/g, '\n      ')}` : ''}`).join('');
+// --tried and --asked: what a squiggle says when it files an ask or a step of the owner's. Cut out of the arguments, so they may stand anywhere.
+const takeFlag = (l, f) => { const i = l.indexOf(f); return i < 0 ? undefined : l.splice(i, 2)[1] ?? ''; };
+const steps = (l, w) => (l || []).map((x, i) => `\n    ${w} ${i + 1} (${x.who || 'untagged'}${x.done ? ', done' : x.who && x.who !== 'owner' ? ', waiting' : ''}${x.rewrite ? `, the owner can't see it: ${x.rewrite}` : ''}${x.lead === 'pending' ? ', with the lead' : ''}): ${x.t}${x.more ? `\n      more: ${x.more.replace(/\n/g, '\n      ')}` : ''}`).join('');
 // Merges whose main isn't on GitHub.
 const uploadLines = async () => (await call('/uploads')).map((u) => `${u.repo} ${u.base}  ${u.status === 'failed' ? `merged here, NOT ON GITHUB: ${u.why}. Retry: merge upload ${u.repo}` : 'uploading to GitHub'}`).join('\n');
 // Merged tasks whose after-merge steps aren't all ticked, each with its owner.
@@ -16,7 +18,7 @@ const afterMerge = async () => {
 const [cmd, ...a] = process.argv.slice(2);
 
 // Your terminal unlocks squiggle settings, charters, hiring, stopping, clearing and removing, quitting, deleting shared files and sharing; merges stay browser-only.
-const UNLOCKS = /^\/(squiggles(\/[^/]+\/(update|stop|clear|remove))?|files|quit|slots|share|watches|humans|room|peers|push|tasks)$/;
+const UNLOCKS = /^\/(squiggles(\/[^/]+\/(update|stop|clear|remove))?|files|quit|slots|share|watches|humans|room|peers|push|asks|tasks)$/;
 // A local picture as the data URL the room takes (tell and post --image).
 const imageUrl = async (img) => {
   const { readFileSync } = await import('node:fs'), { resolve, extname, basename } = await import('node:path');
@@ -194,10 +196,12 @@ const cmds = {
   // Running is the owner's Run button only: no CLI run.
   asks: async () => {
     const l = await call(`/asks${a[0] === 'all' ? '?all=1' : ''}`);
-    return l.map((x) => `${x.id}  ${x.status}  ${x.by}  ${x.why || ''}\n    cwd ${x.cwd}\n    ${JSON.stringify(x.cmd)}`).join('\n') || (a[0] === 'all' ? 'no asks' : 'no pending asks');
+    if (a[0] !== 'all') l.push(...await call('/asks?lead=1'));
+    return l.map((x) => `${x.id}  ${x.status}${x.status === 'pending' && x.lead === 'pending' ? ', with the lead' : ''}  ${x.by}  ${x.why || ''}${x.status === 'returned' ? `\n    sent back: ${x.note}` : ''}\n    cwd ${x.cwd}\n    ${JSON.stringify(x.cmd)}`).join('\n') || (a[0] === 'all' ? 'no asks' : 'no pending asks');
   },
   // Needs you: asks, picks, steps and shipped merges waiting on the user; the phone's Lead chat shows the same list.
-  needs: async () => (await import('../needs.mjs')).describeNeeds(await call('/needs')),
+  // needs lead: what waits on the lead's pass before the owner sees it.
+  needs: async () => { const m = await import('../needs.mjs'); return a[0] === 'lead' ? m.describeLead(await call('/needs?lead=1')) || 'nothing waits on the lead' : m.describeNeeds(await call('/needs')); },
   // Waits: waits [all|<id>] | wait add "<what>" --file <path>|--pid <pid> [--host <user@host>] [--every 2m] [--for 4h] [--task <id>] | wait add "<what>" --task <id> --until todo|doing|waiting|blocked|review|done [--for 3d] | wait drop <id>.
   waits: async () => {
     const one = a[0] && a[0] !== 'all', l = one ? [await call(`/waits?all=1`).then((x) => x.find((w) => w.id === a[0]) || Promise.reject(new Error(`no wait ${a[0]}`)))] : await call(`/waits${a[0] === 'all' ? '?all=1' : ''}`);
@@ -247,12 +251,16 @@ const cmds = {
     const r = await call('/picks', { op: 'pick', id: op, option: rest.join(' ') }); return `${r.id}: ${r.answer}. ${r.by} is told.`;
   },
   ask: async () => {
+    const tried = a[0] === 'run' ? takeFlag(a, '--tried') : undefined, asked = a[0] === 'run' ? takeFlag(a, '--asked') : undefined;
     const [op, x, ...rest] = a;
-    if (op === 'run') { const r = await call('/asks', { op: 'file', cmd: x, why: rest.join(' '), cwd: process.cwd() }); return `${r.id} filed: the owner sees it and runs or denies it. You hear the result.`; }
+    if (op === 'run') { const r = await call('/asks', { op: 'file', cmd: x, why: rest.join(' '), cwd: process.cwd(), tried, asked }); return r.lead === 'pending' ? `${r.id} filed with the lead, who passes it to the owner or sends it back. You hear either way.` : `${r.id} filed: the owner sees it and runs or denies it. You hear the result.`; }
+    // The lead's check.
+    if (op === 'pass') { const r = await call('/asks', { op, id: x }); return `${r.id} passed, the owner sees it now:\n$ ${r.cmd}`; }
+    if (op === 'back') { const r = await call('/asks', { op, id: x, note: rest.join(' ') }); return `${r.id} sent back, ${r.by} is told`; }
     if (op === 'show') { const r = await call(`/asks/${encodeURIComponent(x || '')}`); return `${r.id} ${r.status} by ${r.by}\ncwd: ${r.cwd}\n${r.cmd}${r.out != null ? `\n--- exit ${r.exit}, ${Math.round(r.ms / 1000)}s\n${r.out}` : ''}`; }
     if (op === 'deny') { const r = await call('/asks', { op: 'deny', id: x, note: rest.join(' ') || undefined }); return `${r.id} ${r.status}`; }
     if (op === 'exec' || op === 'approve') throw new Error('only the owner runs an ask, with Run on the page');
-    throw new Error('ask run "<command>" "<why>" | ask show <id> | ask deny <id> ["note"]');
+    throw new Error('ask run "<command>" "<why>" --tried "<what you tried>" --asked "<teammate>: <what they said>" | ask pass <id> | ask back <id> "<who>: <what to do>" | ask show <id> | ask deny <id> ["note"]');
   },
   // Suggestions: suggest "<one line>" [evidence path/url] files one for the lead; similar titles dedupe.
   suggest: async () => {
@@ -279,6 +287,7 @@ const cmds = {
   // task after <id> add "<owner>: <what they must do after merging>" | done|undo|drop <n> | tag <n> <owner> | clear |
   // task add <title> [goal] [owner] [--asked <who>] [--alert serious|normal] | task split <id> <subtask>... | task claim <id> [owner] | task release <id> | task edit <id> split true|false | task edit <id> parent <id> | task move <id> <todo|doing|waiting|blocked|done> [note] | task move <id> review [repo:]<branch> [note] | task edit <id> branch [repo:]<branch> | task confirm <id> | task ship <id> [note] | task edit <id> <field> <value> | task drop <id>
   task: () => {
+    const stepOp = [a[0], a[0] === 'edit' && a[2]].some((w) => w === 'needs' || w === 'after'), tried = stepOp ? takeFlag(a, '--tried') : undefined, askedOf = stepOp ? takeFlag(a, '--asked') : undefined;
     const [op, x, y, z] = a;
     if (op === 'add') { const i = a.indexOf('--asked'), asked = i > 0 ? a.splice(i, 2)[1] || 'owner' : undefined, j = a.indexOf('--alert'), alert = j > 0 ? a.splice(j, 2)[1] : undefined; if (alert && !['serious', 'normal'].includes(alert)) throw new Error('--alert is serious or normal'); const [, t, g, o] = a; return call('/tasks', { op, title: t, goal: g, owner: o, by: process.env.AGENTS_ID, asked, alert }); }
     // --ask "<plain words>": what the user reads cold on the Review tab; required to put a squiggle's branch in review.
@@ -291,9 +300,11 @@ const cmds = {
     if (op === 'base') return call('/tasks', { op, id: x, branch: y || 'auto' }).then((t) => `${t.id} merges into ${t.base || 'the default branch'}`);
     if (op === 'worktree') return call('/tasks', { op, id: x, ...(y ? { repo: y } : {}) }).then((t) => `${t.created ? 'created' : 'already there'}: ${t.path} on ${t.branch}`);
     // task needs|after <id> edit <n> "<new line>": its owner, More and place stay.
-    if ((op === 'needs' || op === 'after') && y === 'edit') return call('/tasks', { op, id: x, act: 'edit', n: z, text: a[4] ?? '' });
+    if ((op === 'needs' || op === 'after') && y === 'edit') return call('/tasks', { op, id: x, act: 'edit', n: z, text: a[4] ?? '', tried, askedOf });
     if ((op === 'needs' || op === 'after') && y === 'more') { const text = a[4] === '--file' ? createRequire(import.meta.url)('node:fs').readFileSync(a[5], 'utf8') : a[4] ?? ''; return call('/tasks', { op, id: x, act: 'more', n: z, text }).then((t) => t?.error ? t : `${x} ${op} ${z}: ${t?.[op]?.[Number(z) - 1]?.more ? 'full steps stored' : 'full steps cleared'}`); }
-    if (op === 'needs' || op === 'after' || (op === 'edit' && (y === 'needs' || y === 'after'))) { const [list, act, v] = op === 'edit' ? [y, z, a[4]] : [op, y, z]; return call('/tasks', { op: list, id: x, act, ...(/^\d+$/.test(v || '') ? { n: v } : { text: v }), ...(act === 'tag' ? { who: op === 'edit' ? a[5] : a[4] } : {}) }); }
+    // task needs|after <id> pass <n> | back <n> "<squiggle>: <what to do>": the lead's check of a step for the owner.
+    if ((op === 'needs' || op === 'after') && (y === 'pass' || y === 'back')) return call('/tasks', { op, id: x, act: y, n: z, text: a[4] }).then((t) => { const s = t[op][Number(z) - 1]; return y === 'pass' ? `passed, the owner sees it now: ${s.t}${s.more ? `\nmore: ${s.more}` : ''}` : `sent back to ${s.who}: ${s.t}`; });
+    if (op === 'needs' || op === 'after' || (op === 'edit' && (y === 'needs' || y === 'after'))) { const [list, act, v] = op === 'edit' ? [y, z, a[4]] : [op, y, z]; return call('/tasks', { op: list, id: x, act, ...(/^\d+$/.test(v || '') ? { n: v } : { text: v }), ...(act === 'tag' ? { who: op === 'edit' ? a[5] : a[4] } : {}), tried, askedOf }); }
     // task ship <id> [note]: a guardian's sign-off, pinned to the commit under review.
     if (op === 'ship') return call('/tasks', { op, id: x, note: y, by: process.env.AGENTS_ID }).then((t) => `${t.id} shipped at ${t.shipped.at(-1).sha.slice(0, 7)}`);
     if (op === 'edit') return call('/tasks', { op, id: x, [y]: z ?? '' });
@@ -623,7 +634,10 @@ if (!cmds[cmd]) {
     'burn [on|off]',
     'uploads [on|off]',
     'asks [all]',
-    'ask run "<cmd>" "<why>"',
+    'ask run "<cmd>" "<why>" --tried "<what you tried>" --asked "<teammate>: <what they said>"',
+    'needs lead',
+    'ask pass <id>',
+    'ask back <id> "<who>: <what to do>"',
     'ask show <id>',
     'ask deny <id> ["note"]',
     'waits [all|<id>]',
@@ -669,6 +683,8 @@ if (!cmds[cmd]) {
     'task needs <id> add "<owner>: <text>"|done|undo|drop <n>|tag <n> <owner>|clear',
     'task after <id> add "<owner>: <text>"|done|undo|drop <n>|tag <n> <owner>|clear',
     'task needs|after <id> edit <n> "<new line>"',
+    'task needs|after <id> add "Owner: <text>" --tried "<what you tried>" --asked "<teammate>: <what they said>"',
+    'task needs|after <id> pass <n>|back <n> "<squiggle>: <what to do>"',
     'task needs|after <id> more <n> "<full steps>"|--file <path>',
     'task move <id> review [repo:]<branch> ["<test result>"] --ask "<plain words>"',
     'meetings [days] [from YYYY-MM-DD]',

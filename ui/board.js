@@ -72,7 +72,7 @@ async function loadBoard() {
   if (B.seen) for (const t of B.tasks) if (!before.has(t.id) && b.changed) B.fresh.add(t.id);
   B.seen = true;
   renderGoals(); renderTasks(); B.fresh.clear(); linkAll();
-  if (B.view === 'team') { renderTeam(); loadHumans(); loadCost(); loadUsage(); loadWatches(); }
+  if (B.view === 'team') { renderTeam(); loadHumans(); loadCost(); loadUsage(); loadWatches(); loadLeadq(); }
   if (B.view === 'calendar') loadCal();
   if (B.view === 'merge') loadMerges();
   if (B.view === 'tasks') loadStuck();
@@ -665,7 +665,7 @@ function renderTeam() {
         ${dd('runs', 'Runs', `${s.wakes ? `Wakes ${s.wakes}` : cadence(s.every)}, ${modelName(s.model)}${s.permissionMode && s.permissionMode !== 'auto' ? `, ${s.permissionMode}` : ''}`)}
         ${B.cost[s.id] ? dd('spend', 'Spend', spend(B.cost[s.id])) : ''}
         <dt data-k="cwd">Works in</dt><dd data-k="cwd" title="${esc(s.cwd || '~')}"><code>${esc(s.cwd || '~')}</code></dd></dl>
-      ${watchRows(s.id)}
+      ${leadRows(s.id)}${watchRows(s.id)}
       <div class="acts"><button data-a="one">1:1</button><button data-a="chat">Chat</button><button data-a="wake">Wake</button><button data-a="meet">Meet</button><button data-a="edit">Settings</button></div>
     </div>`;
   }).join('') || '<div class="empty">Nobody matches.</div>';
@@ -677,6 +677,18 @@ const WATCH_STATE = { pending: 'Waiting for your approval', on: 'On', failing: '
 function watchRows(id) {
   const l = B.watches[id]; if (!l?.length) return '';
   return `<div class="tmw"><h5>Watches</h5>${l.map((w) => `<div class="tmwr${w.state === 'pending' ? ' pend' : ''}"><div>${w.state === 'pending' ? watchBody(w) : `<code title="${esc(w.cmd)}">${esc(w.cmd)}</code>`}<small>${esc(WATCH_STATE[w.state] || w.state)}, every ${Math.round(w.every / 6e4)} min${w.timeout ? `, up to ${Math.round(w.timeout / 6e4) || 1} min a run` : ''}${w.added ? ', wakes on new lines only' : ''}${w.lastRun ? `, ran ${esc(when(w.lastRun))}` : ''}${w.why ? `. ${esc(w.why)}` : ''}</small>${w.ignore && w.state !== 'pending' ? `<small>Ignoring <code>/${esc(w.ignore)}/</code></small>` : ''}${w.runsFor ? `<small>Runs for ${esc(w.runsFor)}: output reaches a non-Claude model</small>` : ''}</div>${w.state === 'pending' && !offHost() ? `<button data-a="wapprove" data-w="${esc(w.id)}" data-h="${esc(w.hash || '')}" title="Run this exact command on its schedule. Nothing else checks that it only reads: read it first.">Approve</button>` : ''}<button data-a="wdrop" data-w="${esc(w.id)}" title="Drop this watch">Drop</button></div>`).join('')}</div>`;
+}
+// What the lead checks before the owner sees it: asks to run and their steps. CLI: needs lead; ask pass|back; task needs|after <id> pass|back <n>.
+B.leadq = [];
+async function loadLeadq() { const r = await api('/needs?lead=1').catch(() => null); if (Array.isArray(r)) { const was = JSON.stringify(B.leadq); B.leadq = r; if (B.view === 'team' && was !== JSON.stringify(r)) renderTeam(); } }
+function leadRows(id) {
+  if (!B.leadq.length || !S.sq[id]?.lead) return '';
+  return `<div class="tmw"><h5>Waiting for ${esc(S.sq[id].name)}'s check</h5>${B.leadq.map((x, i) => `<div class="tmwr pend"><div><p>${esc(x.text)}</p>${x.cmd ? `<code class="full">${esc(x.cmd)}</code><small>in ${esc(x.cwd)}</small>` : ''}${x.more ? `<p class="full">${esc(x.more)}</p>` : ''}<small>${x.kind === 'ask' ? 'Command' : 'Step'} from ${esc(S.sq[x.by]?.name || x.by || 'someone')}${x.for ? ` for ${esc(x.for)}` : ''}</small><small>Tried: ${esc(x.tried || 'not said')}</small><small>Asked: ${esc(x.asked || 'not said')}</small></div><button class="chip" type="button" data-a="lpass" data-i="${i}">Pass to me</button><button class="chip" type="button" data-a="lback" data-i="${i}">Send back</button></div>`).join('')}</div>`;
+}
+async function leadCheck(x, act) {
+  const note = act === 'back' ? prompt('Who should do it, and what? Like "Remy: run it on the server"') : undefined; if (act === 'back' && !note) return;
+  const r = await unlocked(() => (x.kind === 'ask' ? api('/asks', { op: act, id: x.id, note }) : api('/tasks', { op: x.list, id: x.id, act, n: x.n, step: x.text, text: note })), 'Unlock to check it'); if (r === null) return;
+  if (!r?.error) loadLeadq(); toast(r?.error || (act === 'pass' ? `Passed ${x.id}` : `Sent back ${x.id}`));
 }
 // People: the humans who use the room (humans.json). The owner first; click one to edit. CLI: humans, human add|edit|remove.
 B.humans = [];
@@ -737,6 +749,7 @@ $('#teamList').onclick = async (e) => {
   if (a === 'chat') return openChat(id);
   if (a === 'edit') return openSheet(id);
   if (a === 'meet') return meetNowPop(e.target, id);
+  if (a === 'lpass' || a === 'lback') return leadCheck(B.leadq[e.target.dataset.i], a.slice(1));
   if (a === 'wapprove') { const { w, h } = e.target.dataset; const r = await unlocked(() => api('/watches', { op: 'approve', id: w, hash: h }), 'Unlock to approve'); if (r === null) return; if (!r?.error) loadWatches(); return toast(r?.error || `Approved ${w}`); }
   if (a === 'wdrop') { const w = e.target.dataset.w; if (!confirm(`Drop watch ${w}?`)) return; const r = await unlocked(() => api('/watches', { op: 'drop', id: w }), 'Unlock to drop'); if (r === null) return; if (!r?.error) loadWatches(); return toast(r?.error || `Dropped ${w}`); }
   if (a === 'wake') { const r = await api(`/squiggles/${id}/wake`, { why: 'Asked from the room' }); return toast(r?.error || `Woke ${S.sq[id].name}`); }
@@ -951,7 +964,7 @@ function setView(v, who, nav) {
   if (nav !== 'none' && location.search !== q) history[nav === 'replace' ? 'replaceState' : 'pushState'](null, '', location.pathname + q);
   if (v === 'room' || office) layout(); else boardSoon();
   if (v === 'merge') { loadMerges(); loadUploads(); }
-  if (v === 'team') { renderTeam(); loadHumans(); loadCost(); loadUsage(); loadWatches(); }
+  if (v === 'team') { renderTeam(); loadHumans(); loadCost(); loadUsage(); loadWatches(); loadLeadq(); }
   if (v === 'calendar') loadCal();
   if (v === 'chat') chatShow();
   if (v === 'goals') loadLoad();

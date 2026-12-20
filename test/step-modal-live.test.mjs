@@ -25,7 +25,7 @@ before(async () => {
   fs.writeFileSync(path.join(sq, 'charter.md'), 'Test.\n'); fs.writeFileSync(path.join(sq, 'journal.md'), '');
   const today = new Date().toISOString().slice(0, 10);
   fs.writeFileSync(path.join(DATA, 'goals.json'), JSON.stringify({ active: [{ id: 'site', title: 'Website', owner: 'boss', last_confirmed: today }], hold: [], todo: [], done: [] }));
-  fs.writeFileSync(path.join(DATA, 'tasks.json'), JSON.stringify({ last: 1, tasks: [{ id: 't1', title: 'Sign the app', status: 'waiting', created: today, confirmed: today, goal: 'site', owner: 'boss', by: 'boss', note: 'Waiting on the owner.', after: [{ t: 'Sign in once, 5 minutes', who: 'owner', more: LONG }] }] }));
+  fs.writeFileSync(path.join(DATA, 'tasks.json'), JSON.stringify({ last: 1, tasks: [{ id: 't1', title: 'Sign the app', status: 'waiting', created: today, confirmed: today, goal: 'site', owner: 'boss', by: 'boss', note: 'Waiting on the owner.', after: [{ t: 'Sign in once, 5 minutes', who: 'owner', lead: 'passed', more: LONG }] }, { id: 't2', title: 'Store the key', status: 'waiting', created: today, confirmed: today, goal: 'site', owner: 'boss', by: 'boss', needs: [{ t: 'Press the unseen button', who: 'owner', lead: 'pending', tried: 'ran it twice', asked: 'Remy: not mine', more: LONG }] }] }));
   const [port, cport] = [await freePort(), await freePort()]; assert.notEqual(port, 4317); base = `http://127.0.0.1:${port}`;
   procs.push(spawn(process.execPath, ['server.mjs'], { cwd: APP, stdio: 'ignore', env: { ...process.env, HOME: room, SQUIGGLES_HOME: DATA, PORT: String(port), TAILSCALE_BIN: path.join(BIN, 'tailscale'), PATH: `${BIN}:${process.env.PATH}` } }));
   procs.push(spawn(CHROME, ['--headless=new', '--use-mock-keychain', `--remote-debugging-port=${cport}`, `--user-data-dir=${path.join(room, 'chrome')}`, '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' }));
@@ -87,3 +87,23 @@ for (const [w, h] of [[390, 844], [1440, 900]]) {
     if (process.env.SHOTS) { const { result } = await cdp('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(process.env.SHOTS, `step-${w}.png`), Buffer.from(result.data, 'base64')); }
   });
 }
+
+// What the lead checks first. On the lead's card in Team, not in Review, until passed.
+for (const [w, h] of [[390, 844], [1440, 900]]) {
+  test(`${w} px: an unpassed step waits in the lead's queue and Review never shows it`, { skip, timeout: 60e3 }, async () => {
+    await review(w, h); assert.equal(await ev("document.querySelector('#board, main, body').innerText.includes('Press the unseen button')"), false);
+    await ev("setView('team'); true");
+    const q = await until('queue', () => ev(`(() => { const b = [...document.querySelectorAll('[data-a=lpass], [data-a=lback]')]; if (b.length < 2) return null; b[0].scrollIntoView({ block: 'center' }); const row = b[0].closest('.tmwr'); return { text: row.innerText, wide: document.documentElement.scrollWidth - innerWidth, sizes: b.map((x) => { const r = x.getBoundingClientRect(); return [x.innerText, Math.round(r.width), Math.round(r.height), r.left >= 0 && r.right <= innerWidth]; }) }; })()`));
+    for (const t of ['Press the unseen button', 'for Store the key', 'Tried: ran it twice', 'Asked: Remy: not mine', 'Press the button for part 59']) assert.ok(q.text.includes(t), `${t} in ${q.text.slice(0, 300)}`);
+    assert.ok(q.wide <= 0, 'nothing runs off the side'); for (const [t, bw, bh, on] of q.sizes) { assert.ok(on, `${t} on screen`); if (w < 760) assert.ok(bw >= 44 && bh >= 44, `${t} is ${bw}x${bh}`); }
+    if (process.env.SHOT) { const { result } = await cdp('Page.captureScreenshot', {}); fs.writeFileSync(`${process.env.SHOT}-${w}.png`, Buffer.from(result.data, 'base64')); }
+  });
+}
+test('Pass to me, pressed on the page, puts the step in Review', { skip, timeout: 60e3 }, async () => {
+  assert.equal(await ev("fetch('/api/passcode', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'set', code: 'demo-code-not-real' }) }).then((r) => r.status)"), 200);
+  const locked = await fetch(`${base}/api/tasks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'needs', id: 't2', act: 'pass', n: 1 }) }), no = await locked.json();
+  assert.equal(locked.status, 401); assert.equal(no.unlock, true, 'the page asks for the passcode');
+  await ev("setView('team'); true"); await until('button', () => ev("!!document.querySelector('[data-a=lpass]')"));
+  await ev("document.querySelector('[data-a=lpass]').click(); true"); await until('queue empty', () => ev("!document.querySelector('[data-a=lpass]')"));
+  assert.ok((await (await fetch(`${base}/api/needs?merges=0`)).json()).some((x) => x.text === 'Press the unseen button'));
+});

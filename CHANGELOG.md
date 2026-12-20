@@ -229,6 +229,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - The private-data fence refuses a script fed in by xargs (`xargs sh`, `xargs -I{} sh -c '{} box'`), reads xargs flags clustered ahead of the mark (`-0I{}`), and stays fast on a long run of `function` words, so a slow check can't fail open.
 
 ### Changed
+- Commands and steps a squiggle files for you go past the lead first, so Review shows only what needs you. The squiggle says what it tried and which teammate it asked (`--tried`, `--asked`). The lead passes it on or sends it back with who should do it (`needs lead`, `ask pass|back`, `task needs|after <id> pass|back <n>`); you can do the same in Settings, Team. Your open steps from before this wait for the lead's check too. A room with no lead works as before.
 - Review: your steps and command asks are one plain line each; tap it for the full text with Copy on every command, Ask, Walk through it and Done or Run. Merge tab steps open the same way.
 - Your steps must read as one plain line of 15 words at most: no commands, links, hashes or file names. Commands go to `ask run`, the rest behind More. Older steps that break this leave Review until their owner rewrites them; the owner hears about it each wake, and the task can't go to review before then.
 - The room opens fast over a slow link: each view's first load is under 300 KB, where a busy room took several MB. Page files go out compressed, the board sends only what changed, and older history and the larger avatar packs load when you reach them.

@@ -26,7 +26,7 @@ import { pinsLine } from './pins.mjs';
 import { createAsks, runAsk } from './asks.mjs';
 import { maskText, maskCut, maskEvent } from './secrets.mjs';
 import { createPicks } from './picks.mjs';
-import { needsList, alertWake, stepDone, rewriteBrief } from './needs.mjs';
+import { needsList, alertWake, stepDone, rewriteBrief, triedGap, leadList } from './needs.mjs';
 import { stuckList, stuckBrief } from './stuck.mjs';
 import { createAttach, isImage } from './attach.mjs';
 import { reportHoldMs, reportsText, reportLines, away } from './focus.mjs';
@@ -214,13 +214,25 @@ async function mergeAndUpload(id, by, gated) {
   try { const r = await board.merge(id, by); return { ...r, uploading: up(r.merged?.length ? r.merged : [r]) }; } // already on main: that main still goes up
   catch (e) { up(e.merged || []); throw e; }
 }
-const board = createBoard(DATA, boardChanged, { userName: CONFIG.userName, onConflict: ({ id, owner, title, note }) => { // the owner hears at once (a wake, or a message if it's mid-turn)
+// What only the owner does goes past the lead first: asks to run and their steps. The caller is this server's own finding, never the body's.
+const leadNow = () => listSquiggles().find((x) => x.lead)?.id || '';
+const squiggleNamed = (w, namesOnly) => { // a squiggle, or the user ('owner', 'me' or their name)
+  const k = String(w || '').toLowerCase(); if (['owner', 'me', 'user', String(CONFIG.userName || '').toLowerCase()].includes(k)) return 'owner';
+  return listSquiggles().find((x) => (!namesOnly && x.id === k) || String(x.name || '').toLowerCase() === k)?.id || null;
+};
+// free: the lead, the owner's unlocked page, or anyone outside a squiggle while the room has no passcode.
+const leadGate = async (req) => {
+  const by = await callerSquiggle(req), lead = leadNow();
+  if (by) return { by, free: by === lead || !lead };
+  if (!roomCfg().passcode?.hash) return { by, free: true };
+  try { return { by, free: !!pass.session(req) }; } catch { return { by, free: false }; }
+};
+const tellLead = (by, kind, text) => { inbox.push(`[${loadSquiggle(by)?.name || by || 'Someone'} · ${kind}] ${text}`); flushInbox(); };
+const tellSquiggle = (id, text) => { const s = id && loadSquiggle(id); if (s && !s.paused) try { send(id, text, 'harness'); } catch (e) { console.error('tell', id, e.message); } };
+const board = createBoard(DATA, boardChanged, { leadFirst: () => !!leadNow(), userName: CONFIG.userName, onConflict: ({ id, owner, title, note }) => { // the owner hears at once (a wake, or a message if it's mid-turn)
   const s = owner && loadSquiggle(owner); if (!s || s.paused) return;
   send(owner, `The merge listing sent ${id} "${String(title).slice(0, 80)}" back to doing: ${note}. If you're idle, fix it now, journal it and end with a status line.`, 'harness');
-}, whoIs: (w, namesOnly) => { // a merge step's owner tag: a squiggle, or the user ('owner', 'me' or their name)
-  const k = String(w || '').toLowerCase(); if (['owner', 'me', 'user', String(CONFIG.userName || '').toLowerCase()].includes(k)) return 'owner';
-  const s = listSquiggles().find((x) => (!namesOnly && x.id === k) || String(x.name || '').toLowerCase() === k); return s?.id || null;
-}, onSteps: ({ id, title, list, who, untagged, steps }) => { // tagged steps go to their squiggle, not the user
+}, whoIs: squiggleNamed, onSteps: ({ id, title, list, who, untagged, steps }) => { // tagged steps go to their squiggle, not the user
   const s = loadSquiggle(who); if (!s || s.paused) return;
   const when = list === 'needs' ? `before ${USER} merges it` : 'now that it is merged', l = steps.map((x) => `${x.n}. ${x.t}`).join('\n');
   send(who, untagged
@@ -2069,7 +2081,15 @@ const server = http.createServer(async (req, res) => {
       const ask = bc && !bc.lead && { note: String(b.note), to: blockedTo(bc, b.note) };
       if (ask?.to) Object.assign(b, { status: 'waiting', note: `on ${loadSquiggle(ask.to).name}: ${ask.note}` });
       await board.warmBase(b);
-      const r = await board.taskOp(b);
+      delete b.gate; const stepOp = b.op === 'needs' || b.op === 'after';
+      if (stepOp) b.gate = await leadGate(req);
+      if (stepOp && ['pass', 'back'].includes(b.act) && !b.gate.free) return json(res, { error: `only the lead or ${USER} passes a step or sends it back`, ...(!b.gate.by && { unlock: true }) }, b.gate.by ? 403 : 401);
+      let r; try { r = await board.taskOp(b); } catch (e) { if (e.unlock) return json(res, { error: e.message, unlock: true }, e.code); throw e; }
+      if (stepOp) {
+        const n = b.act === 'add' ? r[b.op]?.length : Number(b.n), x = r[b.op]?.[n - 1], on = `${r.id} "${String(r.title).slice(0, 80)}"`;
+        if (['add', 'tag', 'edit', 'more'].includes(b.act) && x?.lead === 'pending') tellLead(b.gate.by, 'STEP FOR THE OWNER', `${on} ${b.op} ${n}: ${x.t}${x.more ? `\nmore: ${x.more}` : ''}\ntried: ${x.tried || 'not said'}\nasked: ${x.asked || 'not said'}\n${User} can't see it until you run: task ${b.op} ${r.id} pass ${n}. Or send it back: task ${b.op} ${r.id} back ${n} "<squiggle>: <what to do>"`);
+        if (b.act === 'back') for (const id of new Set([r.owner, x.who])) tellSquiggle(id, `The step for ${USER} on ${on} came back: ${id === x.who ? 'you do it' : `${loadSquiggle(x.who)?.name || x.who} does it`}. ${x.t}\nWhen done: task ${b.op} ${r.id} done ${n}. Journal it and end with a status line.`);
+      }
       if (ask?.to) askTeammate(bc, ask.to, ask.note, r);
       else if (ask && blockedNew(bc, 'lead', ask.note)) { inbox.push(`[${bc.name} · BLOCKED] ${r.id} ${r.title}: ${ask.note}`); flushInbox(); }
       // The user's step on a waiting task got done: its owner carries on now, not at its next scheduled wake.
@@ -2084,7 +2104,7 @@ const server = http.createServer(async (req, res) => {
     // Command approvals. The filer is the calling squiggle's process tree, never a body field. Deny: a squiggle withdraws
     // its own; anyone else's needs the owner's unlocked session. Run: never a squiggle, only pass.owner (this computer, live
     // cookie), id + the sha the page showed; the output (masked) goes back to the filer.
-    if (url.pathname === '/api/asks' && req.method === 'GET') return json(res, asks.list({ all: url.searchParams.get('all') === '1' }));
+    if (url.pathname === '/api/asks' && req.method === 'GET') return json(res, asks.list({ all: url.searchParams.get('all') === '1', lead: url.searchParams.get('lead') === '1' }));
     // Whether this browser may Run: the page shows Run only where the server would take it. The server still decides.
     if (url.pathname === '/api/asks/can' && req.method === 'GET') {
       try { pass.owner(req); return json(res, { run: true }); } catch (e) { return json(res, { run: false, local: e.code !== 403, why: e.message }); }
@@ -2096,13 +2116,26 @@ const server = http.createServer(async (req, res) => {
         if (b.op === 'file') {
           const s = who && loadSquiggle(who);
           if (who && !plainAsk(b.why)) return json(res, { error: `the why needs ${ASK_WORDS}+ plain words ${User} can read cold: what the command does and why you need it` }, 400);
-          const a = asks.file({ by: who, cwd: b.cwd ? path.resolve(home(String(b.cwd))) : home(s?.cwd || '~'), cmd: b.cmd, why: b.why });
+          const lead = !!who && !(await leadGate(req)).free;
+          const gap = lead && triedGap({ tried: b.tried, asked: b.asked, by: who, whoIs: squiggleNamed, user: USER }, 'ask run "<command>" "<why>"');
+          if (gap) return json(res, { error: gap }, 400);
+          const a = asks.file({ by: who, cwd: b.cwd ? path.resolve(home(String(b.cwd))) : home(s?.cwd || '~'), cmd: b.cmd, why: b.why, lead, tried: b.tried, asked: b.asked });
+          if (lead) tellLead(who, 'ASK FOR THE OWNER', `${a.id}: ${a.why}\ncwd ${a.cwd}\n$ ${a.cmd}\ntried: ${a.tried}\nasked: ${a.asked}\n${User} can't see it until you run: ask pass ${a.id}. Or send it back: ask back ${a.id} "<squiggle>: <what to do>"`);
           broadcast('*room', { k: 'room', action: 'asks' }); return json(res, a);
         }
         if (b.op === 'deny') {
           let owner = false;
           if (!who) { try { pass.session(req, "denying another squiggle's ask"); owner = true; } catch (e) { return json(res, { error: e.message, ...(e.unlock && { unlock: true }) }, e.code || 403); } }
           const a = asks.deny(String(b.id || ''), { by: who, owner, note: b.note }); broadcast('*room', { k: 'room', action: 'asks' }); return json(res, a);
+        }
+        if (b.op === 'pass' || b.op === 'back') {
+          const g = await leadGate(req);
+          if (!g.free) return json(res, { error: `only the lead or ${USER} passes an ask or sends it back`, ...(!who && { unlock: true }) }, who ? 403 : 401);
+          const id = String(b.id || ''), by = who || 'owner', to = String(b.note || '').trim().match(/^@?([\w-]+)\s*:\s*\S/), doer = to && squiggleNamed(to[1]);
+          if (b.op === 'back' && (!doer || doer === 'owner')) return json(res, { error: `say who should do it: ask back ${id} "<squiggle>: <what to do>"` }, 400);
+          const a = b.op === 'pass' ? asks.pass(id, by) : asks.back(id, by, b.note); broadcast('*room', { k: 'room', action: 'asks' });
+          if (b.op === 'back') tellSquiggle(a.by, `Your ask ${a.id} came back, ${USER} won't see it. ${a.note}\n$ ${a.cmd}\nCarry on that way, journal it and end with a status line.`);
+          return json(res, a);
         }
         if (b.op === 'run') {
           if (who) return json(res, { error: `only ${USER} runs an ask, with Run on the page` }, 403);
@@ -2115,7 +2148,7 @@ const server = http.createServer(async (req, res) => {
           }).catch((e) => console.error('ask run', a.id, e));
           return json(res, a);
         }
-        return json(res, { error: 'op must be file, deny or run' }, 400);
+        return json(res, { error: 'op must be file, pass, back, deny or run' }, 400);
       } catch (e) { return json(res, { error: e.message }, e.code || 400); }
     }
     // Picks: the asker is the calling squiggle's process tree. The owner (unlocked page) or the lead relaying their word
@@ -2155,6 +2188,7 @@ const server = http.createServer(async (req, res) => {
       } catch (e) { return json(res, { error: e.message }, e.code || 400); }
     }
     if (url.pathname === '/api/stuck' && req.method === 'GET') return json(res, stuckNow());
+    if (url.pathname === '/api/needs' && url.searchParams.get('lead') === '1' && req.method === 'GET') return json(res, leadList({ asks: asks.list({ lead: true }), tasks: board.view(), holds: (board.goals().hold || []).map((g) => g.id) }));
     if (url.pathname === '/api/needs' && req.method === 'GET') return json(res, needsList({ asks: asks.list({}), picks: picks.list({}), merges: url.searchParams.get('merges') === '0' ? [] : await board.merges().catch(() => []), tasks: board.view(), holds: (board.goals().hold || []).map((g) => g.id), watches: watches.list({}) }));
     if (url.pathname === '/api/picks' && req.method === 'GET') return json(res, picks.list({ all: url.searchParams.get('all') === '1', later: url.searchParams.get('later') === '1' }));
     if (url.pathname === '/api/picks' && req.method === 'POST') {
