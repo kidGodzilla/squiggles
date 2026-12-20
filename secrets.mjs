@@ -8,7 +8,7 @@ const PORT = /^\d{1,5}(?:[\\/,?#)\]};:.]|$)/;
 // A command's words up to a flag, on one line or continued with a backslash (the second form is that inside JSON).
 // Quoted words are taken whole, so a ; or | inside one doesn't end the command. A quote with no partner is one character.
 const WRAP = '\\\\\\r?\\n|\\\\{3}n';
-const ARGS = `(?:[^\\n|;&"']|"[^"\\n]{0,300}"|'[^'\\n]{0,300}'|"(?![^"\\n]{0,300}")|'(?![^'\\n]{0,300}')|\\\\\\r?\\n|&(?!&)){0,600}?(?:[ \\t]|${WRAP})`;
+const ARGS = `(?:[^\\n|;&"']|"[^"\\n]{0,4000}"|'[^'\\n]{0,4000}'|"(?![^"\\n]{0,4000}")|'(?![^'\\n]{0,4000}')|\\\\\\r?\\n|&(?!&)){0,600}?(?:[ \\t]|${WRAP})`;
 // A value given to a flag, whole when it's quoted. A $VARIABLE or <placeholder> isn't one.
 const VALUE = `((?<=")[^"\\\\\\n$<][^"\\\\\\n]*|(?<=')[^'\\\\\\n$<][^'\\\\\\n]*|(?<!["'])[^\\s"'\`\\\\$<][^\\s"'\`\\\\]*)()`;
 const GAP = `(?:[ \\t]|${WRAP}){0,9}\\\\?["']?`;

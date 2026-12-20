@@ -32,6 +32,8 @@ test('commands, headers and plain words that carry a secret', () => {
   // Quoted words holding ; or | before the flag, a quote inside a quoted password, a password in the environment mid-line.
   for (const t of [`curl -H "Content-Type: application/json; charset=utf-8" -u me:${PW} https://example.com`, `curl "https://example.com/?a=1|2" -u me:${PW}`, `curl -H 'a; b' --user "me:${PW}" https://example.com`,
     `curl -u 'me:a"${PW}' https://example.com`, `curl -u "me:it's${PW}" https://example.com`, `cd db && SSHPASS=${PW} sshpass -e ssh db`, `cd db && MYSQL_PWD=${PW} mysql shop`, `redis-cli -h "a;b" -a ${PW} ping`]) { hides(t); hides(JSON.stringify({ c: t })); }
+  // A long quoted header (a bearer token, a cookie) before the flag.
+  const long = `curl -H "Authorization: Bearer ${'x'.repeat(700)}" -u me:${PW} https://example.com`; hides(long); hides(JSON.stringify({ command: long }));
   assert.equal(maskText(`https://example.com/?token=${PW}&b=2`), `https://example.com/?token=${MASK}&b=2`);
   assert.equal(maskText(`The password is ${PW}.`), `The password is ${MASK}.`);
 });
