@@ -304,6 +304,8 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- A banner (session limit, meeting on) is never under a chat window: windows open, drag and move below it.
+- Commands and watches opened at the shared address link to the page on the room's computer where Run and Approve work.
 - Pop-ups keep Tab inside and give focus back to what opened them.
 - Pressing Join before the page knows the room has a passcode no longer asks you to set one.
 - `room voices` and `room radio` refuse a missing or unknown value instead of turning sound on.

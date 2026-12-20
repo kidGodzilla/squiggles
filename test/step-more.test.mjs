@@ -139,3 +139,12 @@ test('rows are thumb-sized and open from the Review click handler', () => {
   const css = ui('room.css'), coarse = [...css.matchAll(/@media \(pointer: coarse\) \{([\s\S]*?\}) ?\}/g)].map((m) => m[1]).join('\n');
   assert.match(coarse, /\.cpbtn \{ height: 44px[^}]*\}.*\.mstep \.pline \{ min-height: 44px \}/); assert.match(css, /\.plines \.pline \{ min-height: 44px/);
 });
+
+test('an ask at the shared address has no Run and links to the page that does', () => {
+  const c = page(); c.x.ASK.list = [{ id: 'a1', by: 'ops', cmd: 'npm run a', cwd: '/r', why: 'Fix it', created: 1 }];
+  c.x.ASK.can = { run: false, local: false, port: 4399 }; c.x.openAsk({}, 'a1');
+  assert.ok(!tag(c.pop.html).includes('run')); assert.match(c.pop.html, /href="http:\/\/localhost:4399\/\?view=merge"/);
+  // Locked on the room's computer: Run shows and asks for the passcode.
+  c.x.ASK.can = { run: false, local: true, port: 4399 }; c.x.openAsk({}, 'a1');
+  assert.ok(tag(c.pop.html).includes('run')); assert.doesNotMatch(c.pop.html, /localhost/);
+});

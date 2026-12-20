@@ -107,3 +107,29 @@ test('Pass to me, pressed on the page, puts the step in Review', { skip, timeout
   await ev("document.querySelector('[data-a=lpass]').click(); true"); await until('queue empty', () => ev("!document.querySelector('[data-a=lpass]')"));
   assert.ok((await (await fetch(`${base}/api/needs?merges=0`)).json()).some((x) => x.text === 'Press the unseen button'));
 });
+
+// A banner is readable over a chat window and in the Lead view, whichever came first.
+for (const [w, h] of [[390, 844], [1440, 900], [1440, 600]]) {
+  test(`${w}x${h}: a banner is never under a chat`, { skip, timeout: 60e3 }, async () => {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 600 });
+    await cdp('Page.navigate', { url: `${base}/` });
+    await until('page', () => ev("typeof setView === 'function' && !!S.sq.boss"));
+    await ev("GATE.then(() => { PASS.set = true; document.querySelector('#joinBtn')?.click(); return true; })");
+    // All along the banner's top, middle and bottom, a click must hit the banner.
+    const covered = () => ev(`(() => { const o = document.querySelector('#limit'), r = o.getBoundingClientRect(); if (!r.height) return ['no banner'];
+      const hit = []; for (let x = r.left + 4; x < r.right; x += 40) for (const y of [r.top + 4, (r.top + r.bottom) / 2, r.bottom - 4]) { const e = document.elementFromPoint(x, y); if (!o.contains(e)) hit.push(e?.closest('.cw, header, main')?.className || e?.tagName); }
+      return [...new Set(hit)]; })()`);
+    const show = (on) => ev(`(() => { const o = document.querySelector('#limit'); o.textContent = 'A long reason that wraps on a phone. '.repeat(8); o.classList.toggle('on', ${on}); return new Promise((r) => requestAnimationFrame(() => setTimeout(() => r(true), 100))); })()`);
+    await ev("setView('lead'); true"); await until('lead chat', () => ev("!!document.querySelector('.cw.office')")); await show(true);
+    assert.deepEqual(await covered(), [], 'lead view');
+    if (process.env.SHOT) { const { result } = await cdp('Page.captureScreenshot', {}); fs.writeFileSync(`${process.env.SHOT}-banner-${w}x${h}.png`, Buffer.from(result.data, 'base64')); }
+    if (w < 760) return; // on a phone a chat opened from another view is a full-screen sheet
+    await ev("setView('tasks'); document.querySelectorAll('.cw').forEach((c) => c.remove()); localStorage.clear(); openChat('boss'); document.querySelector('.cw').style.top = '60px'; true");
+    await show(false); await show(true); assert.deepEqual(await covered(), [], 'a window already at the top moves down');
+    await ev("document.querySelectorAll('.cw').forEach((c) => c.remove()); localStorage.agentsWins = JSON.stringify({ boss: { x: 600, y: 0, w: 380, h: 400 } }); openChat('boss'); true"); assert.deepEqual(await covered(), [], 'a window opened under a banner');
+    // Dragged up against it, the window stops below.
+    const [x, y] = await ev("(() => { const r = document.querySelector('.cw .who').getBoundingClientRect(); return [r.left + 10, r.top + 10]; })()"), mouse = (type, my) => cdp('Input.dispatchMouseEvent', { type, x, y: my, button: 'left', buttons: 1, clickCount: 1 });
+    await mouse('mousePressed', y); await mouse('mouseMoved', y - 20); await mouse('mouseMoved', 5); await mouse('mouseReleased', 5);
+    assert.deepEqual(await covered(), [], 'a window dragged to the top');
+  });
+}

@@ -654,7 +654,7 @@ function openChat(id) {
     <div class="act"></div>
     <form><textarea rows="1" placeholder="Message ${esc(s.name)}"></textarea><button type="button" class="mic">Dictate</button><button class="send">Send</button></form>`;
   const W = 380, H = 520, x = saved ? saved.x : innerWidth - W - 20 - open * 34, y = saved ? saved.y : innerHeight - H - 20 - open * 28;
-  Object.assign(cw.style, { left: Math.max(8, Math.min(innerWidth - 200, x)) + 'px', top: Math.max(60, Math.min(innerHeight - 80, y)) + 'px', width: (saved?.w || W) + 'px', height: (saved?.h || H) + 'px' });
+  Object.assign(cw.style, { left: Math.max(8, Math.min(innerWidth - 200, x)) + 'px', top: Math.max(chatTop(60), Math.min(innerHeight - 80, y)) + 'px', width: (saved?.w || W) + 'px', height: (saved?.h || H) + 'px' });
   $('#chats').appendChild(cw); pinChat(cw.querySelector('.msgs'));
   fillChat(cw); wantHist(id);
   sends.of(id).forEach(sendShow);
@@ -668,7 +668,11 @@ if (window.visualViewport) {
   vv.addEventListener('resize', kb); vv.addEventListener('scroll', kb); kb();
 }
 // The header wraps on phone; the office rows sit under it. Banners under the header (limit, meeting on) push fixed panels down too.
-{ const bh = () => document.documentElement.style.setProperty('--bh', $('#limit').offsetHeight + $('#meetOn').offsetHeight + 'px'), ro = new ResizeObserver(bh); ro.observe($('#limit')); ro.observe($('#meetOn')); }
+// Every .limitbar counts, so a new banner can't be forgotten; an open chat window moves below one that appears.
+const BARS = [...document.querySelectorAll('.limitbar')], barsH = () => BARS.reduce((n, b) => n + b.offsetHeight, 0);
+const chatTop = (least) => { const b = barsH(); return b ? Math.max(least, $('header').offsetHeight + b + 8) : least; };
+{ const ro = new ResizeObserver(() => { document.documentElement.style.setProperty('--bh', barsH() + 'px');
+  if (!PHONE.matches) for (const cw of document.querySelectorAll('.cw:not(.office)')) { const t = chatTop(0); if (parseFloat(cw.style.top) < t) cw.style.top = t + 'px'; } }); BARS.forEach((b) => ro.observe(b)); }
 new ResizeObserver(() => document.documentElement.style.setProperty('--hh', $('header').offsetHeight + 'px')).observe($('header'));
 function clearUnread(id) { if (S.unread[id]) { S.unread[id] = 0; paintTile(id); } }
 const PHONE = matchMedia('(max-width: 760px)');
@@ -823,7 +827,7 @@ function wireChat(cw, id) {
     // Pointer capture retargets the click to the header, so remember what was pressed.
     head.downOn = e.target; const sx = e.clientX, sy = e.clientY, ox = cw.offsetLeft, oy = cw.offsetTop; cw.dragged = false; head.setPointerCapture(e.pointerId);
     const move = (m) => { const dx = m.clientX - sx, dy = m.clientY - sy; if (Math.abs(dx) + Math.abs(dy) > 3) { cw.dragged = true; cw.classList.add('dragging'); }
-      cw.style.left = Math.max(0, Math.min(innerWidth - 120, ox + dx)) + 'px'; cw.style.top = Math.max(52, Math.min(innerHeight - 50, oy + dy)) + 'px'; };
+      cw.style.left = Math.max(0, Math.min(innerWidth - 120, ox + dx)) + 'px'; cw.style.top = Math.max(chatTop(52), Math.min(innerHeight - 50, oy + dy)) + 'px'; };
     const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); cw.classList.remove('dragging'); saveWin(cw); setTimeout(() => { cw.dragged = false; head.downOn = null; }, 0); };
     head.addEventListener('pointermove', move); head.addEventListener('pointerup', up);
   });

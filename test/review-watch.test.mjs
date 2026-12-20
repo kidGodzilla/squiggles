@@ -58,6 +58,7 @@ test("off the room's computer, commands and watches fold to one closed line with
   assert.match(html, /<details class="rvs rvhost"><summary>1 command, 1 watch for the computer running the room<\/summary>/);
   assert.doesNotMatch(html, /data-wa="approve"/);
   assert.match(html, /Approve works only on the computer running the room/);
+  assert.match(page({ can: { ...away, port: 4399 }, watches: [w] }).html, /href="http:\/\/localhost:4399\/\?view=merge"/);
 });
 test('nothing folds until the server has answered, or when nothing waits', () => {
   assert.doesNotMatch(page({ can: { run: false }, watches: [w] }).html, /rvhost/);
