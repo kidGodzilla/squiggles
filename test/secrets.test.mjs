@@ -27,12 +27,14 @@ test('commands, headers and plain words that carry a secret', () => {
     `{"accessToken": "${PW}"}`, `https://example.com/?a=1&token=${PW}&b=2`, `aws configure set AWS_SECRET_ACCESS_KEY ${PW}`]) { hides(t); hides(JSON.stringify({ c: t })); }
   hides(`AGE-SECRET-KEY-1${'QX7'.repeat(19)}`, 'QX7QX7');
   hides("sshpass -p 'two made words' ssh db", 'made words');
+  hides("curl -u 'me:two made words' https://example.com", 'made words');
+  hides(`REDISCLI_AUTH=${PW} redis-cli ping`);
   assert.equal(maskText(`https://example.com/?token=${PW}&b=2`), `https://example.com/?token=${MASK}&b=2`);
   assert.equal(maskText(`The password is ${PW}.`), `The password is ${MASK}.`);
 });
 
 test('sentences and commands that only mention one stay readable', () => {
-  for (const t of ['Reset your password before Friday', 'The password is wrong', 'password must be 12-characters or more', 'password 2026-12-21T10:00:00Z', 'the password secrets2.mjs:42 checks', 'token: expired', 'token: string', 'a token: the page sends it once',
+  for (const t of ['Reset your password before Friday', 'DIR=$(cd "$HOME" && pwd -P)/runs/deploys/r2', 'cd a; pwd ../clone-2b4c6d', 'The password is wrong', 'password must be 12-characters or more', 'password 2026-12-21T10:00:00Z', 'the password secrets2.mjs:42 checks', 'token: expired', 'token: string', 'a token: the page sends it once',
     'Each token costs 0.5 cents', 'token: req.headers.x1', 'const token = await getToken2(req)', 'API_KEY is missing', 'set GITHUB_TOKEN before starting', 'sshpass -e ssh -p 2222 db.example.com', 'sshpass -p "$PASS" ssh db', 'curl -u "$USER:$PASS" https://example.com',
     'curl https://example.com:8443/menu', 'docker run -u 1000:1000 app', 'redis-cli -h cache -p 6379 ping', 'X-Api-Key: <your key>', 'the X-Api-Key header', 'max_tokens: 120000', 'AGE-SECRET-KEY-1 is how one starts']) assert.equal(maskText(t), t);
 });

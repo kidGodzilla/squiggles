@@ -41,7 +41,8 @@ const RULES = [
   // password: x with no quotes. Code stays readable: a type, a call, req.body.password.
   [/((?:password|passwd|passphrase|\bpwd)\\?["']?:[ \t]{1,9})([^\s"'`\\][^\s"'`\\]{3,}?)([,;})\]]*)(?![^\s"'`\\])/gi, (s) => /^(?:(?:string|boolean|number|unknown|any|required|optional|missing|wrong|incorrect|invalid|hidden|masked|await|this|it)$|(?:process|req|opts?|this|config|env|body|user|data|form)\.|[\w.]+\([^()]*\)?$|[\[(<~/])/i.test(s), FIELDS],
   // password x, token: x, ?token=x, api_key: x, AWS_SECRET_ACCESS_KEY x: no quotes and no certain sign, so only a value that looks made up.
-  [/(\b(?:password|passwd|passphrase|pwd)[ \t]{1,9}(?:is[ \t]{1,9})?["']?)([^\s"'`\\([{<$][^\s"'`\\]{6,}?)([.,;:!?)\]}]*)(?![^\s"'`\\])/gi, ordinary, FIELDS],
+  // pwd -P and pwd ../x are the shell's.
+  [/(\b(?:password|passwd|passphrase|pwd(?![ \t]{1,9}[-.]))[ \t]{1,9}(?:is[ \t]{1,9})?["']?)([^\s"'`\\([{<$][^\s"'`\\]{6,}?)([.,;:!?)\]}]*)(?![^\s"'`\\])/gi, ordinary, FIELDS],
   [/((?:token|api[_-]?key|access[_-]?key|secret)\\?["']?(?::[ \t]{0,9}|=))([^\s"'`\\([{<$&][^\s"'`\\&]{6,}?)([.,;:!?)\]}]*)(?![^\s"'`\\&])/gi, ordinary, FIELDS],
   [/(\b(?=[A-Z0-9_]{0,120}(?:PASS|PWD|SECRET|TOKEN|CREDENTIAL|KEY))[A-Z][A-Z0-9]{0,60}_[A-Z0-9_]{1,120}[ \t]{1,9}["']?)([^\s"'`\\([{<$][^\s"'`\\]{6,}?)([.,;:!?)\]}]*)(?![^\s"'`\\])/g, ordinary, FIELDS],
   // X-Api-Key: x, X-Auth-Token: x: a header, so any value.
@@ -49,7 +50,9 @@ const RULES = [
   // sshpass -p x: only its own flags before it, since ssh's -p after it is a port.
   [new RegExp(`(\\bsshpass(?:[ \\t]{1,9}-(?:v|P[ \\t]{0,9}[^\\s-][^\\s]{0,80})){0,4}[ \\t]{1,9}-p${GAP})${VALUE}`, 'g'), null, ['sshpass']],
   [new RegExp(`(\\bredis-cli\\b${ARGS}-a${GAP})${VALUE}`, 'g'), null, ['redis-cli']],
-  // curl -u me:x, -sSu me:x, --user me:x
+  [/(\bREDISCLI_AUTH=\\?["']?)([^\s"'`\\$<][^\s"'`\\]*)()/g, null, ['REDISCLI_AUTH']],
+  // curl -u me:x, -sSu me:x, --user me:x. In quotes first, where it can hold spaces.
+  [new RegExp(`(\\bcurl\\b${ARGS}(?:-[a-zA-Z]{0,8}u|--(?:proxy-)?user[= ])(?:[ \\t]|${WRAP}){0,9}\\\\?["'][^\\s:"'\`]{0,128}:)([^"'\`\\\\\\n$<][^"'\`\\\\\\n]*)()`, 'g'), null, ['curl']],
   [new RegExp(`(\\bcurl\\b${ARGS}(?:-[a-zA-Z]{0,8}u|--(?:proxy-)?user[= ])${GAP}[^\\s:"'\`]{0,128}:)([^\\s"'\`\\\\$<][^\\s"'\`\\\\]*)()`, 'g'), null, ['curl']],
   // mongosh ... -p x, also split over lines with a backslash (docker's -p 27017:27017 is a port)
   [new RegExp(`(\\bmongo(?:sh|dump|restore|export|import|stat|top|files)?\\b${ARGS}-p(?:[ \\t]|${WRAP}){0,9}\\\\?["']?)([^\\s"'\`\\\\-][^\\s"'\`\\\\]{2,})()`, 'gi'), (s) => /^[\d.]+:\d+/.test(s), /mongo/i],
@@ -61,7 +64,7 @@ const RULES = [
 ];
 const PLACEHOLDER = /^(?:<.*>|\$.*|\{\{.*|x+|\*+|•+|\[hidden\].*|changeme|password|secret|example|redacted|none|null|undefined|true|false|your[-_ ].*)$/i;
 // Cheap look first: most text holds none of these.
-const HINT = /:\\{0,2}\/|%3A%2F|PRIVATE KEY|eyJ|AKIA|sk-|[sr]k_|whsec_|gh[pousr]_|github_pat_|xox|npm_|AIza|SG\.|tskey-|glpat-|pass|pwd|secret|token|key|credential|bearer|basic|cookie|signature|mongo|mysql|mariadb|curl|redis-cli|@/i;
+const HINT = /:\\{0,2}\/|%3A%2F|PRIVATE KEY|eyJ|AKIA|sk-|[sr]k_|whsec_|gh[pousr]_|github_pat_|xox|npm_|AIza|SG\.|tskey-|glpat-|pass|pwd|secret|token|key|credential|bearer|basic|cookie|signature|mongo|mysql|mariadb|curl|redis-?cli|@/i;
 export function maskText(s) {
   if (typeof s !== 'string' || !HINT.test(s)) return s;
   for (const [re, skip, look] of RULES) if (!look || (Array.isArray(look) ? look.some((x) => s.includes(x)) : look.test(s))) s = s.replace(re, (all, a, b, c) => (PLACEHOLDER.test(b) || skip?.(b) ? all : a + MASK + c));

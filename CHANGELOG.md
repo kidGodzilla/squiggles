@@ -129,7 +129,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 ### Security
 - Passwords and keys that a command prints now show as `[hidden]` in the saved log, the live stream, the activity and status notes. Lines saved earlier are hidden when they're read, but the old log files are not rewritten, and a password in an unusual format can still get through.
-- `[hidden]` also covers passwords given to `sshpass -p`, `curl -u` and `redis-cli -a`, key and token headers such as `X-Api-Key`, age secret keys, and made-up-looking values after the word password or token.
+- `[hidden]` also covers passwords given to `sshpass -p`, `curl -u` and `redis-cli -a` (or `REDISCLI_AUTH`), key and token headers such as `X-Api-Key`, age secret keys, and made-up-looking values after the word password or token.
 - In a private channel, a post that names someone outside it is refused, and nothing is saved or sent. It used to send them the channel's last 20 lines. Add them first, or take the @ off.
 - The screen reader answers only launches the room server starts, with a one-use token; `screen status|windows|capture` now go through the server, for this Mac and Claude squiggles only.
 - The shared screen refuses a hard-linked file outside the files and research folders. Inside them it shows one only when all of its links are in those folders. A hard link to a backup or an SSH key used to pass the name and path checks.
