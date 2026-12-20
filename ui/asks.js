@@ -1,6 +1,6 @@
 // Command approvals. A squiggle files the exact command it was blocked
 // from running; the owner sees one line in Review that opens a modal with Copy, Run and Deny. CLI: asks, ask show|deny.
-// Run is this computer only (the server decides; /asks/can only says whether to show the button) and binds to the bytes the modal
+// Run works on the room's computer and over the tailnet (the server decides; /asks/can only says whether to show the button) and binds to the bytes the modal
 // rendered: sha256 of cwd NUL cmd as UTF-8, same as asks.mjs.
 const ASK = { list: [], recent: [], can: { run: false } };
 
@@ -61,9 +61,9 @@ const askWarn = (c, more, r) => `${r.length ? `<p class="askrisk">Careful: ${esc
     ${c.hidden || more ? `<p class="askrisk">Contains ${c.hidden + more} hidden or control character${c.hidden + more === 1 ? '' : 's'}, shown in brackets.</p>` : ''}
     ${c.blank || c.pad ? `<p class="askrisk">Padded with ${c.blank ? `${c.blank} blank lines in a row` : 'long runs of spaces'}, shown in brackets.</p>` : ''}
     ${c.other ? `<p class="asknote">Contains ${c.other} non-ASCII character${c.other === 1 ? '' : 's'}.</p>` : ''}`;
-// Known to be away from the computer running the room: /asks/can answered, with neither Run nor an unlock open. Unknown counts as here.
-const offHost = () => ASK.can.run === false && ASK.can.local === false;
-// The shared address never gets Run, even opened on that computer, so say which page does.
+// Run where the server takes it, or would once unlocked. A watch runs unattended, so approving one stays on the room's computer.
+const canRun = () => !!(ASK.can.run || ASK.can.unlock), canApprove = () => canRun() && ASK.can.local !== false;
+// The shared address never gets Approve, even opened on that computer, so say which page does.
 const hostOnly = (what) => { const at = ASK.can.port && `localhost:${+ASK.can.port}`;
   return `${what} works only on the computer running the room${at ? `, at <a href="http://${at}/?view=merge" target="_blank" rel="noopener">${at}</a>` : ''}.`; };
 // A pending watch runs by itself once approved, so its card shows everything the hash covers, uncut.
@@ -80,12 +80,14 @@ function openAsk(el, id) {
   const a = ASK.list.find((x) => x.id === id); if (!a) return;
   // Run binds to the bytes this modal drew, not to whatever the list holds later.
   const shown = { cwd: a.cwd, cmd: a.cmd, real: a.real }, c = showCmd(a.cmd), d = showCmd(a.cwd), rl = a.real && a.real !== a.cwd ? showCmd(a.real) : null, why = showCmd(a.why || '');
-  const can = ASK.can.run || ASK.can.local, who = esc(askWho(a.by));
-  openDetail(el, plainLine(a.why, `${askWho(a.by)} asks to run a command`), `${a.why ? `<p class="askwhy">${why.html}</p>` : ''}
+  const can = canRun(), who = esc(askWho(a.by));
+  // The title already says a one-line reason in full; anything it shortened or cleaned is shown whole below.
+  const title = plainLine(a.why, `${askWho(a.by)} asks to run a command`), said = (a.why || '').trim();
+  openDetail(el, title, `${said && said[0].toUpperCase() + said.slice(1) !== title ? `<p class="askwhy">${why.html}</p>` : ''}
     ${askWarn(c, d.hidden + (rl?.hidden || 0) + why.hidden, risky(a.cmd))}
     <div class="cpb"><pre class="askcmd"><code>${c.html}</code></pre><button class="cpbtn" type="button" data-do="copy">Copy</button></div>
     <p class="asknote">Runs in <code>${d.html}</code>${rl ? `, which is <code>${rl.html}</code>` : ''}${c.lines > 1 ? `, ${c.lines} lines` : ''}. ${who}, ${esc(a.id)}, ${esc(askTime(a.created))}.</p>
-    ${can ? '' : `<p class="asknote">${hostOnly('Run')}</p>`}
+    ${can ? '' : `<p class="asknote">${esc(ASK.can.why || 'Run is off here.')}</p>`}
     <div class="mft"><button type="button" class="bad" data-do="deny">Deny</button>${S.sq[a.by] ? `<button type="button" data-do="ask">Ask ${who}</button>` : ''}${can ? '<button type="button" class="go" data-do="run">Run</button>' : ''}</div>`, {
     copy: async (b) => { await copyText(shown.cmd); copied(b); },
     ask: () => { closePop(); discuss(a.by, aboutLine(a.id, a.why || a.cmd)); },
@@ -127,10 +129,10 @@ async function askDeny(a) {
 async function askRun(a, shown, btn) {
   const r0 = risky(shown.cmd);
   if (!await askCode('Run this command?', `<p>Runs once, as you, in <code>${showCmd(shown.real || shown.cwd).html}</code>. ${esc(askWho(a.by))} gets the output.</p><pre class="askcmd"><code>${showCmd(shown.cmd).html}</code></pre>${r0.length ? `<p class="askrisk">Careful: ${esc(r0.join(', '))}.</p>` : ''}`, 'Run', null)) return;
-  btn.disabled = true; btn.textContent = 'Running';
+  btn.disabled = true; // still says Run: the code may be asked for next
   const sha = await askSha(shown.cwd, shown.cmd);
   const r = await unlocked(() => askPost({ op: 'run', id: a.id, sha }), 'Unlock to run');
-  if (r === null) { btn.disabled = false; btn.textContent = 'Run'; return; }
+  if (r === null) { btn.disabled = false; return; }
   closePop();
   if (r?.error) { toast(r.error); return loadAsks(); }
   toast(`Running ${a.id}. ${askWho(a.by)} gets the output.`);

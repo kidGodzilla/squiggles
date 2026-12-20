@@ -61,8 +61,8 @@ import { migrate } from './migrate.mjs';
 import { createChatRooms } from './chat-rooms.mjs';
 import { createSchedule, wakeToken, stampWake, parseWakes, wakeDue } from './schedule.mjs';
 import { makeGuard, tailnetName } from './guard.mjs';
-import { makePasscode } from './passcode.mjs';
-import { createTunnel, killStale, MIN_CODE, TUNNEL_HOST } from './tunnel.mjs';
+import { makePasscode, publicVia } from './passcode.mjs';
+import { createTunnel, killStale, MIN_CODE } from './tunnel.mjs';
 import { createPeers, fence, checkName } from './peers.mjs';
 import { callerChain, browserCaller } from './caller.mjs';
 import * as codexHook from './codex/guard.mjs';
@@ -1750,8 +1750,7 @@ async function peersOp(b) {
 // Another room's lead: its key is the only pass, so this sits before the passcode. Reaches us only from this Mac or
 // through tailscale serve (the server listens on 127.0.0.1); never from Funnel or a Cloudflare tunnel, the public internet.
 async function peerMessage(req, res) {
-  if (req.headers['tailscale-funnel-request']) return json(res, { error: 'not over Funnel' }, 403);
-  if (req.headers['cf-connecting-ip'] || TUNNEL_HOST.test(String(req.headers.host || ''))) return json(res, { error: 'not over Cloudflare' }, 403);
+  const via = publicVia(req); if (via) return json(res, { error: `not over ${via}` }, 403);
   if (!peersOn()) return json(res, { error: 'peers are off' }, 403);
   const b = await body(req, res, 32 * 1024); if (res.headersSent) return;
   const r = peers.receive(req.headers.authorization, b.text);
@@ -1763,8 +1762,7 @@ async function peerMessage(req, res) {
 }
 // Another room spends our pairing code. Same footing as a message: tailnet only, before the passcode.
 async function peerJoin(req, res) {
-  if (req.headers['tailscale-funnel-request']) return json(res, { error: 'not over Funnel' }, 403);
-  if (req.headers['cf-connecting-ip'] || TUNNEL_HOST.test(String(req.headers.host || ''))) return json(res, { error: 'not over Cloudflare' }, 403);
+  const via = publicVia(req); if (via) return json(res, { error: `not over ${via}` }, 403);
   if (!peersOn()) return json(res, { error: 'peers are off' }, 403);
   const b = await body(req, res, 4 * 1024); if (res.headersSent) return;
   const r = peers.redeem(req.headers.authorization, b);
@@ -1805,7 +1803,7 @@ const server = http.createServer(async (req, res) => {
       const no = personOpRefusal({ op: b.op, person: pass.who(req) }) || (PERSON_CODE_OPS.includes(b.op) && personCodeRefusal({ caller: await callerSquiggle(req), page: await pass.page(req) }));
       if (no) return json(res, { error: no.error }, no.status);
       if (c) return json(res, { error: `${c} can't change the room passcode: ${USER} does, in Settings > Security` }, 403);
-      if (b.op === 'unlock' && (await callerSquiggle(req))) return json(res, { error: `Squiggles can't unlock: the passcode is ${USER}'s` }, 403);
+      if (['unlock', 'confirm'].includes(b.op) && (await callerSquiggle(req))) return json(res, { error: `Squiggles can't unlock: the passcode is ${USER}'s` }, 403);
       // While the room is on the public internet, the passcode can't go: stop sharing on Cloudflare first.
       if (tunnel && roomCfg().cloudflare && b.op === 'clear') return json(res, { error: 'The room is shared on Cloudflare: stop that first (Settings > Sharing)' }, 409);
       try {
@@ -2102,12 +2100,13 @@ const server = http.createServer(async (req, res) => {
       return json(res, r);
     }
     // Command approvals. The filer is the calling squiggle's process tree, never a body field. Deny: a squiggle withdraws
-    // its own; anyone else's needs the owner's unlocked session. Run: never a squiggle, only pass.owner (this computer, live
-    // cookie), id + the sha the page showed; the output (masked) goes back to the filer.
+    // its own; anyone else's needs the owner's unlocked session. Run: never a squiggle, only pass.runner (this computer or
+    // the tailnet, live cookie, and from the tailnet the code typed just now), id + the sha the page showed; the output (masked) goes back to the filer.
     if (url.pathname === '/api/asks' && req.method === 'GET') return json(res, asks.list({ all: url.searchParams.get('all') === '1', lead: url.searchParams.get('lead') === '1' }));
     // Whether this browser may Run: the page shows Run only where the server would take it. The server still decides.
     if (url.pathname === '/api/asks/can' && req.method === 'GET') {
-      try { pass.owner(req); return json(res, { run: true }); } catch (e) { return json(res, { run: false, local: e.code !== 403, why: e.message, port: PORT }); }
+      const at = { local: pass.isLocal(req), port: PORT };
+      try { pass.runner(req); return json(res, { run: true, ...at }); } catch (e) { return json(res, { run: false, unlock: e.code === 401, why: e.message, ...at }); }
     }
     if (p[1] === 'asks' && p[2] && req.method === 'GET') { try { return json(res, asks.get(p[2])); } catch (e) { return json(res, { error: e.message }, e.code || 400); } }
     if (url.pathname === '/api/asks' && req.method === 'POST') {
@@ -2139,7 +2138,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (b.op === 'run') {
           if (who) return json(res, { error: `only ${USER} runs an ask, with Run on the page` }, 403);
-          try { pass.owner(req); } catch (e) { return json(res, { error: e.message, ...(e.unlock && { unlock: true }) }, e.code || 401); }
+          try { pass.runner(req); pass.fresh(req); } catch (e) { return json(res, { error: e.message, ...(e.unlock && { unlock: true }), ...(e.stepUp && { stepUp: true }) }, e.code || 401); }
           const a = asks.claim(String(b.id || ''), b.sha, 'owner'); broadcast('*room', { k: 'room', action: 'asks' });
           runAsk(a, { onSpawn: (n) => { if (n) askShells.set(n, a.by); asks.pid(a.id, n); }, onExit: (n) => askShells.delete(n) }).then((r) => {
             const f = asks.finish(a.id, r); broadcast('*room', { k: 'room', action: 'asks' });

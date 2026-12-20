@@ -12,6 +12,10 @@ import crypto from 'node:crypto';
 const COOKIE = 'agents_s', DAY = 864e5, TTL = 30 * DAY;
 export const MIN_CODE = 8; // a leaked hash cracks a 4-digit code in minutes; on the public internet the try cap falls in days
 const PROXIED = /\.(ts\.net|trycloudflare\.com)$/i; // hosts only tailscale serve or cloudflared hand us
+const STEP = 5 * 60e3; // how long a typed code counts as fresh
+// The public share this request came through, or '': Tailscale Funnel and Cloudflare tunnels each add their own header.
+export const publicVia = (req) => (req.headers?.['tailscale-funnel-request'] ? 'Funnel'
+  : req.headers?.['cf-connecting-ip'] || /\.trycloudflare\.com$/i.test(String(req.headers?.host || '').split(':')[0]) ? 'Cloudflare' : '');
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const hashCode = (code, salt) => crypto.scryptSync(String(code), salt, 32).toString('hex');
 
@@ -27,6 +31,7 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
   const cfg = () => mem;
   const save = (p) => { mem = p?.hash ? { ...disk(p), sessions: p.sessions || {} } : null; write(disk(mem)); };
   const people = new Map(); // sha(token) -> the person whose own code opened that session
+  const typed = new Map(); // sha(token) -> when the room's code was last typed in that session
   const fails = new Map(); // client -> { n, until }
   let recent = []; // failure times, all clients
 
@@ -63,8 +68,8 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
 
   function issue(p, human = '') {
     const tok = crypto.randomBytes(32).toString('hex'), sessions = live(p);
-    for (const k of people.keys()) if (!sessions[k]) people.delete(k);
-    sessions[sha(tok)] = now() + TTL; if (human) people.set(sha(tok), human);
+    for (const m of [people, typed]) for (const k of m.keys()) if (!sessions[k]) m.delete(k);
+    sessions[sha(tok)] = now() + TTL; if (human) people.set(sha(tok), human); else typed.set(sha(tok), now());
     save({ ...p, sessions }); return tok;
   }
   const cookie = (req, tok, age = TTL / 1000) => {
@@ -103,13 +108,31 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
     return true;
   }
 
-  // Running an ask: the room's own computer only. isLocal (no x-forwarded-for, Host not .ts.net: tailscale serve proxies
-  // tailnet requests to 127.0.0.1) and a live cookie. No CLI pass, no local skips, so tailnet sessions and peers get Copy only.
-  function owner(req) {
-    const p = cfg(); if (!p?.hash) throw err('Set a room passcode first (Settings > Security): running an ask needs it', 401);
-    if (!isLocal(req)) throw err('Run works only on the computer running the room: copy the command instead', 403);
+  // Approving a watch: the room's own computer only. isLocal (no x-forwarded-for, Host not .ts.net: tailscale serve proxies
+  // tailnet requests to 127.0.0.1) and a live cookie. No CLI pass, no local skips.
+  function owner(req, what = 'approving a watch') {
+    const p = cfg(); if (!p?.hash) throw err(`Set a room passcode first (Settings > Security): ${what} needs it`, 401);
+    if (!isLocal(req)) throw err('This works only on the computer running the room', 403);
     if (!hasSession(req, p) || guest(req)) throw Object.assign(err('Unlock with the room passcode first', 401), { unlock: true });
     return true;
+  }
+
+  // Running an ask: the room's own computer, or the shared tailnet address. A live cookie either way; never a public link, never
+  // a person's own code. Away from the computer the caller's process can't be seen, so the code must also have been typed
+  // in the last few minutes: a stolen or forgotten session runs nothing.
+  function runner(req) {
+    if (guest(req)) throw err('Only the owner runs commands', 403);
+    if (isLocal(req)) return owner(req, 'running an ask');
+    const via = publicVia(req); if (via) throw err(`Run is off over a public ${via} link: use the computer running the room, or your tailnet`, 403);
+    const p = cfg(); if (!p?.hash) throw err('Set a room passcode first (Settings > Security): running an ask needs it', 401);
+    if (!hasSession(req, p)) throw Object.assign(err('Unlock with the room passcode first', 401), { unlock: true });
+    return true;
+  }
+  function fresh(req, what = 'running an ask') {
+    if (isLocal(req)) return true;
+    const t = typed.get(sha(cookieTok(req)));
+    if (t !== undefined && now() - t < STEP) return true;
+    throw Object.assign(err(`Type the room passcode again: ${what} from here needs it`, 403), { stepUp: true });
   }
 
   // The person at a page: an unlocked session, or on this computer a real browser. Headers alone prove nothing (`localBrowser`
@@ -132,7 +155,7 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
   const endFor = (human) => {
     if (!mem) return;
     const sessions = live(mem);
-    for (const [k, id] of people) if (id === human) { delete sessions[k]; people.delete(k); }
+    for (const [k, id] of people) if (id === human) { delete sessions[k]; people.delete(k); typed.delete(k); }
     save({ ...mem, sessions });
   };
   // The person left the room, or lost their code: it stops working and their devices are locked out.
@@ -151,22 +174,24 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
     }
     if (b.op === 'lock') {
       const t = cookieTok(req);
-      if (t && p.sessions) { const sessions = live(p); delete sessions[sha(t)]; people.delete(sha(t)); save({ ...p, sessions }); }
+      if (t && p.sessions) { const sessions = live(p); delete sessions[sha(t)]; people.delete(sha(t)); typed.delete(sha(t)); save({ ...p, sessions }); }
       return { body: { ...status(req), ok: false }, cookie: cookie(req, '', 0) };
     }
+    // The code again, in a session already open. Same limits as unlocking; a wrong one leaves the session alone.
+    if (b.op === 'confirm') { session(req, 'confirming'); check(req, p, b.code, 403); typed.set(sha(cookieTok(req)), now()); return { body: { ...status(req), ok: true } }; }
     allowed(req, b, p);
     if (b.op === 'set') {
       const code = String(b.code ?? '');
       if (code.length < MIN_CODE || code.length > 64) throw err(`passcode: ${MIN_CODE} to 64 characters`);
       if (taken(code, p)) throw err("That is someone's own passcode. Pick another");
       const me = who(req), salt = crypto.randomBytes(16).toString('hex');
-      people.clear();
+      people.clear(); typed.clear();
       const next = { salt, hash: hashCode(code, salt), localSkips: !!p.localSkips, codeLen: code.length, codes: p.codes, sessions: {} }; // codeLen: older codes may be shorter, and sharing needs MIN_CODE+
       save(next);
       // The device that set it stays unlocked; every other session ends.
       return isBrowser(req) ? { body: { ...status(req), ok: true, ...(me && { person: me }) }, cookie: cookie(req, issue(next, me)) } : { body: status(req) };
     }
-    if (b.op === 'clear') { people.clear(); save(null); return { body: status(req), cookie: cookie(req, '', 0) }; }
+    if (b.op === 'clear') { people.clear(); typed.clear(); save(null); return { body: status(req), cookie: cookie(req, '', 0) }; }
     if (b.op === 'local') { if (!p.hash) throw err('no passcode set'); save({ ...p, localSkips: !!b.on }); return { body: status(req) }; }
     if (b.op === 'person-set' || b.op === 'person-remove') {
       const human = String(b.human || '');
@@ -184,8 +209,8 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
       return { body: status(req) };
     }
     if (b.op === 'status' || !b.op) return { body: status(req) };
-    throw err('op: unlock, lock, set, clear, local, person-set, person-remove or status');
+    throw err('op: unlock, confirm, lock, set, clear, local, person-set, person-remove or status');
   }
 
-  return { ok, status, who, forget, endFor, op, allowed, prove, session, owner, page, codeLen: () => mem?.codeLen || 0, isLocal };
+  return { ok, status, who, forget, endFor, op, allowed, prove, session, owner, runner, fresh, page, codeLen: () => mem?.codeLen || 0, isLocal };
 }

@@ -140,11 +140,17 @@ test('rows are thumb-sized and open from the Review click handler', () => {
   assert.match(coarse, /\.cpbtn \{ height: 44px[^}]*\}.*\.mstep \.pline \{ min-height: 44px \}/); assert.match(css, /\.plines \.pline \{ min-height: 44px/);
 });
 
-test('an ask at the shared address has no Run and links to the page that does', () => {
+test('an ask shows Run where the server takes it or an unlock would do, else the reason it gave', () => {
   const c = page(); c.x.ASK.list = [{ id: 'a1', by: 'ops', cmd: 'npm run a', cwd: '/r', why: 'Fix it', created: 1 }];
-  c.x.ASK.can = { run: false, local: false, port: 4399 }; c.x.openAsk({}, 'a1');
-  assert.ok(!tag(c.pop.html).includes('run')); assert.match(c.pop.html, /href="http:\/\/localhost:4399\/\?view=merge"/);
-  // Locked on the room's computer: Run shows and asks for the passcode.
-  c.x.ASK.can = { run: false, local: true, port: 4399 }; c.x.openAsk({}, 'a1');
-  assert.ok(tag(c.pop.html).includes('run')); assert.doesNotMatch(c.pop.html, /localhost/);
+  const at = (can) => { c.x.ASK.can = can; c.x.openAsk({}, 'a1'); return c.pop.html; };
+  assert.ok(tag(at({ run: true, local: false })).includes('run'), 'tailnet');
+  assert.ok(tag(at({ run: false, unlock: true, local: true })).includes('run'), 'locked: Run asks for the passcode');
+  const pub = at({ run: false, unlock: false, local: false, why: 'Run is off over a public Cloudflare link' });
+  assert.ok(!tag(pub).includes('run')); assert.match(pub, /Run is off over a public Cloudflare link/);
+});
+
+test("an ask's reason is said once, and in full when the title had to change it", () => {
+  const c = page(), open = (why) => { c.x.ASK.can = { run: true }; c.x.ASK.list = [{ id: 'a1', by: 'ops', cmd: 'npm run a', cwd: '/r', why, created: 1 }]; c.x.openAsk({}, 'a1'); return c.pop.html; };
+  assert.doesNotMatch(open('Fix the stuck page'), /askwhy/);
+  assert.match(open('Fix the stuck page with `npm run a`'), /askwhy">Fix the stuck page with `npm run a`/);
 });

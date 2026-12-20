@@ -186,3 +186,27 @@ test('owner: Run needs a live cookie on this computer; tailnet, CLI and local sk
   assert.throws(() => s.pc.owner(remote(c)), (e) => e.code === 403, 'XFF alone');
   assert.equal(s.pc.owner(localBrowser(c)), true);
 });
+
+test('runner: the tailnet runs with a live session; public links, guests and no session are refused', () => {
+  const s = setup({ known: () => true }), unlock = (req, code = '24682468') => `agents_s=${tok(s.pc.op(req, { op: 'unlock', code }).cookie)}`;
+  assert.throws(() => s.pc.runner(remote()), (e) => e.code === 401, 'no passcode set');
+  s.pc.op(cli, { op: 'set', code: '24682468' }); s.pc.op(cli, { op: 'person-set', human: 'ana', code: 'ana-own-code', old: '24682468' });
+  assert.throws(() => s.pc.runner(remote()), (e) => e.code === 401 && e.unlock);
+  assert.throws(() => s.pc.runner(cli), (e) => e.code === 401, 'CLI');
+  const c = unlock(remote()), ana = unlock(remote(), 'ana-own-code'), via = (h) => ({ ...remote(c), headers: { ...remote(c).headers, ...h } });
+  assert.equal(s.pc.runner(remote(c)), true); assert.equal(s.pc.runner(localBrowser(c)), true);
+  for (const h of [{ 'tailscale-funnel-request': '?1' }, { 'cf-connecting-ip': '203.0.113.9' }, { host: 'a-b.trycloudflare.com' }, { host: 'a-b.trycloudflare.com:443' }]) assert.throws(() => s.pc.runner(via(h)), (e) => e.code === 403 && !e.unlock && /public/.test(e.message), JSON.stringify(h));
+  for (const req of [remote(ana), localBrowser(ana)]) assert.throws(() => s.pc.runner(req), (e) => e.code === 403 && !e.unlock, 'a person');
+});
+
+test('fresh: away from this computer the code counts for 5 minutes, and confirm renews it', () => {
+  const s = setup({ known: () => true }); s.pc.op(cli, { op: 'set', code: '24682468' }); s.pc.op(cli, { op: 'person-set', human: 'ana', code: 'ana-own-code', old: '24682468' });
+  const c = `agents_s=${tok(s.pc.op(remote(), { op: 'unlock', code: '24682468' }).cookie)}`, stale = (e) => e.code === 403 && e.stepUp;
+  s.tick(299e3); assert.equal(s.pc.fresh(remote(c)), true);
+  s.tick(2e3); assert.throws(() => s.pc.fresh(remote(c)), stale); assert.equal(s.pc.fresh(localBrowser(c)), true);
+  for (const code of ['not-the-code', 'ana-own-code', '']) assert.throws(() => s.pc.op(remote(c), { op: 'confirm', code }), (e) => e.code === 403 && !e.unlock, code);
+  assert.throws(() => s.pc.fresh(remote(c)), stale); assert.equal(s.pc.ok(remote(c)), true, 'a wrong code ends nothing');
+  assert.equal(s.pc.op(remote(c), { op: 'confirm', code: '24682468' }).body.ok, true); assert.equal(s.pc.fresh(remote(c)), true);
+  const ana = `agents_s=${tok(s.pc.op(remote(), { op: 'unlock', code: 'ana-own-code' }).cookie)}`;
+  for (const k of ['', ana]) { assert.throws(() => s.pc.op(remote(k), { op: 'confirm', code: '24682468' }), (e) => e.code === 403 && e.unlock); assert.throws(() => s.pc.fresh(remote(k)), stale); }
+});

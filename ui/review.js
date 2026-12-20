@@ -35,7 +35,7 @@ function watchCard(w) {
     ${w.why ? `<p class="askwhy">${esc(w.why)}</p>` : ''}
     ${watchBody(w)}
     ${w.runsFor ? `<p class="asknote">Runs for ${esc(w.runsFor)}: output reaches a non-Claude model.</p>` : ''}
-    <div class="askb">${ASK.can.run || ASK.can.local ? `<button class="chip primary" type="button" data-wa="approve" data-w="${esc(w.id)}">Approve</button>` : `<span class="asknote">${hostOnly('Approve')}</span>`}<button class="chip" type="button" data-wa="drop" data-w="${esc(w.id)}">Drop</button>${askOwner(w.by, w.id, w.why || w.cmd)}</div>
+    <div class="askb">${canApprove() ? `<button class="chip primary" type="button" data-wa="approve" data-w="${esc(w.id)}">Approve</button>` : `<span class="asknote">${hostOnly('Approve')}</span>`}<button class="chip" type="button" data-wa="drop" data-w="${esc(w.id)}">Drop</button>${askOwner(w.by, w.id, w.why || w.cmd)}</div>
   </div>`;
 }
 // The user's step on a waiting task: one plain line that opens the step's modal (steps.js). CLI: needs; task needs|after <id> done <n>.
@@ -57,19 +57,19 @@ function paintReview() {
   const p = PICK.list, a = ASK.list, ran = ASK.recent.slice(-5), al = RV.alerts, wa = RV.watches, st = RV.steps;
   const sec = (title, body) => `<section class="rvs"><h3>${title}</h3>${body}</section>`;
   const row = (by, text, id) => `<div class="rvb"><p><button class="rvwho" type="button" data-one="${esc(by)}" title="Open ${esc(rvWho(by))}'s 1:1">${esc(rvWho(by))}</button>: ${esc(String(text || '').split('\n')[0])}</p>${askOwner(by, id, text) || `<button class="chip" type="button" data-one="${esc(by)}">Open 1:1</button>`}</div>`;
-  // Commands and watches act only on the room's computer: elsewhere they fold to one line, so branches stay in view.
+  // Commands come right after alerts, open on every device: a squiggle is stopped until the owner runs or denies one.
   const cmds = a.length ? sec(`${a.length} command${a.length > 1 ? 's' : ''} to run`, `<div class="plines">${a.map(askCard).join('')}</div>`) : '';
   const watches = wa.length ? sec(`${wa.length} watch${wa.length > 1 ? 'es' : ''} to approve`, wa.map(watchCard).join('')) : '';
-  const counts = [a.length && `${a.length} command${a.length > 1 ? 's' : ''}`, wa.length && `${wa.length} watch${wa.length > 1 ? 'es' : ''}`].filter(Boolean).join(', ');
   // Serious alerts its squiggle hasn't fixed in 2 hours lead the list.
   const html = (al.length ? sec(`${al.length} serious alert${al.length > 1 ? 's' : ''} open over 2 hours`, al.map((x) => row(x.by, `${x.text} (${x.id})`, x.id)).join('')) : '')
+    + cmds
     + (p.length ? sec(`${p.length} pick${p.length > 1 ? 's' : ''}`, `<div class="picks">${pickCard(p)}</div>`) : '')
     + (PICK.later.length ? `<details class="rvs rvlater"><summary>${PICK.later.length} pick${PICK.later.length > 1 ? 's' : ''} set for later</summary>${pickLaterList(PICK.later)}</details>` : '')
     + (st.length ? sec(`${st.length} step${st.length > 1 ? 's' : ''} for you`, `<div class="plines">${st.map(stepCard).join('')}</div>`) : '')
-    + (!offHost() ? cmds + watches : counts ? `<details class="rvs rvhost"><summary>${counts} for the computer running the room</summary>${cmds}${watches}</details>` : '')
+    + watches
     + (!al.length && !p.length && !a.length && !wa.length && !st.length ? '<p class="rvnone">No alerts, picks, steps, asks or watches.</p>' : '')
     + (ran.length ? `<details class="rvs rvran"><summary>Ran today (${ran.length})</summary>${ran.map(askDone).join('')}</details>` : '');
-  if (box.dataset.html !== html) { const open = ['.rvran', '.rvhost', '.rvlater'].filter((s) => box.querySelector(s)?.open); box.innerHTML = html; box.dataset.html = html; open.forEach((s) => { const d = box.querySelector(s); if (d) d.open = true; }); window.linkTasks?.(box); }
+  if (box.dataset.html !== html) { const open = ['.rvran', '.rvlater'].filter((s) => box.querySelector(s)?.open); box.innerHTML = html; box.dataset.html = html; open.forEach((s) => { const d = box.querySelector(s); if (d) d.open = true; }); window.linkTasks?.(box); }
   const n = al.length + p.length + a.length + wa.length + st.length;
   window.appCount?.('merge', n);
 }

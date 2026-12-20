@@ -1,4 +1,4 @@
-// Pending watches on Review: every part of the card, Approve bound to the hash shown, and the fold off the room's computer.
+// Pending watches on Review: every part of the card, Approve bound to the hash shown, and where commands sit on each device.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -17,7 +17,7 @@ function page({ can, watches = [], asks = [] }) {
   Object.assign(ctx.t.ASK, { can, list: asks }); ctx.t.RV.watches = watches; ctx.t.paintReview();
   return { html: box.innerHTML, calls, t: ctx.t };
 }
-const here = { run: true }, away = { run: false, local: false };
+const here = { run: true }, away = { run: true, local: false };
 const w = { kind: 'watch', id: 'wt1', by: 'logs', cmd: 'ls /tmp', cwd: '/tmp/some-folder', every: 6e5, timeout: 12e4, ignore: '^noise$', added: true, why: 'count files', hash: 'h1', task: 't7' };
 const ask = { id: 'a1', by: 'logs', cmd: 'pwd', cwd: '/tmp', created: 1 };
 
@@ -34,7 +34,7 @@ test('a risky command is called out, and a non-Claude owner named', () => {
   assert.match(html, /Runs for codex: output reaches a non-Claude model/);
 });
 test('a browser that can unlock gets Approve though Run is off', () => {
-  assert.match(page({ can: { run: false, local: true }, watches: [w] }).html, /data-wa="approve"/);
+  assert.match(page({ can: { run: false, unlock: true, local: true }, watches: [w] }).html, /data-wa="approve"/);
 });
 test('Approve sends the hash the card showed, through the unlock prompt', async () => {
   const { t, calls } = page({ can: here, watches: [w] });
@@ -53,23 +53,23 @@ test('watches count in a chat line: the lead sees all, a 1:1 its own', () => {
   assert.equal(t.rvWaiting('boss').watches, 1);
   assert.equal(t.rvWaiting('other').watches, 0);
 });
-test("off the room's computer, commands and watches fold to one closed line with no Approve", () => {
-  const { html } = page({ can: away, watches: [w], asks: [ask] });
-  assert.match(html, /<details class="rvs rvhost"><summary>1 command, 1 watch for the computer running the room<\/summary>/);
+test("on the tailnet, commands stay open near the top; a watch says where to approve it", () => {
+  const { html } = page({ can: { ...away, port: 4399 }, watches: [w], asks: [ask] });
+  assert.doesNotMatch(html, /<details/, 'nothing to open first');
+  assert.ok(html.indexOf('1 command to run') >= 0 && html.indexOf('1 command to run') < html.indexOf('1 watch to approve'));
   assert.doesNotMatch(html, /data-wa="approve"/);
   assert.match(html, /Approve works only on the computer running the room/);
-  assert.match(page({ can: { ...away, port: 4399 }, watches: [w] }).html, /href="http:\/\/localhost:4399\/\?view=merge"/);
+  assert.match(html, /href="http:\/\/localhost:4399\/\?view=merge"/);
 });
-test('nothing folds until the server has answered, or when nothing waits', () => {
-  assert.doesNotMatch(page({ can: { run: false }, watches: [w] }).html, /rvhost/);
-  assert.doesNotMatch(page({ can: away }).html, /rvhost/);
+test('no Approve until the server has answered', () => {
+  assert.doesNotMatch(page({ can: { run: false }, watches: [w] }).html, /data-wa="approve"/);
 });
 test('the server hands watches to the list, and a live update reloads it', () => {
   assert.match(read('server.mjs'), /'\/api\/needs'.*watches: watches\.list\(\{\}\)/);
   assert.match(read('ui/room.js'), /case 'watches': loadWatches\(\); loadBlocked\(\);/);
 });
 test("the Team card drops Approve off the room's computer", () => {
-  assert.match(read('ui/board.js'), /w\.state === 'pending' && !offHost\(\) \? `<button data-a="wapprove"/);
+  assert.match(read('ui/board.js'), /w\.state === 'pending' && ASK\.can\.local !== false \? `<button data-a="wapprove"/);
 });
 test('Review scrolls as one, so a tall card leaves the branches reachable', () => {
   const css = read('ui/room.css');

@@ -79,8 +79,8 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - Merge steps name their owner (`task needs|after <id> add "Ada: <step>"`, or Owner for you); untagged ones are refused and `tag <n> <owner>` fixes old ones. Each squiggle is told its steps on review or merge, and the Merge tab says whose each step is.
 - Squiggle sheet: Look lists every character style; Avataaars adds hair, clothes and colour pickers.
 - Two more character styles, Notionists and Lorelei (CC0 art via DiceBear's parts): `look <id> notionists|lorelei` or the room's character setting. Both talk; Lorelei has no desk.
-- Ask cards: pending asks show inline where they were filed, in the lead's chat and the filer's 1:1, with Copy, Run and Deny, plus an asks count in the header; ran asks fold to one line. Hidden characters, padding and risky shapes are spelled out; Run confirms with the exact command and shows only on the room's own computer. Squiggles are told to file an ask when auto mode blocks a write.
-- Command approvals (groundwork): a squiggle files a command auto mode blocked with `ask run "<cmd>" "<why>"`; `asks` lists them, `ask show`/`ask deny` inspect or refuse. Only an unlocked browser on the room's own computer can run one, once, for the exact command shown; secrets are masked in the output sent back. Page buttons come later.
+- Ask cards: pending asks show inline where they were filed, in the lead's chat and the filer's 1:1, with Copy, Run and Deny, plus an asks count in the header; ran asks fold to one line. Hidden characters, padding and risky shapes are spelled out; Run confirms with the exact command. Squiggles are told to file an ask when auto mode blocks a write.
+- Command approvals (groundwork): a squiggle files a command auto mode blocked with `ask run "<cmd>" "<why>"`; `asks` lists them, `ask show`/`ask deny` inspect or refuse. Only the owner's unlocked browser can run one, once, for the exact command shown; secrets are masked in the output sent back. Page buttons come later.
 - Files preview: click a file to see images, PDFs, markdown and text inline (first 512 KB), with Open and Download; anything else offers Download. `room view files <name>` opens one.
 - Files tab (More > Files, `room view files`): list and search shared files and research, add by picking or dropping (optionally for a squiggle), delete your drops.
 - A review branch cut from another branch merges into that branch, not main: detected on `task move <id> review`, shown on the Merge tab (Base, with Change) and in `tasks`; set it with `task base <id> <branch>|auto`. Merge no longer needs the base checked out, only the review branch not checked out.
@@ -229,6 +229,8 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - The private-data fence refuses a script fed in by xargs (`xargs sh`, `xargs -I{} sh -c '{} box'`), reads xargs flags clustered ahead of the mark (`-0I{}`), and stays fast on a long run of `function` words, so a slow check can't fail open.
 
 ### Changed
+- Run works at your tailnet address too, with the room passcode typed there in the last 5 minutes. Public links (Funnel, Cloudflare) and other people can't run commands, and approving a watch stays on the room's computer.
+- Review: commands to run are always open, near the top, on every device.
 - Commands and steps a squiggle files for you go past the lead first, so Review shows only what needs you. The squiggle says what it tried and which teammate it asked (`--tried`, `--asked`). The lead passes it on or sends it back with who should do it (`needs lead`, `ask pass|back`, `task needs|after <id> pass|back <n>`); you can do the same in Settings, Team. Your open steps from before this wait for the lead's check too. A room with no lead works as before.
 - Review: your steps and command asks are one plain line each; tap it for the full text with Copy on every command, Ask, Walk through it and Done or Run. Merge tab steps open the same way.
 - Your steps must read as one plain line of 15 words at most: no commands, links, hashes or file names. Commands go to `ask run`, the rest behind More. Older steps that break this leave Review until their owner rewrites them; the owner hears about it each wake, and the task can't go to review before then.
@@ -305,7 +307,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
 - A banner (session limit, meeting on) is never under a chat window: windows open, drag and move below it.
-- Commands and watches opened at the shared address link to the page on the room's computer where Run and Approve work.
+- Watches opened at the shared address link to the page on the room's computer where Approve works.
 - Pop-ups keep Tab inside and give focus back to what opened them.
 - Pressing Join before the page knows the room has a passcode no longer asks you to set one.
 - `room voices` and `room radio` refuse a missing or unknown value instead of turning sound on.

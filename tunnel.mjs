@@ -5,7 +5,6 @@ import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
 export { MIN_CODE } from './passcode.mjs';
-export const TUNNEL_HOST = /\.trycloudflare\.com$/i;
 
 export function cloudflaredBin(env = process.env) {
   if (env.CLOUDFLARED_BIN) return env.CLOUDFLARED_BIN;

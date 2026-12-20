@@ -676,7 +676,7 @@ async function loadWatches() { const r = await api('/watches'); if (Array.isArra
 const WATCH_STATE = { pending: 'Waiting for your approval', on: 'On', failing: 'Failing', paused: 'Paused' };
 function watchRows(id) {
   const l = B.watches[id]; if (!l?.length) return '';
-  return `<div class="tmw"><h5>Watches</h5>${l.map((w) => `<div class="tmwr${w.state === 'pending' ? ' pend' : ''}"><div>${w.state === 'pending' ? watchBody(w) : `<code title="${esc(w.cmd)}">${esc(w.cmd)}</code>`}<small>${esc(WATCH_STATE[w.state] || w.state)}, every ${Math.round(w.every / 6e4)} min${w.timeout ? `, up to ${Math.round(w.timeout / 6e4) || 1} min a run` : ''}${w.added ? ', wakes on new lines only' : ''}${w.lastRun ? `, ran ${esc(when(w.lastRun))}` : ''}${w.why ? `. ${esc(w.why)}` : ''}</small>${w.ignore && w.state !== 'pending' ? `<small>Ignoring <code>/${esc(w.ignore)}/</code></small>` : ''}${w.runsFor ? `<small>Runs for ${esc(w.runsFor)}: output reaches a non-Claude model</small>` : ''}</div>${w.state === 'pending' && !offHost() ? `<button data-a="wapprove" data-w="${esc(w.id)}" data-h="${esc(w.hash || '')}" title="Run this exact command on its schedule. Nothing else checks that it only reads: read it first.">Approve</button>` : ''}<button data-a="wdrop" data-w="${esc(w.id)}" title="Drop this watch">Drop</button></div>`).join('')}</div>`;
+  return `<div class="tmw"><h5>Watches</h5>${l.map((w) => `<div class="tmwr${w.state === 'pending' ? ' pend' : ''}"><div>${w.state === 'pending' ? watchBody(w) : `<code title="${esc(w.cmd)}">${esc(w.cmd)}</code>`}<small>${esc(WATCH_STATE[w.state] || w.state)}, every ${Math.round(w.every / 6e4)} min${w.timeout ? `, up to ${Math.round(w.timeout / 6e4) || 1} min a run` : ''}${w.added ? ', wakes on new lines only' : ''}${w.lastRun ? `, ran ${esc(when(w.lastRun))}` : ''}${w.why ? `. ${esc(w.why)}` : ''}</small>${w.ignore && w.state !== 'pending' ? `<small>Ignoring <code>/${esc(w.ignore)}/</code></small>` : ''}${w.runsFor ? `<small>Runs for ${esc(w.runsFor)}: output reaches a non-Claude model</small>` : ''}</div>${w.state === 'pending' && ASK.can.local !== false ? `<button data-a="wapprove" data-w="${esc(w.id)}" data-h="${esc(w.hash || '')}" title="Run this exact command on its schedule. Nothing else checks that it only reads: read it first.">Approve</button>` : ''}<button data-a="wdrop" data-w="${esc(w.id)}" title="Drop this watch">Drop</button></div>`).join('')}</div>`;
 }
 // What the lead checks before the owner sees it: asks to run and their steps. CLI: needs lead; ask pass|back; task needs|after <id> pass|back <n>.
 B.leadq = [];
@@ -1089,10 +1089,19 @@ document.addEventListener('click', (e) => { const a = e.target.closest('a.tlink'
 // Gated merges need this browser unlocked with the passcode: once per device, then the 30-day session covers them.
 // Raw fetch for unlock: api() reloads the page on 401, which a wrong code is.
 async function unlocked(go, title) {
-  const r = await go(); if (!r?.unlock) return r;
+  const r = await go();
+  if (r?.stepUp) return await stepUp() ? go() : null;
+  if (!r?.unlock) return r;
   const code = await askCode(title, '<p>Once on this device. It stays unlocked for 30 days.</p>', 'Unlock'); if (code == null) return null;
   const u = await fetch('/api/passcode', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'unlock', code }) }).then((x) => x.json()).catch(() => ({ error: 'Unlock failed' }));
   return u.error ? u : go();
+}
+// Away from the room's computer, Run wants the passcode typed in the last 5 minutes.
+async function stepUp() {
+  const code = await askCode("Confirm it's you", '<p>Running a command from here needs the room passcode every 5 minutes.</p>', 'Confirm'); if (code == null) return false;
+  const r = await fetch('/api/passcode', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'confirm', code }) }).then((x) => x.json()).catch(() => ({ error: 'Request failed' }));
+  if (r.error) toast(r.error);
+  return !r.error;
 }
 // A confirm, or with a label a passcode prompt (passcode changes, unlocking merges): the server checks it, the page never keeps
 // it. Resolves the code (true for a plain confirm), or null on cancel.
