@@ -21,6 +21,22 @@ test('environment dumps, fields, flags and headers', () => {
   hides('-----BEGIN PRIVATE KEY-----\nbWFkZSB1cA\n-----END PRIVATE KEY-----', 'bWFkZSB1cA');
 });
 
+test('commands, headers and plain words that carry a secret', () => {
+  for (const t of [`sshpass -p ${PW} ssh me@db.example.com`, `sshpass -p${PW} ssh db`, `sshpass -v -p '${PW}' scp a b`, `password ${PW}`, `The password is ${PW}.`, `curl -u me:${PW} https://example.com`, `curl -sSu "me:${PW}" https://example.com`,
+    `curl -s https://example.com --user me:${PW}`, `redis-cli -a ${PW} ping`, `redis-cli -h cache -p 6379 -a "${PW}" ping`, `X-Api-Key: ${PW}`, `curl -H 'X-Auth-Token: ${PW}' https://example.com`, `token: ${PW}`, `{"token":"${PW}"}`,
+    `{"accessToken": "${PW}"}`, `https://example.com/?a=1&token=${PW}&b=2`, `aws configure set AWS_SECRET_ACCESS_KEY ${PW}`]) { hides(t); hides(JSON.stringify({ c: t })); }
+  hides(`AGE-SECRET-KEY-1${'QX7'.repeat(19)}`, 'QX7QX7');
+  hides("sshpass -p 'two made words' ssh db", 'made words');
+  assert.equal(maskText(`https://example.com/?token=${PW}&b=2`), `https://example.com/?token=${MASK}&b=2`);
+  assert.equal(maskText(`The password is ${PW}.`), `The password is ${MASK}.`);
+});
+
+test('sentences and commands that only mention one stay readable', () => {
+  for (const t of ['Reset your password before Friday', 'The password is wrong', 'password must be 12-characters or more', 'password 2026-12-21T10:00:00Z', 'the password secrets2.mjs:42 checks', 'token: expired', 'token: string', 'a token: the page sends it once',
+    'Each token costs 0.5 cents', 'token: req.headers.x1', 'const token = await getToken2(req)', 'API_KEY is missing', 'set GITHUB_TOKEN before starting', 'sshpass -e ssh -p 2222 db.example.com', 'sshpass -p "$PASS" ssh db', 'curl -u "$USER:$PASS" https://example.com',
+    'curl https://example.com:8443/menu', 'docker run -u 1000:1000 app', 'redis-cli -h cache -p 6379 ping', 'X-Api-Key: <your key>', 'the X-Api-Key header', 'max_tokens: 120000', 'AGE-SECRET-KEY-1 is how one starts']) assert.equal(maskText(t), t);
+});
+
 test('ordinary text and code are left alone', () => {
   for (const t of ['http://localhost:4317/chat', 'mongodb://localhost:27017/x', 'docker run -p 27017:27017 mongo', 'password: string', 'const password = req.body.password;', 'PASSWORD=$DB_PASSWORD',
     '"PWD": "/work/app"', 'npm:left-pad@1.2.3', 'mailto:someone@example.com', 'The token count is 5000', 'password=changeme', 'commit 00ffd7746f2b1c3d4e5f60718293a4b5c6d7e8f9']) assert.equal(maskText(t), t);
@@ -40,6 +56,6 @@ test('events are masked at any depth; untouched ones and pictures come back as t
 
 test('long lines stay fast', () => {
   const t0 = Date.now();
-  for (const unit of ['a', 'password ', 'mongosh -x ', 'a:b', '://', 'KEY_']) maskText(unit.repeat(Math.ceil(20000 / unit.length)));
+  for (const unit of ['a', 'password ', 'mongosh -x ', 'a:b', '://', 'KEY_', 'curl -x ', 'curl -u a ', 'redis-cli -x ', 'sshpass -v ', 'A_KEY ', 'token:', 'x-key-', 'password is ']) maskText(unit.repeat(Math.ceil(20000 / unit.length)));
   assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`);
 });
