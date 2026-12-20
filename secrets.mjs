@@ -6,8 +6,9 @@ const SEP = ':(?:\\\\{0,2}/){2}'; // :// and JSON's :\/\/
 // A port, not a password: localhost:27017/db
 const PORT = /^\d{1,5}(?:[\\/,?#)\]};:.]|$)/;
 // A command's words up to a flag, on one line or continued with a backslash (the second form is that inside JSON).
+// Quoted words are taken whole, so a ; or | inside one doesn't end the command. A quote with no partner is one character.
 const WRAP = '\\\\\\r?\\n|\\\\{3}n';
-const ARGS = `(?:[^\\n|;&]|\\\\\\r?\\n|&(?!&)){0,600}?(?:[ \\t]|${WRAP})`;
+const ARGS = `(?:[^\\n|;&"']|"[^"\\n]{0,300}"|'[^'\\n]{0,300}'|"(?![^"\\n]{0,300}")|'(?![^'\\n]{0,300}')|\\\\\\r?\\n|&(?!&)){0,600}?(?:[ \\t]|${WRAP})`;
 // A value given to a flag, whole when it's quoted. A $VARIABLE or <placeholder> isn't one.
 const VALUE = `((?<=")[^"\\\\\\n$<][^"\\\\\\n]*|(?<=')[^'\\\\\\n$<][^'\\\\\\n]*|(?<!["'])[^\\s"'\`\\\\$<][^\\s"'\`\\\\]*)()`;
 const GAP = `(?:[ \\t]|${WRAP}){0,9}\\\\?["']?`;
@@ -50,9 +51,9 @@ const RULES = [
   // sshpass -p x: only its own flags before it, since ssh's -p after it is a port.
   [new RegExp(`(\\bsshpass(?:[ \\t]{1,9}-(?:v|P[ \\t]{0,9}[^\\s-][^\\s]{0,80})){0,4}[ \\t]{1,9}-p${GAP})${VALUE}`, 'g'), null, ['sshpass']],
   [new RegExp(`(\\bredis-cli\\b${ARGS}-a${GAP})${VALUE}`, 'g'), null, ['redis-cli']],
-  [/(\bREDISCLI_AUTH=\\?["']?)([^\s"'`\\$<][^\s"'`\\]*)()/g, null, ['REDISCLI_AUTH']],
-  // curl -u me:x, -sSu me:x, --user me:x. In quotes first, where it can hold spaces.
-  [new RegExp(`(\\bcurl\\b${ARGS}(?:-[a-zA-Z]{0,8}u|--(?:proxy-)?user[= ])(?:[ \\t]|${WRAP}){0,9}\\\\?["'][^\\s:"'\`]{0,128}:)([^"'\`\\\\\\n$<][^"'\`\\\\\\n]*)()`, 'g'), null, ['curl']],
+  [/(\b(?:REDISCLI_AUTH|SSHPASS|MYSQL_PWD)=\\?["']?)([^\s"'`\\$<][^\s"'`\\]*)()/g, null, ['REDISCLI_AUTH', 'SSHPASS', 'MYSQL_PWD']],
+  // curl -u me:x, -sSu me:x, --user me:x. In quotes first, where it can hold spaces and the other kind of quote.
+  [new RegExp(`(\\bcurl\\b${ARGS}(?:-[a-zA-Z]{0,8}u|--(?:proxy-)?user[= ])(?:[ \\t]|${WRAP}){0,9}\\\\?["'][^\\s:"'\`]{0,128}:)((?<='[^\\s:"'\`]{0,128}:)(?:[^'\`\\\\\\n$<]|\\\\")(?:[^'\`\\\\\\n]|\\\\")*|(?<="[^\\s:"'\`]{0,128}:)[^"\`\\\\\\n$<][^"\`\\\\\\n]*)()`, 'g'), null, ['curl']],
   [new RegExp(`(\\bcurl\\b${ARGS}(?:-[a-zA-Z]{0,8}u|--(?:proxy-)?user[= ])${GAP}[^\\s:"'\`]{0,128}:)([^\\s"'\`\\\\$<][^\\s"'\`\\\\]*)()`, 'g'), null, ['curl']],
   // mongosh ... -p x, also split over lines with a backslash (docker's -p 27017:27017 is a port)
   [new RegExp(`(\\bmongo(?:sh|dump|restore|export|import|stat|top|files)?\\b${ARGS}-p(?:[ \\t]|${WRAP}){0,9}\\\\?["']?)([^\\s"'\`\\\\-][^\\s"'\`\\\\]{2,})()`, 'gi'), (s) => /^[\d.]+:\d+/.test(s), /mongo/i],
