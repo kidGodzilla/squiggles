@@ -661,6 +661,7 @@ function send0() {
   const ta = $('#cta'), text = ta.value.trim(), f = $('#ccomp'); if ((!text && !f._imgs.length) || !C.ch) return;
   const inv = text.match(/^\/invite(?:\s+(.*))?$/i);
   if (inv && !f._imgs.length) { // /invite [@a @b]: the Add people picker with those picked
+    if (document.body.classList.contains('invited')) return toast('Only the owner adds people to channels.');
     if (!C.ch.startsWith('ch:') || unjoined(C.ch)) return toast(C.ch.startsWith('ch:') ? 'Join the channel to add people.' : 'Only channels people made take /invite.');
     ta.value = ''; C.size(); draftSet(dkey(C.ch), ''); paintMirror(ta);
     return addOpen(C.ch, (inv[1] || '').split(/[\s,]+/).map((x) => x.replace(/^@/, '').toLowerCase()).filter(Boolean));

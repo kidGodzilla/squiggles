@@ -518,6 +518,20 @@ try {
   await cdp('Emulation.setTouchEmulationEnabled', { enabled: false }); await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   ok(await signInWith('sam-own-12') && await ev("S.me === 'sam' && document.body.classList.contains('invited')"), "Sam's passcode on the lock screen opens the room as Sam");
   await ev("setView('chat'), true"); await pause(1500); await shot('1440-person-passcode-chat');
+  // What the server refuses Sam isn't on Sam's page: making channels, adding people, Review.
+  const shown = (sel) => ev(`[...document.querySelectorAll(${JSON.stringify(sel)})].filter((e) => e.checkVisibility()).length`);
+  for (const [w, h] of [[1440, 900], [390, 844]]) {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 600 }); await cdp('Emulation.setTouchEmulationEnabled', { enabled: w < 600 }); await pause(600);
+    ok(await shown('[data-make], #cadd') === 0, `${w} px: Sam sees no Create channel or Add people`);
+    await ev("openMenu('h:channels', 20, 20), true"); await pause(200); ok(await shown('#cmenu [data-k=make]') === 0 && await shown('#cmenu [data-k]') > 0, `${w} px: the Channels menu opens without Create channel`); await ev('closeMenu(), true');
+    await ev('appsOpen(), true'); await pause(400); const tiles = await ev("[...document.querySelectorAll('#appsPop [data-app]')].filter((e) => e.checkVisibility()).map((e) => e.dataset.app)"); await shot(`${w}-person-apps`);
+    ok(!tiles.includes('merge') && tiles.includes('chat') && tiles.includes('settings'), `${w} px: Sam's app menu has no Review (${tiles.join()})`); await ev('appsClose(false), document.activeElement?.blur(), true');
+    await ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: '8', bubbles: true })), true"); await pause(200); ok(await ev('B.view') === 'chat', `${w} px: key 8 doesn't open Review for Sam`);
+    await ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true })), true"); await pause(400);
+    ok(!/Review|Merge/.test(await ev("document.querySelector('#keysBox').innerText")), `${w} px: Sam's shortcut sheet names no Review`); await ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true");
+  }
+  ok(await ev("document.body.classList.remove('invited'), appsOpen(), true") && await shown('#appsPop [data-app=merge]') === 1, 'the same page without the class shows Review'); await ev("appsClose(false), document.body.classList.add('invited'), true");
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: false }); await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }); await pause(400);
   await security(); ok(await ev("document.querySelector('#passPeople').offsetHeight === 0"), 'Sam sees no Other people');
   await ev("api('/defaults', { effort: 'low' }).catch(() => {}), true"); await pause(600); await shot('1440-person-passcode-refused');
   ok(await signInWith('shots-code-4321') && await ev("S.me !== 'sam' && !document.body.classList.contains('invited')"), 'the room passcode afterwards is not left as Sam');

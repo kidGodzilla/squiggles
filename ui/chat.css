@@ -175,6 +175,7 @@
 .cadd:hover { color: var(--text); background: var(--panel2) }
 .cmk { display: block; width: 100%; height: 32px; margin-top: 10px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--accent); font-size: 14px; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .cmk:is(:hover, :focus-visible) { background: var(--panel2) }
+@media (pointer: coarse) { .cmk { height: 44px } } /* Browse channels is a touch target */
 #cmake { width: min(440px, calc(100vw - 32px)); max-height: min(640px, calc(100dvh - 64px)); padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); box-shadow: 0 24px 64px rgba(0,0,0,.35); overflow: hidden }
 #cmake[open] { display: flex; animation: fadein 150ms var(--ease, ease) }
 #cmake::backdrop { background: rgba(6,7,12,.55) }

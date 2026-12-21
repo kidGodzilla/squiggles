@@ -8,3 +8,6 @@ window.fetch = async (url, opts) => {
   }
   return r;
 };
+
+// Review merges the owner's gated work, so someone signed in with their own passcode has no Review: its tile is hidden in room.css; the number keys skip it too.
+window.appShut = (v) => document.body.classList.contains('invited') && v === 'merge';

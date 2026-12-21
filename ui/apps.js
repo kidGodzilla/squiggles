@@ -81,12 +81,13 @@ function appsClose(back) {
 function appsOut(e) { if (!e.target.closest('#appsPop, #appsBtn, #appsScrim')) appsClose(false); }
 function appsGo(v) {
   appsClose(true);
+  if (appShut(v)) return;
   if (v === 'settings') { if (!SEC_OF[B.view] || SET_PHONE.matches) openSettingsApp(); return; } // the list on phone, the last section on desktop
   if (v !== B.view) setView(v);
 }
 // Arrows move through the grid (4 across), then the line under it; Enter opens; a letter jumps, again for the next one (C, C: Chat, Calendar).
 function appsKeys(e) {
-  const items = [...appsPop().querySelectorAll('[data-app]')], i = items.indexOf(document.activeElement), k = e.key;
+  const items = [...appsPop().querySelectorAll('[data-app]')].filter((b) => b.checkVisibility()), i = items.indexOf(document.activeElement), k = e.key;
   const move = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 4, ArrowUp: -4 }[k];
   let to = -1;
   if (k === 'Escape' || (k === 'Tab' && !e.shiftKey && i === items.length - 1) || (k === 'Tab' && e.shiftKey && i === 0)) { e.preventDefault(); e.stopPropagation(); return appsClose(true); }

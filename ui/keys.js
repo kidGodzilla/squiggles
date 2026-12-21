@@ -33,7 +33,10 @@ const KEYS = [
     ['?', 'This list'],
   ]],
 ];
-if (typeof module === 'object') module.exports = { KEYS };
+// Someone signed in with their own passcode has no Review, so its keys leave the sheet.
+const SHUT_KEYS = { '⌘ 1–7': ['⌘ 1–5, 7', ', Review'], '1–8': ['1–7', ', Review'], 'j k': ['j k', ', Merge'], d: null };
+const shutRows = (rows, invited = typeof document === 'object' && document.body.classList.contains('invited')) => (invited ? rows.filter(([k]) => SHUT_KEYS[k] !== null).map(([k, w]) => (SHUT_KEYS[k] ? [SHUT_KEYS[k][0], w.replace(SHUT_KEYS[k][1], '')] : [k, w])) : rows);
+if (typeof module === 'object') module.exports = { KEYS, shutRows };
 
 if (typeof document === 'object') {
   const mac = /Mac|iP(hone|ad|od)/.test(navigator.platform || navigator.userAgent), mod = (e) => (mac ? e.metaKey : e.ctrlKey);
@@ -43,7 +46,7 @@ if (typeof document === 'object') {
   function openKeys() {
     if (document.body.classList.contains('locked')) return;
     help().querySelector('.panel').innerHTML = `<div style="display:flex;align-items:baseline;gap:12px"><h2 style="flex:1">Keyboard shortcuts</h2><button class="chip" data-a="close">Close</button></div>`
-      + KEYS.map(([g, rows]) => `<h3>${g}</h3><dl class="keys">${rows.map(([k, w]) => `<dt>${label(k).split(' ').map((x) => `<kbd>${x}</kbd>`).join(' ')}</dt><dd>${label(w)}</dd>`).join('')}</dl>`).join('');
+      + KEYS.map(([g, rows]) => `<h3>${g}</h3><dl class="keys">${shutRows(rows).map(([k, w]) => `<dt>${label(k).split(' ').map((x) => `<kbd>${x}</kbd>`).join(' ')}</dt><dd>${label(w)}</dd>`).join('')}</dl>`).join('');
     help().classList.add('on');
   }
   const closeKeys = () => help().classList.remove('on');
@@ -113,7 +116,7 @@ if (typeof document === 'object') {
     if (document.querySelector('.overlay.on, .pop.on, #morePanel.on, #appsPop.on')) return;
     if (B.view !== ksel?.view) ksel = null;
     let act;
-    if (/^[1-8]$/.test(k)) act = () => { const v = OLD_KEYS[k - 1]; if (v !== B.view) setView(v); };
+    if (/^[1-8]$/.test(k)) act = () => { const v = OLD_KEYS[k - 1]; if (appShut(v)) return; if (v !== B.view) setView(v); };
     else if (k === ',') act = () => setView('settings');
     else if ((k === '[' || k === ']') && office) act = () => step(k === ']' ? 1 : -1);
     else if (k === 'c') act = () => {
