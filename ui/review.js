@@ -35,7 +35,7 @@ function watchCard(w) {
     ${w.why ? `<p class="askwhy">${esc(w.why)}</p>` : ''}
     ${watchBody(w)}
     ${w.runsFor ? `<p class="asknote">Runs for ${esc(w.runsFor)}: output reaches a non-Claude model.</p>` : ''}
-    <div class="askb">${canApprove() ? `<button class="chip primary" type="button" data-wa="approve" data-w="${esc(w.id)}">Approve</button>` : `<span class="asknote">${hostOnly('Approve')}</span>`}<button class="chip" type="button" data-wa="drop" data-w="${esc(w.id)}">Drop</button>${askOwner(w.by, w.id, w.why || w.cmd)}</div>
+    <div class="askb">${canRun() ? `<button class="chip primary" type="button" data-wa="approve" data-w="${esc(w.id)}">Approve</button>` : `<span class="asknote">${offHere('Approve')}</span>`}<button class="chip" type="button" data-wa="drop" data-w="${esc(w.id)}">Drop</button>${askOwner(w.by, w.id, w.why || w.cmd)}</div>
   </div>`;
 }
 // The user's step on a waiting task: one plain line that opens the step's modal (steps.js). CLI: needs; task needs|after <id> done <n>.

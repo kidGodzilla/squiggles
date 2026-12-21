@@ -6,12 +6,12 @@ import vm from 'node:vm';
 const read = (f) => readFileSync(new URL('../ui/' + f, import.meta.url), 'utf8');
 
 // asks.js and the Team card's watch rows, run for real against stubs for the page around them.
-function card(w) {
+function card(w, can = { run: true }) {
   const board = read('board.js'), from = board.indexOf('const WATCH_STATE'), to = board.indexOf('// People:', from);
   const page = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => '' : page), set: () => true, apply: () => page, construct: () => page });
   const ctx = vm.createContext({ document: page, window: page, $: page, setInterval: page, setTimeout: page, addEventListener: page, api: page, toast: page, S: { sq: {} }, B: { watches: { kit: [w] } }, when: () => 'noon',
     esc: (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]) });
-  return vm.runInContext(`${read('asks.js')}\n${board.slice(from, to)}\nwatchRows('kit')`, ctx);
+  return vm.runInContext(`${read('asks.js')}\n${board.slice(from, to)}\nASK.can = ${JSON.stringify(can)}; watchRows('kit')`, ctx);
 }
 const pending = { id: 'w1', owner: 'kit', state: 'pending', every: 6e4, hash: 'h', cwd: '/tmp/some-folder', ignore: '^noise$', cmd: `${'echo padding; '.repeat(150)}rm -rf /tmp/THE-TAIL` };
 
@@ -24,6 +24,9 @@ test('the card shows the folder, the ignore pattern and the Approve button', () 
   assert.ok(h.includes('/tmp/some-folder'));
   assert.ok(h.includes('^noise$'));
   assert.match(h, /data-a="wapprove"/);
+});
+test('no Approve where the server says Run is off', () => {
+  assert.doesNotMatch(card(pending, { run: false, why: 'off over a public link' }), /data-a="wapprove"/);
 });
 test('a risky command is called out', () => {
   assert.match(card(pending), /class="askrisk">Careful: [^<]*delet/i);

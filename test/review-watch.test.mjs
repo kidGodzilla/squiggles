@@ -53,13 +53,16 @@ test('watches count in a chat line: the lead sees all, a 1:1 its own', () => {
   assert.equal(t.rvWaiting('boss').watches, 1);
   assert.equal(t.rvWaiting('other').watches, 0);
 });
-test("on the tailnet, commands stay open near the top; a watch says where to approve it", () => {
-  const { html } = page({ can: { ...away, port: 4399 }, watches: [w], asks: [ask] });
+test("on the tailnet, commands stay open near the top, and a watch is approved there like Run", () => {
+  const { html } = page({ can: away, watches: [w], asks: [ask] });
   assert.doesNotMatch(html, /<details/, 'nothing to open first');
   assert.ok(html.indexOf('1 command to run') >= 0 && html.indexOf('1 command to run') < html.indexOf('1 watch to approve'));
+  assert.match(html, /data-wa="approve"/);
+});
+test("where Run is off, a watch says the server's reason instead of Approve", () => {
+  const { html } = page({ can: { run: false, why: 'Run is off over a public Funnel link: use the computer running the room, or your tailnet' }, watches: [w] });
   assert.doesNotMatch(html, /data-wa="approve"/);
-  assert.match(html, /Approve works only on the computer running the room/);
-  assert.match(html, /href="http:\/\/localhost:4399\/\?view=merge"/);
+  assert.match(html, /off over a public Funnel link/);
 });
 test('no Approve until the server has answered', () => {
   assert.doesNotMatch(page({ can: { run: false }, watches: [w] }).html, /data-wa="approve"/);
@@ -68,8 +71,8 @@ test('the server hands watches to the list, and a live update reloads it', () =>
   assert.match(read('server.mjs'), /'\/api\/needs'.*watches: watches\.list\(\{\}\)/);
   assert.match(read('ui/room.js'), /case 'watches': loadWatches\(\); loadBlocked\(\);/);
 });
-test("the Team card drops Approve off the room's computer", () => {
-  assert.match(read('ui/board.js'), /w\.state === 'pending' && ASK\.can\.local !== false \? `<button data-a="wapprove"/);
+test('the Team card shows Approve where Run works, like Review', () => {
+  assert.match(read('ui/board.js'), /w\.state === 'pending' && canRun\(\) \? `<button data-a="wapprove"/);
 });
 test('Review scrolls as one, so a tall card leaves the branches reachable', () => {
   const css = read('ui/room.css');

@@ -234,7 +234,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - The private-data fence refuses a script fed in by xargs (`xargs sh`, `xargs -I{} sh -c '{} box'`), reads xargs flags clustered ahead of the mark (`-0I{}`), and stays fast on a long run of `function` words, so a slow check can't fail open.
 
 ### Changed
-- Run works at your tailnet address too, with the room passcode typed there in the last 5 minutes. Public links (Funnel, Cloudflare) and other people can't run commands, and approving a watch stays on the room's computer.
+- Run works at your tailnet address too, with the room passcode typed there in the last 5 minutes. Public links (Funnel, Cloudflare) and other people can't run commands. Approving a watch works wherever Run does, behind the same check.
 - Review: commands to run are always open, near the top, on every device.
 - Commands and steps a squiggle files for you go past the lead first, so Review shows only what needs you. The squiggle says what it tried and which teammate it asked (`--tried`, `--asked`). The lead passes it on or sends it back with who should do it (`needs lead`, `ask pass|back`, `task needs|after <id> pass|back <n>`); you can do the same in Settings, Team. Your open steps from before this wait for the lead's check too. A room with no lead works as before.
 - Review: your steps and command asks are one plain line each; tap it for the full text with Copy on every command, Ask, Walk through it and Done or Run. Merge tab steps open the same way.

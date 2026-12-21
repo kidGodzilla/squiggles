@@ -2264,10 +2264,10 @@ const server = http.createServer(async (req, res) => {
           broadcast('*room', { k: 'room', action: 'watches' }); return json(res, w);
         }
         if (b.op === 'drop') { if (!who) { try { pass.session(req, "dropping a squiggle's watch"); } catch (e) { return json(res, { error: e.message, ...(e.unlock && { unlock: true }) }, e.code || 403); } } const boss = !who || !!loadSquiggle(who)?.lead; const w = watches.drop(String(b.id || ''), { by: who || 'owner', boss }); broadcast('*room', { k: 'room', action: 'watches' }); return json(res, w); }
-        // Approving runs a command unattended: the owner only, from an unlocked browser (same gate as Run on an ask).
+        // Approving runs a command unattended: the owner only, where Run works and behind the same gate (a fresh code off this computer).
         if (b.op === 'approve') {
           if (who) return json(res, { error: `only ${USER} approves a watch, on the Review tab` }, 403);
-          try { pass.owner(req); } catch (e) { return json(res, { error: e.message, ...(e.unlock && { unlock: true }) }, e.code || 401); }
+          try { pass.runner(req, 'approving a watch'); pass.fresh(req, 'approving a watch'); } catch (e) { return json(res, { error: e.message, ...(e.unlock && { unlock: true }), ...(e.stepUp && { stepUp: true }) }, e.code || 401); }
           const w = watches.approve(String(b.id || ''), String(b.hash || '')); broadcast('*room', { k: 'room', action: 'watches' }); return json(res, w);
         }
         return json(res, { error: 'op must be add, approve or drop' }, 400);

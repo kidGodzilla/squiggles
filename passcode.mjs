@@ -115,7 +115,7 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
     return true;
   }
 
-  // Approving a watch: the room's own computer only. isLocal (no x-forwarded-for, Host not .ts.net: tailscale serve proxies
+  // The room's own computer: isLocal (no x-forwarded-for, Host not .ts.net: tailscale serve proxies
   // tailnet requests to 127.0.0.1) and a live cookie. No CLI pass, no local skips.
   function owner(req, what = 'approving a watch') {
     const p = cfg(); if (!p?.hash) throw err(`Set a room passcode first (Settings > Security): ${what} needs it`, 401);
@@ -124,14 +124,14 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
     return true;
   }
 
-  // Running an ask: the room's own computer, or the shared tailnet address. A live cookie either way; never a public link, never
+  // Running an ask or approving a watch: the room's own computer, or the shared tailnet address. A live cookie either way; never a public link, never
   // a person's own code. Away from the computer the caller's process can't be seen, so the code must also have been typed
   // in the last few minutes: a stolen or forgotten session runs nothing.
-  function runner(req) {
+  function runner(req, what = 'running an ask') {
     if (guest(req)) throw err('Only the owner runs commands', 403);
-    if (isLocal(req)) return owner(req, 'running an ask');
-    const via = publicVia(req); if (via) throw err(`Run is off over a public ${via} link: use the computer running the room, or your tailnet`, 403);
-    const p = cfg(); if (!p?.hash) throw err('Set a room passcode first (Settings > Security): running an ask needs it', 401);
+    if (isLocal(req)) return owner(req, what);
+    const via = publicVia(req); if (via) throw err(`${what[0].toUpperCase()}${what.slice(1)} is off over a public ${via} link: use the computer running the room, or your tailnet`, 403);
+    const p = cfg(); if (!p?.hash) throw err(`Set a room passcode first (Settings > Security): ${what} needs it`, 401);
     if (!hasSession(req, p)) throw Object.assign(err('Unlock with the room passcode first', 401), { unlock: true });
     return true;
   }

@@ -100,10 +100,23 @@ test('tailnet: only the bytes the card showed', async () => {
   const b = remote(), a = file(); await b.unlock(CODE);
   const r = await b.run(a, crypto.createHash('sha256').update('other').digest('hex')); assert.ok(r.status >= 400); await still(a);
 });
-test("approving a watch stays on the room's computer", async () => {
-  const b = remote(), w = watches.add({ owner: 'dev', cmd: 'true', every: '1h', cwd: WORK }); await b.unlock(CODE);
-  const r = await b.post('/api/watches', { op: 'approve', id: w.id, hash: w.hash, sha: w.hash }); assert.equal(r.status, 403, JSON.stringify(r.body)); assert.match(r.body.error, /only on the computer running the room/);
-  assert.equal(watches.list({ all: true }).find((x) => x.id === w.id).state, 'pending');
+// Approving a watch: anywhere Run works, behind the same gate.
+const watch = () => watches.add({ owner: 'dev', cmd: 'true', every: '1h', cwd: WORK });
+const approve = (b, w) => b.post('/api/watches', { op: 'approve', id: w.id, hash: w.hash });
+const stateOf = (w) => watches.list({ all: true }).find((x) => x.id === w.id).state;
+test('tailnet: approving a watch needs a live session and the code from the last 5 minutes', async () => {
+  const w = watch(); assert.equal((await approve(remote(), w)).status, 401); assert.equal(stateOf(w), 'pending');
+  const t = remote(); await t.unlock(ANA); assert.ok((await approve(t, w)).status >= 400, 'not with a person\'s own code'); assert.equal(stateOf(w), 'pending');
+  const b = remote(); await b.unlock(CODE); later(6);
+  const r = await approve(b, w); assert.equal(r.body.stepUp, true, JSON.stringify(r.body)); assert.equal(stateOf(w), 'pending');
+  assert.equal((await b.post('/api/passcode', { op: 'confirm', code: CODE })).status, 200);
+  const f = browser(HOST, { ...TAILNET, 'tailscale-funnel-request': '?1' }); for (const [k, v] of b.jar) f.jar.set(k, v);
+  const pub = await approve(f, w); assert.equal(pub.status, 403, 'not over Funnel, even fresh'); assert.match(pub.body.error, /Approving a watch is off over a public Funnel link/); assert.equal(stateOf(w), 'pending');
+  const ok = await approve(b, w); assert.equal(ok.status, 200, JSON.stringify(ok.body)); assert.equal(stateOf(w), 'on');
+});
+test("the room's computer still approves a watch with its own live session, and not without one", async () => {
+  later(60); const w = watch(); assert.equal((await approve(browser(`localhost:${port}`), w)).status, 401); assert.equal(stateOf(w), 'pending');
+  const r = await approve(host, w); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(stateOf(w), 'on');
 });
 test("the room's computer still runs with its own live session, and not without one", async () => {
   const a = file(); later(60); assert.equal((await host.run(a)).status, 200); await ran(a);
@@ -112,8 +125,8 @@ test("the room's computer still runs with its own live session, and not without 
 
 // The page itself, as the tailnet sees it: the browser sends the header tailscale serve adds.
 for (const [w, h] of [[390, 844], [1440, 900]]) {
-  test(`${w} px: commands are open near the top of Review, and Run asks for the code and runs`, { skip: noChrome, timeout: 60e3 }, async () => {
-    const a = file(), b = file('Restarts the test printer queue so the stuck page clears'), cport = await freePort(), dir = path.join(top, `chrome-${w}`);
+  test(`${w} px: commands are open near the top of Review, and Run asks for the code and runs, Approve approves`, { skip: noChrome, timeout: 60e3 }, async () => {
+    const a = file(), b = file('Restarts the test printer queue so the stuck page clears'), wt = watch(), cport = await freePort(), dir = path.join(top, `chrome-${w}`);
     const chrome = spawn(CHROME, ['--headless=new', '--use-mock-keychain', `--remote-debugging-port=${cport}`, `--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' }); procs.push(chrome);
     const tgt = await until('Chrome', () => fetch(`http://127.0.0.1:${cport}/json/list`).then((r) => r.json()).then((l) => l.find((t) => t.type === 'page')));
     const ws = new WebSocket(tgt.webSocketDebuggerUrl); await new Promise((r) => (ws.onopen = r));
@@ -143,6 +156,7 @@ for (const [w, h] of [[390, 844], [1440, 900]]) {
       assert.equal(await ev("document.querySelector('#pop [data-do=run]').textContent"), 'Run', 'not Running before the code');
       await ev(`(() => { document.querySelector('#daskCode').value = ${JSON.stringify(CODE)}; return true; })()`); await go('#daskForm .primary');
       await ran(a); await still(b);
+      await go(`#mergeView [data-wa=approve][data-w="${wt.id}"]`); await until('approve confirm', () => ev("document.querySelector('#dask').classList.contains('on')")); await shot('watch'); await go('#daskForm .primary'); await until('the watch approved', () => stateOf(wt) === 'on', 8e3);
     } finally { ws.close(); chrome.kill('SIGKILL'); }
   });
 }

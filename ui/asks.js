@@ -61,11 +61,8 @@ const askWarn = (c, more, r) => `${r.length ? `<p class="askrisk">Careful: ${esc
     ${c.hidden || more ? `<p class="askrisk">Contains ${c.hidden + more} hidden or control character${c.hidden + more === 1 ? '' : 's'}, shown in brackets.</p>` : ''}
     ${c.blank || c.pad ? `<p class="askrisk">Padded with ${c.blank ? `${c.blank} blank lines in a row` : 'long runs of spaces'}, shown in brackets.</p>` : ''}
     ${c.other ? `<p class="asknote">Contains ${c.other} non-ASCII character${c.other === 1 ? '' : 's'}.</p>` : ''}`;
-// Run where the server takes it, or would once unlocked. A watch runs unattended, so approving one stays on the room's computer.
-const canRun = () => !!(ASK.can.run || ASK.can.unlock), canApprove = () => canRun() && ASK.can.local !== false;
-// The shared address never gets Approve, even opened on that computer, so say which page does.
-const hostOnly = (what) => { const at = ASK.can.port && `localhost:${+ASK.can.port}`;
-  return `${what} works only on the computer running the room${at ? `, at <a href="http://${at}/?view=merge" target="_blank" rel="noopener">${at}</a>` : ''}.`; };
+// Run and approving a watch where the server takes them, or would once unlocked; elsewhere the server says why.
+const canRun = () => !!(ASK.can.run || ASK.can.unlock), offHere = (what) => esc(ASK.can.why || `${what} is off here.`);
 // A pending watch runs by itself once approved, so its card shows everything the hash covers, uncut.
 function watchBody(w) {
   const c = showCmd(w.cmd), d = showCmd(w.cwd || ''), i = showCmd(w.ignore || '');
@@ -87,7 +84,7 @@ function openAsk(el, id) {
     ${askWarn(c, d.hidden + (rl?.hidden || 0) + why.hidden, risky(a.cmd))}
     <div class="cpb"><pre class="askcmd"><code>${c.html}</code></pre><button class="cpbtn" type="button" data-do="copy">Copy</button></div>
     <p class="asknote">Runs in <code>${d.html}</code>${rl ? `, which is <code>${rl.html}</code>` : ''}${c.lines > 1 ? `, ${c.lines} lines` : ''}. ${who}, ${esc(a.id)}, ${esc(askTime(a.created))}.</p>
-    ${can ? '' : `<p class="asknote">${esc(ASK.can.why || 'Run is off here.')}</p>`}
+    ${can ? '' : `<p class="asknote">${offHere('Run')}</p>`}
     <div class="mft"><button type="button" class="bad" data-do="deny">Deny</button>${S.sq[a.by] ? `<button type="button" data-do="ask">Ask ${who}</button>` : ''}${can ? '<button type="button" class="go" data-do="run">Run</button>' : ''}</div>`, {
     copy: async (b) => { await copyText(shown.cmd); copied(b); },
     ask: () => { closePop(); discuss(a.by, aboutLine(a.id, a.why || a.cmd)); },
