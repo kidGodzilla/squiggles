@@ -490,8 +490,7 @@ if (!listSquiggles().length) {
 }
 const providerOf = (s) => providerFor(s, CONFIG);
 // A provider usage limit holds nothing: the turn just ends and the next wake tries again; limits often reset early.
-// Codex: one `codex app-server` per squiggle, kept between turns, so MCP servers live on (computer use
-// keeps its window bindings). Each wake is a turn on the saved thread; messages mid-turn steer it.
+// Codex: one `codex app-server` per squiggle, kept between turns. Each wake is a turn on the saved thread; messages mid-turn steer it.
 const shortEv = (s) => (typeof s === 'string' ? maskCut(s, 6000) : '');
 // The ChatGPT app bundles a newer Codex CLI than ~/.local/bin; older CLIs reject current models on ChatGPT sign-in.
 const CODEX_APP_BIN = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
@@ -511,7 +510,7 @@ function codexServer(s) {
   const askGit = () => timed(`git common-dir ${s.id}`, () => execFileSync('git', ['-C', home(s.cwd), 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).trim();
   try { let dir; try { dir = gitDirs(home(s.cwd)).common; } catch { dir = askGit(); } roots.push(dir); } catch {}
   // codex/guard.mjs as a PreToolUse hook: the workspace-write sandbox reads everywhere and has network.
-  const proc = startCli(s, codexBin(), ['app-server', '-c', codexHook.hookConfig(), '-c', 'sandbox_mode="workspace-write"', '-c', 'approval_policy="never"',
+  const proc = startCli(s, codexBin(), ['app-server', '-c', codexHook.hookConfig(), ...codexHook.toolsOff(), '-c', 'sandbox_mode="workspace-write"', '-c', 'approval_policy="never"',
     // The agents CLI talks to this server over HTTP; the journal lives in the squiggle's folder.
     '-c', 'sandbox_workspace_write.network_access=true', '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`],
   { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } });

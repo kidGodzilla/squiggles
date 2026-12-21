@@ -311,6 +311,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- Codex squiggles start with the Codex app's browser, computer use, plugins and MCP servers off; the app itself keeps them.
 - The app menu's key hint no longer names Review's key for someone signed in with their own passcode.
 - Someone signed in with their own passcode no longer sees Create channel, Add people or Review, which the server refuses them anyway; number keys and the shortcut sheet skip Review too. Browse channels is 44 px tall on touch screens.
 - Where a watch can't be approved from this page, the Team card says why instead of just hiding Approve.
