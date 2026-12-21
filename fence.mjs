@@ -376,7 +376,7 @@ function treeReason(cmd, cwd, home) {
     const [c, ...args] = w; if (!c) continue;
     const name = path.basename(c);
     if (name === 'cd' || name === 'pushd') { const t = args[0] ? args[0].replace(homeArg(home), home) : home; cur = /^[-~]|\$/.test(t) ? home : path.resolve(cur, t); continue; }
-    const rx = RECURSE[name];
+    const rx = Object.hasOwn(RECURSE, name) && RECURSE[name]; // constructor, toString... are not commands
     if (!rx || (rx !== true && !args.some((a) => rx.test(a)))) continue;
     if (name === 'find') while (/^-[HLPEXdsx]+$/.test(args[0] || '')) args.shift();
     let ops = [];

@@ -51,3 +51,10 @@ test('the Pi guard refuses instead of throwing, and still fences', async () => {
 test('ordinary calls still pass every guard', () => {
   for (const f of GUARDS) assert.equal(hook(f, call('ls')).status, 0, f);
 });
+test('a command word every object inherits (constructor, toString, __proto__) gets a normal answer, not a crash', () => {
+  for (const c of ['constructor x', 'toString -r .', 'hasOwnProperty a b', '__proto__ -r ~', 'cd /tmp; valueOf -R ~']) {
+    assert.equal(commandReason(c, '/tmp'), '', c);
+    for (const f of GUARDS) assert.equal(hook(f, call(c)).status, 0, `${f}: ${c}`);
+  }
+  assert.ok(commandReason('grep -r x ~', '/tmp'), 'grep -r from home still refuses');
+});
