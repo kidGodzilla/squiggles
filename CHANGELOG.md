@@ -311,6 +311,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- Where a watch can't be approved from this page, the Team card says why instead of just hiding Approve.
 - The command guard no longer refuses a command named like a built-in JavaScript name (`constructor`, `toString`) by crashing.
 - `suggest --help` (or any lone flag) prints usage instead of filing a suggestion titled after the flag.
 - A banner (session limit, meeting on) is never under a chat window: windows open, drag and move below it.

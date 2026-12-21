@@ -72,7 +72,7 @@ test('the server hands watches to the list, and a live update reloads it', () =>
   assert.match(read('ui/room.js'), /case 'watches': loadWatches\(\); loadBlocked\(\);/);
 });
 test('the Team card shows Approve where Run works, like Review', () => {
-  assert.match(read('ui/board.js'), /w\.state === 'pending' && canRun\(\) \? `<button data-a="wapprove"/);
+  assert.match(read('ui/board.js'), /w\.state !== 'pending' \? '' : canRun\(\) \? `<button data-a="wapprove"/);
 });
 test('Review scrolls as one, so a tall card leaves the branches reachable', () => {
   const css = read('ui/room.css');

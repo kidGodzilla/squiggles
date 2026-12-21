@@ -26,7 +26,10 @@ test('the card shows the folder, the ignore pattern and the Approve button', () 
   assert.match(h, /data-a="wapprove"/);
 });
 test('no Approve where the server says Run is off', () => {
-  assert.doesNotMatch(card(pending, { run: false, why: 'off over a public link' }), /data-a="wapprove"/);
+  const h = card(pending, { run: false, why: 'off over a public link' });
+  assert.doesNotMatch(h, /data-a="wapprove"/);
+  assert.match(h, /off over a public link/); // the server's reason, not a bare gap
+  assert.match(h, /data-a="wdrop"/);
 });
 test('a risky command is called out', () => {
   assert.match(card(pending), /class="askrisk">Careful: [^<]*delet/i);
