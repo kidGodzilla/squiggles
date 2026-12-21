@@ -265,6 +265,7 @@ const cmds = {
   // Suggestions: suggest "<one line>" [evidence path/url] files one for the lead; similar titles dedupe.
   suggest: async () => {
     const big = a[0] === '--big', x = big ? a.slice(1) : a; // --big: a medium or large change the team weighs in on first
+    if (!x[0] || /^-/.test(x[0])) return 'suggest [--big] "<one line>" [evidence path or url]'; // --help files nothing
     const r = await call('/tasks', { op: 'suggest', title: x[0], evidence: x.slice(1).join(' ') || undefined, by: process.env.AGENTS_ID, ...(big ? { size: 'big' } : {}) });
     return r.dup ? `already suggested as ${r.id}: ${r.title}${r.decision ? ` (${r.decision}${r.why ? `: ${r.why}` : ''})` : ''}` : big ? `${r.id} filed as a big idea; the team weighs in on their dream wakes, then the lead brings it to the user` : `${r.id} suggested; the lead sees it with the next team report`;
   },

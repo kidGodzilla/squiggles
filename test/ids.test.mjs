@@ -25,3 +25,11 @@ test('an old tasks.json with no high-water mark starts from its highest id', () 
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'tasks.json'), 'utf8')).last, 8);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('suggest --help is refused, not filed as a suggestion titled --help', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ids-'));
+  const b = createBoard(dir, () => {});
+  for (const title of ['--help', '-h', '--big']) assert.throws(() => b.taskOp({ op: 'suggest', title }), /is a flag, not a suggestion/);
+  assert.equal(b.taskOp({ op: 'suggest', title: '-v prints nothing in the CLI' }).kind, 'suggestion');
+  fs.rmSync(dir, { recursive: true, force: true });
+});

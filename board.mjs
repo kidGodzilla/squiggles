@@ -337,6 +337,7 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
     // Similar titles (open or declined) count as the same suggestion. accept turns it into a normal task; decline closes it.
     if (op === 'suggest') {
       if (!String(title || '').trim()) throw new Error('a suggestion needs one line saying what you noticed');
+      if (/^-{1,2}[a-z-]*$/i.test(String(title).trim())) throw new Error(`"${String(title).trim()}" is a flag, not a suggestion: suggest [--big] "<one line>" [evidence path or url]`);
       const same = t.find((x) => x.kind === 'suggestion' && (x.status !== 'done' || x.decision === 'declined') && similar(x.title, title));
       if (same) { if (by && by !== same.by && !(same.also || []).includes(by)) { same.also = [...(same.also || []), by]; saveTasks(t); } return { ...same, dup: true }; }
       const n = lastId(t) + 1;
