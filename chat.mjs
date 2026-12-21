@@ -78,7 +78,8 @@ export function roomMessage(row, ch) {
 function turns(events) {
   const out = []; let cur = null;
   for (const e of events) {
-    if (e.k === 'user' && !cur) { cur = { start: e, events: [] }; out.push(cur); }
+    // `wait`: a message shown when it came, read later; its own turn opens at `start`.
+    if ((e.k === 'start' || (e.k === 'user' && !e.wait)) && !cur) { cur = { start: e, events: [] }; out.push(cur); }
     if (cur) cur.events.push(e); else out.push({ start: null, events: [e] });
     if (e.k === 'end') cur = null;
   }

@@ -449,7 +449,7 @@ function paintStream(keep) {
 function newPill(n) { C.fresh += n; const b = $('#cnew'); b.textContent = `${C.fresh} new message${C.fresh === 1 ? '' : 's'} ↓`; b.hidden = false; }
 async function loadStream(id = C.ch) {
   if (id === 'browse') return;
-  const seq = ++C.seq, r = await api(`/chat/read?ch=${encodeURIComponent(id)}&n=200`);
+  const seq = ++C.seq, r = await api(`/chat/read?ch=${encodeURIComponent(id)}&n=200&human=${encodeURIComponent(me().id)}`);
   if (seq !== C.seq && id === C.ch) return; // a newer read for this channel is on its way
   if (!r || r.error) { if (id === C.ch && !C.cache.has(id)) { $('#cstream').innerHTML = `<p class="cempty">${esc(r?.error ? `Couldn't open ${chName(id)}: ${r.error}` : `Couldn't reach the room. It retries when the room is back.`)}</p>`; C.shown = ''; } return; }
   C.cache.set(id, r.messages || []);

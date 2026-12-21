@@ -59,6 +59,7 @@ import { channels as chatChannels, browse as chatBrowse, streamFor as chatStream
 import { dataDir, loadConfig, providerFor, tempWorkspace, CODEX_MODELS } from './config.mjs';
 import { migrate } from './migrate.mjs';
 import { createChatRooms } from './chat-rooms.mjs';
+import { createAudience, createHelpers, union } from './audience.mjs';
 import { createSchedule, wakeToken, stampWake, parseWakes, wakeDue } from './schedule.mjs';
 import { makeGuard, tailnetName } from './guard.mjs';
 import { makePasscode, publicVia } from './passcode.mjs';
@@ -184,7 +185,7 @@ const R = (id) => {
 };
 function saveState() {
   const out = {};
-  for (const [id, { proc, caff, cx, cxThread, cxLast, sig, subs, bg, bgUse, mid, held, heldT, prechecking, ...r }] of rt) out[id] = r;
+  for (const [id, { proc, caff, cx, cxThread, cxLast, sig, subs, bg, bgP, bgUse, mid, held, heldT, prechecking, ...r }] of rt) out[id] = r;
   // Every '*' key is server state; a fixed list dropped '*alerted'.
   for (const k of Object.keys(persisted)) if (k[0] === '*' && persisted[k]) out[k] = persisted[k];
   fs.writeFileSync(STATE, JSON.stringify(out, null, 2));
@@ -193,13 +194,16 @@ function saveState() {
 // ---------- events ----------
 const clients = new Set();
 // `stored` is what goes in runs/<id>.jsonl when it shouldn't be the whole event (screen content).
+// priv (audience.mjs): the private channels this came from. What a turn says takes the turn's unless the caller names its own.
 function emit(id, ev, stored) {
-  ev = maskEvent({ ts: Date.now(), ...ev }); if (stored) stored = maskEvent(stored); // no password is saved or streamed
-  // The step a squiggle is on, for the mid-turn ack.
-  if (ev.k === 'tool') R(id).step = { what: ev.note || ev.name, at: ev.ts }; else if (ev.k === 'out' && R(id).step) R(id).step = null;
+  const { priv = R(id).priv, ...own } = ev, from = priv?.length ? { priv } : {};
+  ev = maskEvent({ ts: Date.now(), ...own, ...from }); if (stored) stored = maskEvent({ ...stored, ...from }); // no password is saved or streamed
+  // The step a squiggle is on, for the mid-turn ack. A private helper's step isn't the running turn's.
+  const mine = (ev.priv || []).every((c) => (R(id).priv || []).includes(c));
+  if (mine && ev.k === 'tool') R(id).step = { what: ev.note || ev.name, at: ev.ts }; else if (mine && ev.k === 'out' && R(id).step) R(id).step = null;
   fs.appendFileSync(path.join(RUNS, `${id}.jsonl`), JSON.stringify(stored ? { ts: ev.ts, ...stored } : ev) + '\n');
-  const line = `data: ${JSON.stringify({ id, ev })}\n\n`;
-  for (const res of clients) res.write(line);
+  const line = (e) => `data: ${JSON.stringify({ id, ev: e })}\n\n`, all = ev.priv ? '' : line(ev);
+  for (const res of clients) { const e = all || shownTo(id, ev, res.who); if (e) res.write(all || line(e)); }
 }
 // Push to GitHub: the fence refuses git push, so squiggles push through here (push.mjs). Every attempt: runs/pushes.jsonl.
 const pusher = createPush({ data: DATA, log: jsonlLog(path.join(RUNS, 'pushes.jsonl')), goals: () => board.goals() });
@@ -264,8 +268,9 @@ const unstale = (id, text) => {
 };
 const files = createFiles({ root: DATA, extra: Object.fromEntries(Object.entries(CONFIG.fileSources || {}).map(([k, v]) => [k, tilde(v)])), tasks: () => { try { return board.view(); } catch { return []; } } });
 // Each person's Chat sidebar: first read seeds from their last 14 days of posts.
-const chatLists = createChatLists(DATA, (h) => seedList(h, { squiggles: listSquiggles().map((x) => ({ id: x.id, lead: !!x.lead, paused: !!x.paused })), events: (id) => tailEvents(id, 5000) }));
+const chatLists = createChatLists(DATA, (h) => seedList(h, { squiggles: listSquiggles().map((x) => ({ id: x.id, lead: !!x.lead, paused: !!x.paused })), events: (id) => tailEvents(id, 5000).filter((e) => !e.priv) }));
 const chatRooms = createChatRooms(DATA); // channels people make
+const audience = createAudience(chatRooms); // who may read a private channel's turns
 function chatListsChanged() { const line = `data: ${JSON.stringify({ id: '*board', ev: { k: 'chatlists' } })}\n\n`; for (const res of clients) res.write(line); }
 // Awake squiggles: while one with awake: true is working, caffeinate keeps the display on and the Mac from idle sleep or locking.
 // -w ties it to this server, so a crash can't leave the Mac awake for good.
@@ -274,28 +279,31 @@ function keepAwake(id, on) {
   if (on && !r.caff) { const c = r.caff = spawn('caffeinate', ['-dimsu', '-w', String(process.pid)], { stdio: 'ignore' }); c.on('exit', () => { if (r.caff === c) r.caff = null; }); }
   if (!on && r.caff) { r.caff.kill(); r.caff = null; }
 }
+// A background run started in a private turn reports into a later one: from then on that turn is private too.
+function fromRun(r, priv) { if (priv?.length) r.priv = union(r.priv, priv); }
 function setStatus(id, status, note, proactive) {
   const r = R(id);
   keepAwake(id, status === 'working' && !!loadSquiggle(id)?.awake);
   r.status = status; if (status !== 'working') r.step = null;
   holdAwake();
-  if (note !== undefined) r.note = maskText(note);
+  if (note !== undefined) { r.note = maskText(note); if (note && r.priv?.length) r.notePriv = r.priv; else delete r.notePriv; }
   if (proactive?.length) r.proactive = proactive; else delete r.proactive;
   saveState();
-  emit(id, { k: 'state', status, note: r.note || '', ...(r.proactive && { proactive: r.proactive }) });
+  emit(id, { k: 'state', status, note: r.note || '', ...(r.proactive && { proactive: r.proactive }), priv: union(r.priv, r.notePriv) });
+  if (status !== 'working' && r.after?.length) setTimeout(() => drainAfter(id), 0); // what waited for this turn to end
 }
 const ownTasks = (id, since) => { try { return ownIdeas(board.view(), id, since); } catch { return []; } }; // Proactive
 
 // Subagents (t4): live while a squiggle's Agent call runs; the page shows each as a temporary tile.
-function subStart(id, ev) {
-  const r = R(id), sub = (r.subs ||= {})[ev.task_id] = { desc: maskText(ev.description || ''), type: ev.subagent_type || '', at: Date.now() };
-  emit(id, { k: 'sub', task: ev.task_id, ...sub });
+function subStart(id, ev, priv) {
+  const r = R(id), sub = (r.subs ||= {})[ev.task_id] = { desc: maskText(ev.description || ''), type: ev.subagent_type || '', at: Date.now(), ...(priv.length && { priv }) };
+  emit(id, { k: 'sub', task: ev.task_id, ...sub, priv });
 }
 function subEnd(id, task, status) {
   const r = R(id);
-  if (!r.subs?.[task]) return;
-  delete r.subs[task];
-  emit(id, { k: 'sub', task, end: status || 'completed' });
+  const sub = r.subs?.[task]; if (!sub) return;
+  delete r.subs[task]; fromRun(r, sub.priv);
+  emit(id, { k: 'sub', task, end: status || 'completed', ...(sub.priv && { priv: sub.priv }) });
 }
 
 const kindOf = (name) => ({ Bash: 'cmd', Read: 'read', Edit: 'edit', MultiEdit: 'edit', Write: 'write', Grep: 'search', Glob: 'search', TodoWrite: 'todo', WebFetch: 'web', WebSearch: 'web' })[name] || 'tool';
@@ -391,6 +399,7 @@ function launch(s) {
   const proc = startCli(s, resolveBin('claude'), args, { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA, CLAUDE_ENV_FILE: path.join(ROOT, 'bin', 'squiggle-env.sh'), ...mcp.env } });
   r.proc = proc; r.mid = midturn.fresh(); unhold(r);
   let buf = '', lastText = '';
+  const helpers = createHelpers(() => r.priv); // a helper agent can outlive its turn: what it writes stays with the channels it came from
   proc.stdout.on('data', (chunk) => {
     buf += chunk;
     let i;
@@ -400,8 +409,9 @@ function launch(s) {
       if (!line) continue;
       let ev;
       try { ev = JSON.parse(line); } catch { continue; }
+      const priv = helpers.of(ev);
       if (ev.type === 'assistant') for (const c of ev.message?.content || []) if (c.type === 'tool_use' && c.name === 'Bash') (r.bgUse ||= {})[c.id] = { at: Date.now(), timeout: Number(c.input?.timeout) || 120000 };
-      { const b = bgStarted(ev, (id) => r.bgUse?.[id]), e = bgEnded(ev); if (b) (r.bg ||= {})[b] = Date.now(); if (e && r.bg) delete r.bg[e];
+      { const b = bgStarted(ev, (id) => r.bgUse?.[id]), e = bgEnded(ev); if (b) { (r.bg ||= {})[b] = Date.now(); if (priv.length) (r.bgP ||= {})[b] = priv; } if (e && r.bg) delete r.bg[e]; if (e && r.bgP?.[e]) { fromRun(r, r.bgP[e]); delete r.bgP[e]; }
         if (ev.type === 'user') for (const c of ev.message?.content || []) if (c.type === 'tool_result') delete r.bgUse?.[c.tool_use_id]; }
       if (r.proc === proc) { // a person's message moves what's running to the background (midturn.mjs)
         if (midturn.follow(r.mid, ev, r.step)) moveNow(s.id);
@@ -409,7 +419,7 @@ function launch(s) {
         if (r.held && !midturn.stillMoved(r.mid) && !r.heldT) r.heldT = setTimeout(() => heldOver(s.id, proc), HELD_MS);
       }
       if (ev.type === 'system' && ev.subtype === 'init') { r.sessionId = ev.session_id; saveState(); }
-      else if (ev.type === 'system' && ev.subtype === 'task_started' && ev.task_type === 'local_agent') subStart(s.id, ev);
+      else if (ev.type === 'system' && ev.subtype === 'task_started' && ev.task_type === 'local_agent') subStart(s.id, ev, priv);
       else if (ev.type === 'system' && (ev.subtype === 'task_notification' || (ev.subtype === 'task_updated' && /^(completed|failed|killed|stopped)$/.test(ev.patch?.status || '')))) subEnd(s.id, ev.task_id, ev.status || ev.patch?.status);
       else if (ev.type === 'assistant') {
         // Turn budget: count assistant messages this wake; four before the cap, tell the squiggle to wrap up.
@@ -424,11 +434,11 @@ function launch(s) {
           }
         }
         for (const c of ev.message.content || []) {
-          if (c.type === 'text' && c.text.trim()) { lastText = c.text; const t = s.lead ? unstale(s.id, c.text) : c.text; if (t.trim()) emit(s.id, { k: 'say', text: t }); }
-          else if (c.type === 'tool_use') { noteWrite(s.id, c, DATA); bashStart(s.id, c, home(s.cwd)); emit(s.id, toolEvent(c)); }
+          if (c.type === 'text' && c.text.trim()) { if (!ev.parent_tool_use_id) lastText = c.text; const t = s.lead ? unstale(s.id, c.text) : c.text; if (t.trim()) emit(s.id, { k: 'say', text: t, priv }); }
+          else if (c.type === 'tool_use') { noteWrite(s.id, c, DATA); bashStart(s.id, c, home(s.cwd)); emit(s.id, { ...toolEvent(c), priv }); }
         }
       } else if (ev.type === 'user' && Array.isArray(ev.message?.content)) {
-        for (const c of ev.message.content) if (c.type === 'tool_result') { bashEnd(c.tool_use_id, DATA); emit(s.id, resultEvent(c)); }
+        for (const c of ev.message.content) if (c.type === 'tool_result') { bashEnd(c.tool_use_id, DATA); emit(s.id, { ...resultEvent(c), priv }); }
       } else if (ev.type === 'rate_limit_event') { emit(s.id, { k: 'rate', info: ev.rate_limit_info }); if (ev.rate_limit_info?.status === 'rejected' && ev.rate_limit_info.resetsAt) limitHit(ev.rate_limit_info.resetsAt * 1000); }
       else if (ev.type === 'result' && r.compacting) { // the compaction after a wake (compactNow), not a turn
         r.compacting = false; r.ctx = 0;
@@ -457,7 +467,7 @@ function launch(s) {
     r.proc = null; r.compacting = false; unhold(r); delete r.mid;
     if (ownRuns(r) && r.status === 'waiting') setStatus(s.id, 'idle', `background run ended with the process; next wake picks it up: ${r.note || ''}`);
     for (const t of Object.keys(r.subs || {})) subEnd(s.id, t, 'stopped');
-    delete r.bg; delete r.bgUse;
+    delete r.bg; delete r.bgP; delete r.bgUse;
     if (r.status === 'working') setStatus(s.id, code ? 'error' : 'idle', code ? `exited ${code}` : '');
   });
   return proc;
@@ -534,7 +544,7 @@ async function codexTurn(s, prompt, images = []) {
   let lastText = '', ended = false, turnId = null, stopAsked = false;
   const end = (text, err, subtype) => {
     if (ended) return; ended = true; cx.on = null; r.proc = null; turnEnded(s, text, err, subtype);
-    if (r.queue?.length) { const q = r.queue.splice(0); saveState(); send(s.id, q.join('\n\n'), 'harness', { replay: true }); }
+    if (r.queue?.length) { const q = r.queue.splice(0); saveState(); send(s.id, q.join('\n\n'), 'harness', { replay: true, priv: r.priv }); }
   };
   // r.proc stands for the running turn: stop interrupts it, remove and shutdown end the server too.
   const interrupt = () => { if (r.codexThread && turnId) cx.req('turn/interrupt', { threadId: r.codexThread, turnId }).catch(() => {}); };
@@ -623,7 +633,7 @@ function piTurn(s, prompt, images = []) {
   let lastText = '', ended = false, cost = 0, failed = '';
   const end = (text, err, subtype) => {
     if (ended) return; ended = true; cx.on = null; r.proc = null; turnEnded(s, text, err, subtype);
-    if (r.queue?.length) { const q = r.queue.splice(0); saveState(); send(s.id, q.join('\n\n'), 'harness', { replay: true }); }
+    if (r.queue?.length) { const q = r.queue.splice(0); saveState(); send(s.id, q.join('\n\n'), 'harness', { replay: true, priv: r.priv }); }
   };
   r.proc = { pid: cx.proc.pid, kill: () => cx.cmd({ type: 'abort' }), removeAllListeners() {}, steer: async (text) => { cx.cmd({ type: 'steer', message: text }); } };
   cx.on = (m) => {
@@ -671,7 +681,7 @@ function cursorTurn(s, prompt) {
   let lastText = '', ended = false, stopped = false, done = null, errText = '';
   const end = (text, err, subtype) => {
     if (ended) return; ended = true; r.proc = null; turnEnded(s, text, err, subtype);
-    if (r.queue?.length) { const q = r.queue.splice(0); saveState(); send(s.id, q.join('\n\n'), 'harness', { replay: true }); }
+    if (r.queue?.length) { const q = r.queue.splice(0); saveState(); send(s.id, q.join('\n\n'), 'harness', { replay: true, priv: r.priv }); }
   };
   r.proc = { pid: proc.pid, kill: () => { stopped = true; proc.kill('SIGTERM'); }, removeAllListeners() {} };
   let buf = '';
@@ -718,35 +728,46 @@ function cursorTurn(s, prompt) {
 }
 // from 'owner' means a person on the page; human says which one (humans.json), and the squiggle reads 'From <name>: '.
 // ch: the Chat channel a post came from ('team', 'goal:<id>', ...), kept on the shown line so the channel can read it back.
-function send(id, text, from = 'owner', { replay = false, human, images = [], asker, slot = false, ch, context = '' } = {}) {
+function send(id, text, from = 'owner', { replay = false, human, images = [], asker, slot = false, ch, context = '', priv = [], relay = '', late = false } = {}) {
   const s = loadSquiggle(id);
   if (!s) throw new Error(`no squiggle ${id}`);
   const r = R(id);
   // A wake keeps its ⟨wake due⟩ token through the slot and restart queues; what's shown or sent is stamped now.
   const raw = text; text = stampWake(text);
+  // Who may read this, and so its answer: a turn has one audience, and what doesn't fit the running one waits for its end.
+  priv = union(audience.privOf(ch), priv);
+  const said = { k: 'user', text, from, ...(human && { human }), ...(images.length && { imgs: images.map((f) => `/files/${f}`) }), ...(ch && { ch }), priv };
+  if (r.status === 'working' && !audience.joins(r.priv, priv, from, from === 'owner' ? human || 'owner' : from)) {
+    (r.after ||= []).push({ text: raw, from, human, images, asker, ch, context, priv, relay }); saveState();
+    if (!replay) { emit(id, { ...said, wait: true }); emit(id, { k: 'log', text: 'read when this turn ends', priv }); }
+    return;
+  }
+  if (late && r.status !== 'working') emit(id, { k: 'start', from, text, ...(human && { human }), ...(ch && { ch }), priv }); // its own line was shown when it came; this opens the turn for Chat
+  const fresh = !replay || late;
+  if (relay) (r.relay ||= []).push(relay); // the chat this turn's answer goes back to
   // Who asked this turn (Proactive): the user, a person, the lead, or a non-scheduled wake. Tasks filed while it runs are theirs, not the squiggle's own idea.
-  if (!replay && r.status !== 'working') { r.asked = []; charterAtStart(s); dirtySnapshot(id, home(s.cwd), DATA); } // checked again at turn end
+  if (fresh && r.status !== 'working') { r.asked = []; charterAtStart(s); dirtySnapshot(id, home(s.cwd), DATA); } // checked again at turn end
   asker ||= askerOf(from, human, id);
   if (asker) (r.askedBy ||= {})[asker] = Date.now(); // outlives the turn, so a later turn can still file the ask
-  if (s.lead && from === 'owner' && !replay) r.userAt = Date.now(); // team reports hold while the user talks with the lead
+  if (s.lead && from === 'owner' && fresh) r.userAt = Date.now(); // team reports hold while the user talks with the lead
   if (asker && !(r.asked ||= []).includes(asker)) r.asked.push(asker);
   // A person who wrote this squiggle in its DM (or #lead) gets the DM back in their sidebar when the reply lands.
-  if (!replay && from === 'owner' && (!ch || ch === 'dm:' + id || (s.lead && ch === 'lead')) && !(r.dmFrom ||= []).includes(human || 'owner')) r.dmFrom.push(human || 'owner');
+  if (fresh && from === 'owner' && (!ch || ch === 'dm:' + id || (s.lead && ch === 'lead')) && !(r.dmFrom ||= []).includes(human || 'owner')) r.dmFrom.push(human || 'owner');
   // A pending restart waits for everyone to be idle; new turns would starve it (a report wakes the lead, the lead wakes someone).
   // So a turn that would start now is held in state and sent after the restart. Messages to a squiggle mid-turn still go through.
   if (restartPending && r.status !== 'working' && hold.holding()) {
-    r.lastWake = now(); (persisted['*held'] ||= []).push({ id, text: raw, from, human, images, ch, ...(context && { context }) }); saveState();
+    r.lastWake = now(); (persisted['*held'] ||= []).push({ id, text: raw, from, human, images, ch, ...(context && { context }), ...(priv.length && { priv }) }); saveState();
     if (from === 'owner') { clearTimeout(hold.t); hold.t = setTimeout(capHold, hold.held()); }
-    emit(id, { k: 'user', text, from, ...(human && { human }), ...(images.length && { imgs: images.map((f) => `/files/${f}`) }), ...(ch && { ch }) }); emit(id, { k: 'log', text: 'held until the restart' });
+    if (!replay) emit(id, said); emit(id, { k: 'log', text: 'held until the restart', priv });
     setTimeout(maybeRestart, 500); return;
   }
   // Provider slots (slots.mjs): a turn that would start on a full provider waits in line. Mid-turn messages, the lead and you go through.
   if (!slot && r.status !== 'working' && !s.lead && from !== 'owner') {
     const key = slotKey(providerOf(s)), max = limitOf(roomCfg(), key), busy = slotsBusy(key);
     if (max && busy >= max) {
-      enqueue(persisted['*slots'] ||= [], { id, key, rank: rankOf(from, listSquiggles().find((x) => x.lead)?.id), at: Date.now(), text: raw, from, human, images, asker, ch, ...(context && { context }) });
-      if (!replay) emit(id, { k: 'user', text, from, ...(human && { human }), ...(images.length && { imgs: images.map((f) => `/files/${f}`) }), ...(ch && { ch }) });
-      emit(id, { k: 'log', text: `waiting for a ${key} slot (${busy} of ${max} busy)` });
+      enqueue(persisted['*slots'] ||= [], { id, key, rank: rankOf(from, listSquiggles().find((x) => x.lead)?.id), at: Date.now(), text: raw, from, human, images, asker, ch, ...(context && { context }), ...(priv.length && { priv }) });
+      if (!replay) emit(id, said);
+      emit(id, { k: 'log', text: `waiting for a ${key} slot (${busy} of ${max} busy)`, priv });
       setStatus(id, r.status, `waiting for a ${key} slot`); broadcast('*room', { k: 'room', action: 'slots' });
       return;
     }
@@ -755,7 +776,7 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
   const leadId = listSquiggles().find((x) => x.lead)?.id, peer = from === 'terminal' ? 'a terminal or detached process' : loadSquiggle(from)?.name;
   // context: what the squiggle reads beside the message, not shown in its chat (a channel's last lines).
   let content = labelled(text, { from, who: who?.name, leadId, name: peer }) + context + (images.length ? `\n\n(Attached: ${images.map((f) => path.join(FILES, f)).join(', ')})` : '');
-  const shown = { k: 'user', text, from, ...(who && { human: who.id }), ...(images.length && { imgs: images.map((f) => `/files/${f}`) }), ...(ch && { ch }) };
+  const shown = { ...said, ...(who && { human: who.id }) };
   // Mid-turn: the owner hears at once that it landed, and the squiggle answers it before carrying on.
   const midTurn = (claude) => {
     if (r.status !== 'working' || !who || replay) return;
@@ -780,11 +801,13 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
     }
     const p = providerOf(s);
     if (p === 'cursor' && !cursorFenced()) { const why = `Cursor fence missing from ${CURSOR_HOOKS}: run node ${path.join(ROOT, 'cursor', 'install.mjs')}`; emit(id, { k: 'log', text: why }); setStatus(id, 'idle', why); return; }
+    if (r.status !== 'working') r.priv = priv;
     r.lastWake = now(); r.turns = 0; r.board0 = ownNotes(id);
     setStatus(id, 'working', '');
     const pics = images.filter(isImage); // other providers take images only; PDFs and text reach them by path
     return p === 'pi' ? piTurn(s, content, pics) : p === 'cursor' ? cursorTurn(s, content) : codexTurn(s, content, pics);
   }
+  if (r.status !== 'working') r.priv = priv;
   if (r.proc && r.status !== 'working' && r.sig !== launchSig(s)) { const old = r.proc; r.proc = null; old.kill('SIGTERM'); emit(id, { k: 'log', text: 'settings changed: relaunching' }); }
   if (!r.proc) launch(s);
   r.lastWake = now(); r.turns = 0; r.board0 = ownNotes(id);
@@ -792,6 +815,12 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
   midTurn(true);
   setStatus(id, 'working', '');
   r.proc.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: images.length ? [{ type: 'text', text: content }, ...images.map(imageBlock).filter(Boolean)] : content } }) + '\n');
+}
+// Messages that waited for a turn with other readers to end, in order; one that still doesn't fit waits again.
+function drainAfter(id) {
+  const r = R(id), q = r.after; if (!q?.length || r.status === 'working') return;
+  delete r.after; saveState();
+  for (const { text, from, ...o } of q) try { send(id, text, from, { ...o, replay: true, late: true }); } catch (e) { console.error('after', id, e.message); }
 }
 // Chat attachments: attach.mjs saves them under files/ and builds Claude's image and document blocks.
 const attach = createAttach(FILES), saveImage = attach.save, imageBlock = attach.block;
@@ -805,11 +834,12 @@ function relayMentions(id, text, from, human) {
   if (!ids.length) return;
   const hn = humans.all().find((h) => h.id === (human || 'owner'))?.name;
   const who = from === 'owner' ? (hn && hn !== 'You' ? hn : USER) : loadSquiggle(from)?.name || from, Who = who[0].toUpperCase() + who.slice(1);
-  const recent = tailEvents(id, 80).filter((e) => (e.k === 'user' && e.from !== 'harness') || e.k === 'say').slice(-7, -1)
-    .map((e) => `${e.k === 'say' ? (e.by ? loadSquiggle(e.by)?.name || e.by : s.name) : e.from === 'owner' ? User : e.from}: ${e.text.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n');
+  const lines = tailEvents(id, 80).filter((e) => (e.k === 'user' && e.from !== 'harness') || e.k === 'say'), me = from === 'owner' ? human || 'owner' : from;
+  const line = (e) => `${e.k === 'say' ? (e.by ? loadSquiggle(e.by)?.name || e.by : s.name) : e.from === 'owner' ? User : e.from}: ${e.text.replace(/\s+/g, ' ').slice(0, 300)}`;
   for (const m of ids) {
-    const r = R(m); (r.relay ||= []).push(id); saveState();
-    send(m, `${Who} mentioned you in their chat with ${s.name}.${recent ? `\n\nRecent lines:\n${recent}` : ''}\n\n${Who}: ${text}\n\nReply to ${who} in plain words. Your reply at the end of this turn is posted in that chat.`, 'mention', { asker: from === 'owner' ? askerOf(from, human, m) : '' }); // only a person's mention is an ask
+    // A private channel's lines go along only when both the one named and the one asking are in it.
+    const mine = lines.filter((e) => audience.sees(e.priv, m) && audience.sees(e.priv, me)).slice(-7, -1), recent = mine.map(line).join('\n');
+    send(m, `${Who} mentioned you in their chat with ${s.name}.${recent ? `\n\nRecent lines:\n${recent}` : ''}\n\n${Who}: ${text}\n\nReply to ${who} in plain words. Your reply at the end of this turn is posted in that chat.`, 'mention', { asker: from === 'owner' ? askerOf(from, human, m) : '', relay: id, priv: union(...mine.map((e) => e.priv)) }); // only a person's mention is an ask
   }
 }
 
@@ -965,13 +995,15 @@ function blockedNew(s, to, note) {
   r.blockedLog = fresh ? [...log, { to, text: String(note).slice(0, 500), at }] : log; saveState();
   return fresh;
 }
+// The lead's chat has other readers, so a private turn's report says only that it ended.
+const PRIVATE_NOTE = (s) => `(from a private channel; ask ${s.name})`;
 function askTeammate(s, to, note, task) {
   if (!blockedNew(s, to, note)) return;
-  try { send(to, blockedAsk(s, note, task), s.id); } catch (e) { console.error('blocked ask', s.id, to, e.message); inbox.push(`[${s.name} · BLOCKED] ${note} (couldn't reach ${to}: ${e.message})`); flushInbox(); }
+  try { send(to, blockedAsk(s, note, task), s.id, { priv: R(s.id).priv }); } catch (e) { console.error('blocked ask', s.id, to, e.message); inbox.push(`[${s.name} · BLOCKED] ${R(s.id).priv?.length ? PRIVATE_NOTE(s) : note} (couldn't reach ${to}: ${e.message})`); flushInbox(); }
 }
 // What a turn said reaches whoever asked: relayed squiggles and the DMs of people who wrote.
 function answered(s, text, isError) {
-  const relay = R(s.id).relay; if (relay?.length && !isError && text?.trim()) { delete R(s.id).relay; saveState(); const said = s.lead ? unstale(s.id, text) : text; if (said.trim()) for (const t of new Set(relay)) emit(t, { k: 'say', text: said, by: s.id }); }
+  const relay = R(s.id).relay; if (relay?.length && !isError && text?.trim()) { delete R(s.id).relay; saveState(); const said = s.lead ? unstale(s.id, text) : text; if (said.trim()) for (const t of new Set(relay)) emit(t, { k: 'say', text: said, by: s.id, priv: R(s.id).priv || [] }); }
   { const r = R(s.id), to = r.dmFrom || []; delete r.dmFrom; if (!isError && text?.trim()) { let ch = false; for (const h of to) ch = chatLists.touch(h, s.lead ? 'lead' : 'dm:' + s.id).changed || ch; if (ch) chatListsChanged(); } }
 }
 // A person's answer doesn't wait for a long command (midturn.mjs).
@@ -1019,11 +1051,11 @@ function turnEnded(s, text, isError, subtype) {
   setStatus(s.id, st.status, st.note, own);
   if (mate) askTeammate(s, mate, st.ask);
   if (!s.lead && st.status !== 'idle' && st.status !== 'waiting') {
-    if (st.status !== 'blocked' || blockedNew(s, 'lead', st.note)) inbox.push(`[${s.name} · ${own.length ? `PROACTIVE (${own.join(', ')}, its own idea)` : st.status.toUpperCase()}] ${st.note}`);
+    if (st.status !== 'blocked' || blockedNew(s, 'lead', st.note)) inbox.push(`[${s.name} · ${own.length ? `PROACTIVE (${own.join(', ')}, its own idea)` : st.status.toUpperCase()}] ${R(s.id).priv?.length ? PRIVATE_NOTE(s) : st.note}`);
     flushInbox();
   }
   if (s.lead) flushInbox();
-  compactNow(s, st.status, ownEnd(isError, subtype, limited));
+  if (!R(s.id).after?.length) compactNow(s, st.status, ownEnd(isError, subtype, limited));
   drainSlots();
   setTimeout(maybeRestart, 1000);
 }
@@ -1174,11 +1206,11 @@ function quitNow() {
 function releaseHeld() {
   const held = persisted['*held'] || []; delete persisted['*held']; saveState();
   const leadId = listSquiggles().find((x) => x.lead)?.id;
-  for (const h of held) try { const lines = h.id === leadId && h.from === 'harness' && reportLines(h.text, USER); if (lines) { inbox.push(...lines); flushInbox(); continue; } send(h.id, h.text, h.from, { replay: true, human: h.human, images: h.images || [], ch: h.ch, context: h.context || '' }); } catch (e) { console.error('held', h.id, e.message); }
+  for (const h of held) try { const lines = h.id === leadId && h.from === 'harness' && reportLines(h.text, USER); if (lines) { inbox.push(...lines); flushInbox(); continue; } send(h.id, h.text, h.from, { replay: true, human: h.human, images: h.images || [], ch: h.ch, context: h.context || '', priv: h.priv }); } catch (e) { console.error('held', h.id, e.message); }
 }
 const BOOTED = Date.now();
 setTimeout(() => {
-  releaseHeld(); flushInbox();
+  releaseHeld(); flushInbox(); for (const x of listSquiggles()) drainAfter(x.id);
   // Asks the old server was running when it stopped.
   for (const a of asks.interrupted(BOOTED)) {
     try { send(a.by, `Your ask ${a.id} was cut off: the server restarted while it ran${a.stillRunning ? ` (pid ${a.pid} still running)` : ''}. Its output is lost. Check what it did before filing it again:\n$ ${a.cmd}`, 'harness'); } catch (e) { console.error('ask interrupted', a.id, e.message); }
@@ -1210,7 +1242,7 @@ function drainSlots() {
     limit: (key) => limitOf(cfg, key), busy: slotsBusy,
     keyOf: (e) => { const s = loadSquiggle(e.id); return s && slotKey(providerOf(s)); },
     gone: (e) => { const s = loadSquiggle(e.id); return !s || (s.paused && e.from === 'harness'); },
-    start: (e) => { saveState(); try { send(e.id, e.text, e.from, { replay: true, slot: true, human: e.human, images: e.images || [], asker: e.asker, ch: e.ch, context: e.context || '' }); } catch (err) { console.error('slot', e.id, err.message); } },
+    start: (e) => { saveState(); try { send(e.id, e.text, e.from, { replay: true, slot: true, human: e.human, images: e.images || [], asker: e.asker, ch: e.ch, context: e.context || '', priv: e.priv }); } catch (err) { console.error('slot', e.id, err.message); } },
   });
   if (!line.length) delete persisted['*slots'];
   if (started.length || line.length !== n) { saveState(); broadcast('*room', { k: 'room', action: 'slots' }); }
@@ -1395,7 +1427,7 @@ function endMeeting() {
     const logs = {}, names = {};
     for (const id of cur.attendees) {
       names[id] = loadSquiggle(id)?.name || id;
-      logs[id] = parseLines(readText(path.join(RUNS, `${id}.jsonl`))).map(shown);
+      logs[id] = parseLines(readText(path.join(RUNS, `${id}.jsonl`))).filter((e) => !e.priv).map(shown);
     }
     const n = meetingNotes(cur, logs, names, Date.now(), USER);
     fs.appendFileSync(path.join(RUNS, 'meetings.log'), n.log);
@@ -1646,9 +1678,13 @@ function serveFile(res, file, csp = FILE_CSP) {
   res.writeHead(200, { 'content-type': type, ...head, ...(zip && { 'content-encoding': 'gzip', vary: 'accept-encoding' }) });
   (zip ? from.pipe(zlib.createGzip()) : from).pipe(res);
 }
-const view = (s) => {
-  const { proc, caff, cx, cxThread, cxLast, sig, mid, held, heldT, board0, charterAt, ...r } = R(s.id); // board0 and charterAt: turn bookkeeping no page reads, megabytes of it
-  if (r.note) r.note = maskText(r.note); // saved before the mask
+// who: the person or squiggle asking; what a private turn left on the row is for its channel's people.
+const view = (s, who = '') => {
+  const { proc, caff, cx, cxThread, cxLast, sig, mid, held, heldT, board0, charterAt, queue, after, relay, priv, notePriv, bgP, blockedLog, ...r } = R(s.id); // board0 and charterAt: turn bookkeeping no page reads, megabytes of it
+  const sees = (p) => who === s.id || audience.sees(p, who);
+  if (!sees(priv)) { r.step = null; delete r.proactive; }
+  if (r.subs) r.subs = Object.fromEntries(Object.entries(r.subs).filter(([, x]) => sees(x.priv)).map(([k, { priv: _, ...x }]) => [k, x]));
+  if (r.note) r.note = sees(notePriv) ? maskText(r.note) : ''; // saved before the mask
   return { ...s, ...r, alwaysWakes: alwaysWakes(s), compactAt: compactAt(s), voice: voiceFor(s.id), charter: readText(path.join(sqDir(s.id), 'charter.md')) };
 };
 // A history's last TAIL_KEEP events, kept parsed and topped up from the bytes appended since: Chat's sidebar
@@ -1675,7 +1711,18 @@ const masked = new WeakMap();
 const shown = (e) => { if (!e || typeof e !== 'object') return e; let m = masked.get(e); if (!m) { m = maskEvent(e); masked.set(e, m); } return m; };
 function tailEvents(id, n = 400) {
   const lines = n > TAIL_KEEP ? parseLines(readText(path.join(RUNS, `${id}.jsonl`))) : tailParsed(id);
-  return lines.slice(-n).map((e) => (e.k === 'screen' && e.gone && liveScreen.get(id)?.ts === e.ts ? liveScreen.get(id) : e)).map(shown);
+  return lines.slice(-n).map((e) => (e.k === 'screen' && e.gone && liveScreen.get(id)?.ts === e.ts ? { ...liveScreen.get(id), ...(e.priv && { priv: e.priv }) } : e)).map(shown);
+}
+// A history as one person or squiggle may read it. A squiggle reads all of its own.
+const shownTo = (id, ev, who) => audience.shownTo(ev, who, who === id);
+function eventsFor(id, n, who) {
+  const evs = tailEvents(id, n); if (!evs.some((e) => e.priv)) return evs;
+  return tailEvents(id, Math.max(n, TAIL_KEEP)).map((e) => shownTo(id, e, who)).filter(Boolean).slice(-n);
+}
+// Who is reading, for those: the squiggle whose process asks, else the page's person. Unknown processes are no one.
+async function viewer(req, human, caller) {
+  const w = await whoSent(req, human, caller);
+  return w.from === 'owner' ? w.human || 'owner' : w.caller || '';
 }
 
 // Tailnet sharing off: only the local names are allowed, and tailscale is never asked.
@@ -1826,6 +1873,7 @@ const server = http.createServer(async (req, res) => {
     if (p[0] === 'files') { const f = path.basename(decodeURIComponent(p[1] || '')); return f.startsWith('.') ? json(res, { error: 'not found' }, 404) : serveFile(res, path.join(FILES, f)); }
     if (url.pathname === '/api/stream') {
       res.caller = await callerSquiggle(req); res.lead = !!(res.caller && loadSquiggle(res.caller)?.lead);
+      res.who = await viewer(req, url.searchParams.get('human'), res.caller);
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
       res.write(': hi\n\n');
       // A page on this Mac (not proxied by tailscale serve, which adds x-forwarded-for): meeting alerts are left to it.
@@ -1834,7 +1882,12 @@ const server = http.createServer(async (req, res) => {
       req.on('close', () => { clients.delete(res); if (gate?.phase === 'later' && !clients.size) restartOp('ready'); }); // last page gone: restart as before
       return;
     }
-    if (url.pathname === '/api/squiggles' && req.method === 'GET') return json(res, url.searchParams.has('lean') ? listSquiggles().map(view).map(leanSquiggle) : listSquiggles().map(view));
+    if (url.pathname === '/api/squiggles' && req.method === 'GET') {
+      // Who asks matters, and costs a process walk, only while some row holds something private.
+      const who = [...rt.values()].some((r) => r.priv?.length || r.notePriv || Object.values(r.subs || {}).some((x) => x.priv)) ? await viewer(req, url.searchParams.get('human')) : '';
+      const l = listSquiggles().map((s) => view(s, who));
+      return json(res, url.searchParams.has('lean') ? l.map(leanSquiggle) : l);
+    }
     if (url.pathname === '/api/squiggles' && req.method === 'POST') {
       const b = await body(req, res), c = await callerSquiggle(req), owner = () => { try { return pass.session(req); } catch { return false; } };
       const no = createRefusal(b, { caller: c, callerLead: !!(c && loadSquiggle(c)?.lead), owner, passcode: !!roomCfg().passcode?.hash, user: USER });
@@ -1951,7 +2004,7 @@ const server = http.createServer(async (req, res) => {
       const no = peerRefusal({ owner: chat, closed: s.private === true, caller: c, lead: !!(c && loadSquiggle(c)?.lead) });
       if (no) return json(res, { error: no.error }, no.status);
       // Only a message that is there: a made-up ts would pin a reaction no page shows.
-      const evs = tailEvents(chat), ts = b.ts != null ? evs.find((e) => String(e.ts) === String(b.ts))?.ts : findMessage(evs, b.match)?.ts;
+      const evs = eventsFor(chat, 400, await viewer(req, b.human, c)), ts = b.ts != null ? evs.find((e) => String(e.ts) === String(b.ts))?.ts : findMessage(evs, b.match)?.ts;
       if (ts == null) return json(res, { error: b.ts != null ? `no message in ${chat} at ${b.ts}` : b.match ? `no recent message in ${chat} says "${b.match}"` : `no messages in ${chat}` }, 404);
       const by = c || w.human || 'owner', r = reactions.toggle({ chat, ts, emoji: b.emoji, by });
       if (r.error) return json(res, { error: r.error }, 400);
@@ -1966,7 +2019,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/room') { const { passcode, ...c } = roomCfg(); return json(res, { ...c, fileRoots: files.SOURCES, fileReal: realRoots(), home: os.homedir(), piModels: PI_MODELS, cursorModels: CURSOR_MODELS }); } // never the passcode hash; fileRoots: chat images; fileReal: the same behind symlinks (CLI paths are realpaths)
     // Chat view: channel list, a channel's messages, and a post that wakes only who it routes to (chat.mjs).
     if (url.pathname.startsWith('/api/chat/')) {
-      const c = await callerSquiggle(req), lead = !!(c && loadSquiggle(c)?.lead), all = listSquiggles().map(view);
+      const c = await callerSquiggle(req), lead = !!(c && loadSquiggle(c)?.lead), all = listSquiggles().map((s) => view(s));
       const visible = (id) => !peerRefusal({ owner: id, closed: all.find((x) => x.id === id)?.private === true, caller: c, lead });
       const seen = all.filter((x) => visible(x.id)), goals = board.goals().active || [], ctx = { goals, squiggles: seen, humans: humans.all() };
       // whoSent, with the caller already found above: one process-tree walk and one page check per request.
@@ -1981,11 +2034,11 @@ const server = http.createServer(async (req, res) => {
       const seeRoom = (ch, who) => { const r = chatRooms.get(ch); if (!r || !chatRooms.canSee(r, who)) throw new Error(`no channel ${ch.replace(/^ch:/, '#')}`); return r; };
       try {
         if (url.pathname === '/api/chat/channels' && req.method === 'GET') {
-          const h = url.searchParams.get('human'), who = await actor(h), all2 = chatChannels({ ...ctx, rooms: roomsFor(who) });
+          const h = url.searchParams.get('human'), who = await actor(h), reader = await viewer(req, h, c), all2 = chatChannels({ ...ctx, rooms: roomsFor(who) });
           const shaped = url.searchParams.get('all') ? all2 : shapeFor(all2, chatLists.get(await listOf(h)));
           // Unread: each channel's newest lines by someone else; the browser counts those after its own read mark.
           const ids = [...new Set([...all2.channels, ...all2.dms].map((r) => r.id))];
-          return json(res, { ...shaped, recent: chatRecent(ids, { ...ctx, squiggles: all, tasks: board.view(), visible, who, events: (id) => tailEvents(id, 400), roomRows: (x) => chatRooms.rows(x, 50) }) });
+          return json(res, { ...shaped, recent: chatRecent(ids, { ...ctx, squiggles: all, tasks: board.view(), visible, who, events: (id) => eventsFor(id, 400, reader), roomRows: (x) => chatRooms.rows(x, 50) }) });
         }
         if (url.pathname === '/api/chat/browse' && req.method === 'GET') { // Browse channels
           const h = url.searchParams.get('human'), rooms = roomsFor(await actor(h));
@@ -1999,9 +2052,9 @@ const server = http.createServer(async (req, res) => {
         }
         if (url.pathname === '/api/chat/read' && req.method === 'GET') {
           const raw = String(url.searchParams.get('ch') || ''), plain = /^(goal|dm):|^@|^#?(team|lead)$/.test(raw.trim()); // only a custom channel needs the reader's identity
-          const who = plain ? c : await actor(), ch = idOf(raw, who), n = Math.min(Number(url.searchParams.get('n')) || 200, 1000);
+          const who = plain ? c : await actor(url.searchParams.get('human')), ch = idOf(raw, who), reader = await viewer(req, url.searchParams.get('human'), c), n = Math.min(Number(url.searchParams.get('n')) || 200, 1000);
           if (ch.startsWith('ch:')) seeRoom(ch, who);
-          return json(res, { ch, messages: chatStream(ch, { ...ctx, squiggles: all, tasks: board.view(), visible, n, events: (id) => tailEvents(id, 400), roomRows: (x) => chatRooms.rows(x, n) }) });
+          return json(res, { ch, messages: chatStream(ch, { ...ctx, squiggles: all, tasks: board.view(), visible, n, events: (id) => eventsFor(id, 400, reader), roomRows: (x) => chatRooms.rows(x, n) }) });
         }
         if (url.pathname === '/api/chat/post' && req.method === 'POST') {
           const b = await body(req, res), who = await actor(b.human), ch = idOf(b.ch, who), text = String(b.text || '').trim(), imgs = Array.isArray(b.images) ? b.images.slice(0, 8) : [];
@@ -2017,7 +2070,7 @@ const server = http.createServer(async (req, res) => {
           // A custom channel keeps its own log; whoever it wakes gets its last 20 lines, since the post alone lacks the thread.
           let context = '';
           if (ch.startsWith('ch:')) {
-            const before = chatStream(ch, { ...ctx, squiggles: all, tasks: board.view(), visible, n: 20, events: (id) => tailEvents(id, 400), roomRows: (x) => chatRooms.rows(x, 20) });
+            const before = chatStream(ch, { ...ctx, squiggles: all, tasks: board.view(), visible, n: 20, events: (id) => tailEvents(id, 400).filter((e) => [who, ...r.to].every((x) => audience.sees(e.priv, x))).map((e) => audience.shownTo(e, who)), roomRows: (x) => chatRooms.rows(x, 20) });
             chatRooms.join(ch, who);
             chatRooms.post(ch, { kind: c ? 'squiggle' : 'human', id: who }, text, { imgs: images.map((f) => `/files/${f}`) });
             if (before.length) context = `\n\n(Posted in ${ch.replace(/^ch:/, '#')}. Its last ${before.length} lines, oldest first:\n${before.map((m) => `${nameOf(m.from.id)}: ${String(m.kind === 'status' ? `${m.status.toUpperCase()} ${m.text}` : m.text).replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')}\nAnswer in the channel with: node ${ROOT}/bin/agents.mjs post ${ch.replace(/^ch:/, '#')} "<text>")`;
@@ -2305,7 +2358,7 @@ const server = http.createServer(async (req, res) => {
         case 'events': case 'journal': {
           const c = await callerSquiggle(req), no = peerRefusal({ owner: id, closed: s.private === true, caller: c, lead: !!(c && loadSquiggle(c)?.lead) });
           if (no) return json(res, { error: no.error }, no.status);
-          return json(res, p[3] === 'events' ? tailEvents(id, Number(url.searchParams.get('n') || 400)) : readText(path.join(sqDir(id), 'journal.md')));
+          return json(res, p[3] === 'events' ? eventsFor(id, Number(url.searchParams.get('n') || 400), await viewer(req, url.searchParams.get('human'), c)) : readText(path.join(sqDir(id), 'journal.md')));
         }
         case 'send': {
           const w = await whoSent(req, b.human); let text = b.text || '', images = (b.images || []).slice(0, 8);

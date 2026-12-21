@@ -729,9 +729,9 @@ function paintMe() {
   if (ask) $('#joinWho .who').innerHTML = whoButtons();
 }
 function setMe(id) { S.me = id; localStorage.setItem('agents.me', id); paintMe(); }
-$('#joinWho').onclick = (e) => { const b = e.target.closest('[data-me]'); if (b) { setMe(b.dataset.me); $('#joinBtn').click(); } };
+$('#joinWho').onclick = (e) => { const b = e.target.closest('[data-me]'); if (b) { setMe(b.dataset.me); listen(); load(); $('#joinBtn').click(); } };
 $('#meBtn').onclick = (e) => showPop(e.currentTarget, `<div class="who">${whoButtons()}</div>`, (pop) => {
-  pop.onclick = (ev) => { const b = ev.target.closest('[data-me]'); if (b) { setMe(b.dataset.me); closePop(); toast(`You're ${me().name}`); } };
+  pop.onclick = (ev) => { const b = ev.target.closest('[data-me]'); if (b) { setMe(b.dataset.me); location.reload(); } };
 }, { title: 'Who is using this browser?', sm: true });
 loadHumans();
 $('#teamPerson').onclick = (e) => editHuman(e.currentTarget);
@@ -740,7 +740,7 @@ $('#peopleList').onclick = $('#setPeople').onclick = (e) => { const b = e.target
 let wholeTeam = null;
 $('#teamq').oninput = () => {
   renderTeam(); if (!$('#teamq').value.trim() || !Object.values(S.sq).some((s) => s.cut)) return;
-  wholeTeam ??= api('/squiggles').then((l) => { for (const s of Array.isArray(l) ? l : []) if (S.sq[s.id]) Object.assign(S.sq[s.id], { charter: s.charter, cut: false }); renderTeam(); }).catch(() => toast('Search covers names and roles only: charters didn’t load.')).finally(() => { wholeTeam = null; });
+  wholeTeam ??= api(`/squiggles?${asMe()}`).then((l) => { for (const s of Array.isArray(l) ? l : []) if (S.sq[s.id]) Object.assign(S.sq[s.id], { charter: s.charter, cut: false }); renderTeam(); }).catch(() => toast('Search covers names and roles only: charters didn’t load.')).finally(() => { wholeTeam = null; });
 };
 $('#teamHire').onclick = () => openNew();
 $('#teamList').onclick = async (e) => {

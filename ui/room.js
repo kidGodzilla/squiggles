@@ -616,7 +616,7 @@ async function loadHist(id, got, all = false) {
   for (let i = 0; i < 3 && !evs; i++) {
     if (i) await new Promise((r) => setTimeout(r, 1000));
     S.late[id] = []; // what arrives live while this is on its way
-    const a = await api(`/squiggles/${id}/events?n=${histSize(id, all)}`).catch(() => null);
+    const a = await api(`/squiggles/${id}/events?n=${histSize(id, all)}&${asMe()}`).catch(() => null);
     if (S.got !== got || !S.sq[id]) return; // the room loaded afresh meanwhile
     if (Array.isArray(a)) evs = a;
   }
@@ -635,7 +635,7 @@ async function loadHist(id, got, all = false) {
 }
 // What a working squiggle is doing right now, for its tile: the last few steps, not the history.
 async function lastStep(id) {
-  const evs = await api(`/squiggles/${id}/events?n=6`).catch(() => null);
+  const evs = await api(`/squiggles/${id}/events?n=6&${asMe()}`).catch(() => null);
   if (!Array.isArray(evs) || S.term[id]?.length) return;
   for (const ev of evs) if (ev.k === 'tool') pushTool(id, ev); else if (ev.k === 'out') attachOut(id, ev);
   setTicker(id, S.term[id]?.slice(-1)[0]);
@@ -854,7 +854,7 @@ const ACT = { cmd: (e) => e.note || 'running a command', read: (e) => `reading $
 function apply(id, ev, live) {
   const s = S.sq[id]; if (!s) return;
   chatEvent(id, ev, live);
-  if (ev.k === 'user') S.forUser[id] = ev.from === 'owner';   // this turn answers a person
+  if ((ev.k === 'user' && !ev.wait) || ev.k === 'start') S.forUser[id] = ev.from === 'owner';   // this turn answers a person
   switch (ev.k) {
     case 'tool':
       pushTool(id, ev); setTicker(id, S.term[id].slice(-1)[0]);
@@ -905,7 +905,7 @@ function apply(id, ev, live) {
 
 // whole: with its full charter, which the sheet saves back.
 async function refreshMeta(id, whole) {
-  const fresh = (await api(whole ? '/squiggles' : '/squiggles?lean')).find((x) => x.id === id); if (!fresh) return;
+  const fresh = (await api(`/squiggles?${whole ? '' : 'lean&'}${asMe()}`)).find((x) => x.id === id); if (!fresh) return;
   const relook = ['look', 'lookSeed'].some((k) => (S.sq[id][k] ?? '') !== (fresh[k] ?? ''));
   Object.assign(S.sq[id], fresh); S.sq[id].cut = !!fresh.cut; const t = tileOf(id); if (relook) { reskin(id); lateLooks(); }
   if (t) { t.querySelector('.tag b').textContent = fresh.name; t.querySelector('.tag span').textContent = fresh.role; }
@@ -966,7 +966,7 @@ function restoreOffice() {
 }
 async function load() {
   api('/limit').then((l) => showLimit(l.until || 0));
-  const reads = Promise.all([api('/room').catch(() => ({})), api('/react').catch(() => null), api('/squiggles?lean').catch(() => null)]), [room, rx, list] = await reads;
+  const reads = Promise.all([api('/room').catch(() => ({})), api('/react').catch(() => null), api(`/squiggles?lean&${asMe()}`).catch(() => null)]), [room, rx, list] = await reads;
   rxPower(room.reactions !== 'off'); { S.rx = rx?.items || {}; S.rxPack = rx?.pack || []; } S.gen = room.characters || 'cast'; roomGen(S.gen); S.roots = room.fileRoots || {}; S.realRoots = room.fileReal || {}; S.home = room.home || ''; S.piModels = room.piModels || []; S.cursorModels = room.cursorModels || [];
   // A failed read must not empty the room: keep what's on screen and try again. load() only resolves on a real list,
   // so what waits on it (the office a refresh restores) never runs on an empty room.
@@ -986,8 +986,11 @@ async function load() {
   window.onBoard?.();
   renderJoinCast(); lateLooks();
 }
+// Who this page is for: the server leaves out lines from private channels they aren't in.
+const asMe = () => `human=${encodeURIComponent(S.me || localStorage.getItem('agents.me') || '')}`;
 function listen() {
-  const es = new EventSource('/api/stream');
+  listen.stream?.close(); // picked another name: start again as them
+  const es = listen.stream = new EventSource(`/api/stream?${asMe()}`);
   es.onmessage = async (m) => {
     const { id, ev } = JSON.parse(m.data);
     if (id === '*board') { window.onBoard?.(); return; }
@@ -1049,7 +1052,7 @@ async function openSheet(id) {
   if (S.sq[id].cut) return toast(`Couldn’t load ${S.sq[id].name}’s details. Open it again to retry.`); // Save must never write back a shortened charter
   $('#sheetBody').dataset.id = id;
   const s = S.sq[id], p = P(id);
-  const [journal, events, wl] = await Promise.all([api(`/squiggles/${id}/journal`), api(`/squiggles/${id}/events?n=60`), api(`/waits?by=${encodeURIComponent(id)}`).catch(() => [])]);
+  const [journal, events, wl] = await Promise.all([api(`/squiggles/${id}/journal`), api(`/squiggles/${id}/events?n=60&${asMe()}`), api(`/waits?by=${encodeURIComponent(id)}`).catch(() => [])]);
   const feed = events.map(brief).filter(Boolean).slice(-30).reverse();
   $('#sheetBody').innerHTML = `
     <div class="shead"><div class="tile">${avatarSVG(p, undefined, 'sh_')}</div>

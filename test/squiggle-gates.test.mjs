@@ -369,7 +369,7 @@ test('routes gate before acting, and the body cannot name a sender', () => {
   const screen = s.slice(s.indexOf("case 'screen': {"));
   assert.ok(screen.indexOf('screenRefusal(') < screen.indexOf('await screen('));
   const reads = s.slice(s.indexOf("case 'events': case 'journal': {"));
-  assert.ok(reads.indexOf('peerRefusal(') > 0 && reads.indexOf('peerRefusal(') < reads.indexOf('tailEvents('), 'gate before the read');
+  assert.ok(reads.indexOf('peerRefusal(') > 0 && reads.indexOf('peerRefusal(') < reads.indexOf('eventsFor('), 'gate before the read');
   const humans = s.slice(s.indexOf("url.pathname === '/api/humans'"));
   assert.ok(humans.indexOf('humansRefusal(') < humans.indexOf('humans.op('));
   const room = s.slice(s.indexOf('roomRefusal({'));

@@ -16,7 +16,7 @@ const room = (answers, open = ['boss', 'ann']) => {
     return answers(p, seen[p]);
   };
   const stubs = {
-    S, B: { view: 'lead' }, api, toast: (m) => toasts.push(m), apply: (id, ev) => applied.push([id, ev]),
+    S, B: { view: 'lead' }, api, asMe: () => 'human=', toast: (m) => toasts.push(m), apply: (id, ev) => applied.push([id, ev]),
     showLimit() {}, rxPower() {}, roomGen() {}, renderStage() {}, paintTile() {}, renderJoinCast() {},
     lastStep() {}, lateLooks() {}, renderPresent() {}, esc: (t) => t,
     document: { querySelectorAll: () => [], getElementById: () => null }, window: {}, setTimeout: (f) => queueMicrotask(f),
@@ -98,7 +98,7 @@ test('older messages that fail to load say so, keep the chat, and are asked agai
 test('a page you leave lets go of its event stream, and loads afresh when you come back', () => {
   // Browsers keep a left page for "back"; six streams held that way stopped every later request.
   const on = {}; let closed = 0, reloads = 0; class EventSource { close() { closed++; } }
-  new Function('EventSource', 'addEventListener', 'location', `${/^function listen\(\) \{[\s\S]*?^\}$/m.exec(src)[0]}; listen();`)(EventSource, (n, f) => (on[n] = f), { reload: () => reloads++ });
+  new Function('EventSource', 'addEventListener', 'location', 'asMe', `${/^function listen\(\) \{[\s\S]*?^\}$/m.exec(src)[0]}; listen();`)(EventSource, (n, f) => (on[n] = f), { reload: () => reloads++ }, () => 'human=');
   on.pageshow({ persisted: false }); assert.deepEqual([closed, reloads], [0, 0]);
   on.pagehide({}); assert.equal(closed, 1); on.pageshow({ persisted: true }); assert.equal(reloads, 1);
 });

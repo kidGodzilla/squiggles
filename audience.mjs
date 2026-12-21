@@ -1,0 +1,48 @@
+// Who may read what a turn says. A post in a private channel also lands in the 1:1 of whoever it wakes, so every
+// event a private turn writes carries `priv`, the private channels it came from, and only people in all of them are shown it.
+// rooms: { get(id), canSee(channel, who) } from chat-rooms.mjs. Ids look like `ch:<slug>`; slugs never change.
+const list = (x) => (Array.isArray(x) ? x : []);
+export const union = (...ls) => [...new Set(ls.flatMap(list))];
+
+export function createAudience(rooms) {
+  const privOf = (ch) => (String(ch || '').startsWith('ch:') && rooms.get(ch)?.private ? [ch] : []);
+  // A channel that can't be found hides the line: it was private when it was stamped. No viewer sees nothing private.
+  const sees = (priv, who) => list(priv).every((ch) => { const c = who && rooms.get(ch); return !!c && rooms.canSee(c, who); });
+  // The event as this viewer may have it: whole, a bare status line (so the page still closes the turn), or null.
+  // own: a squiggle reading its own history.
+  function shownTo(ev, who, own = false) {
+    if (!ev?.priv) return ev;
+    const { priv, ...rest } = ev;
+    if (own || sees(priv, who)) return rest;
+    if (ev.k === 'end') return { ts: ev.ts, k: 'end', status: ev.status };
+    if (ev.k === 'state') return { ts: ev.ts, k: 'state', status: ev.status, note: '' };
+    return null;
+  }
+  // May this message be read by the turn that's running? Its answer is shown to the running turn's readers only, so a message
+  // from another channel, or from someone who couldn't read the answer, waits for a turn of its own.
+  function joins(running, message, from, who) {
+    const run = list(running), msg = list(message);
+    if (msg.some((c) => !run.includes(c))) return false;
+    if (msg.length === run.length) return true;
+    if (from === 'harness') return true;
+    return !['mention', 'terminal'].includes(from) && sees(run, who);
+  }
+  return { privOf, sees, shownTo, joins };
+}
+
+// Which private channels a line of the claude CLI belongs to. A helper agent can outlive the turn that started it, so its lines
+// (parent_tool_use_id) keep that turn's channels, plus the running turn's. turn(): the running turn's channels.
+export function createHelpers(turn) {
+  const by = new Map(); // tool use id -> channels
+  function of(ev) {
+    const priv = union(turn(), by.get(ev.parent_tool_use_id || (ev.subtype === 'task_started' && ev.tool_use_id)));
+    if (ev.type === 'assistant') for (const c of list(ev.message?.content)) if (c.type === 'tool_use' && ['Agent', 'Task', 'SendMessage'].includes(c.name)) {
+      // A message may go to any helper still running: from now on they all may hold these channels' words.
+      if (c.name === 'SendMessage' && priv.length) for (const [k, v] of by) by.set(k, union(v, priv));
+      by.set(c.id, priv);
+    }
+    if (ev.subtype === 'task_started' && ev.tool_use_id && !by.has(ev.tool_use_id)) by.set(ev.tool_use_id, priv);
+    return priv;
+  }
+  return { of };
+}

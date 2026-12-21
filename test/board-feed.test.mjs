@@ -122,5 +122,5 @@ test('a burst of changes is one read and one more, not a pile', async () => {
 // What the squiggle list carries, and the open chat coming first.
 test('the squiggle list leaves out the turn bookkeeping', () => {
   const server = fs.readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
-  assert.match(server, /const view = \(s\) => \{\n\s+const \{[^}]*\bboard0\b[^}]*\bcharterAt\b[^}]*\} = R\(s\.id\)/);
+  assert.match(server, /const view = \(s[^)]*\) => \{\n\s+const \{[^}]*\bboard0\b[^}]*\bcharterAt\b[^}]*\} = R\(s\.id\)/);
 });
