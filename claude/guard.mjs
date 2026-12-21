@@ -3,7 +3,7 @@
 // Grep and Glob are read as the shell commands they are (grep -r, ls of the pattern), so a search rooted at home is refused too.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CHROME_TOOL, commandReason, editReason, hookMain, peerReason, roomReason } from '../fence.mjs';
+import { CHROME_TOOL, commandReason, editReason, hookMain, keyPaths, peerReason, roomReason } from '../fence.mjs';
 
 const q = (s) => String(s).replace(/\s/g, '?');
 // A pattern that is absolute or starts at ~ stands alone; path.join would drop its root.
@@ -22,9 +22,12 @@ export const HOOK_CMD = fileURLToPath(new URL('./guard.sh', import.meta.url));
 // Cross-session messaging off: a squiggle neither receives nor sends Claude Code peer messages, so nothing wakes or
 // steers a session outside the board, slots and turn caps. Squiggles talk through tell/wake.
 export const NO_PEERS = ['SendMessage', 'ListAgents'];
+// The room link keys behind the hook twice more: a Read deny rule, and the OS sandbox's denyRead where one runs.
+const KEYS = keyPaths('squiggle');
 // Merged into the squiggle's own settings.json and passed as --settings.
 export const withHook = (settings = {}) => ({ ...settings, crossSessionInbound: 'refuse',
-  permissions: { ...settings.permissions, deny: [...new Set([...(settings.permissions?.deny || []), ...NO_PEERS])] },
+  permissions: { ...settings.permissions, deny: [...new Set([...(settings.permissions?.deny || []), ...NO_PEERS, ...KEYS.map((k) => `Read(/${k})`)])] },
+  ...(settings.sandbox && { sandbox: { ...settings.sandbox, filesystem: { ...settings.sandbox.filesystem, denyRead: [...new Set([...(settings.sandbox.filesystem?.denyRead || []), ...KEYS])] } } }),
   hooks: { ...settings.hooks,
   PreToolUse: [...(settings.hooks?.PreToolUse || []), { matcher: MATCHER, hooks: [{ type: 'command', command: JSON.stringify(HOOK_CMD) }] }] } });
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

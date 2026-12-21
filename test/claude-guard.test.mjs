@@ -51,6 +51,8 @@ test('claude guard: cross-session messaging off both ways, own denies kept', () 
   const s = withHook({ permissions: { allow: ['Bash(ls)'], deny: ['WebFetch', 'ListAgents'] } });
   assert.equal(s.crossSessionInbound, 'refuse');
   assert.deepEqual(s.permissions.allow, ['Bash(ls)']);
-  assert.deepEqual(s.permissions.deny, ['WebFetch', 'ListAgents', 'SendMessage']);
-  assert.deepEqual(withHook().permissions.deny, ['SendMessage', 'ListAgents']);
+  // The room link key Read denies follow (test/key-files.test.mjs).
+  assert.deepEqual(s.permissions.deny.slice(0, 3), ['WebFetch', 'ListAgents', 'SendMessage']);
+  assert.deepEqual(withHook().permissions.deny.slice(0, 2), ['SendMessage', 'ListAgents']);
+  assert.ok(s.permissions.deny.slice(3).every((d) => /^Read\(\/\/.*\.json\)$/.test(d)));
 });

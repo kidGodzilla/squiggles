@@ -16,6 +16,7 @@ export const REASONS = { dirs: 'Downloads, Desktop and Documents are off limits'
   squiggle: 'squiggle.json is written only by the server: use bin/agents.mjs, or ask the lead. Reading it is fine',
   roomFile: 'room.json is written only by the server: set the passcode from the page. Reading it is fine',
   peer: "that squiggle's transcript, journal and private notes are closed to other squiggles: ask the lead",
+  keys: 'the room link keys (peers.json, hub.json, machines.json) are read only by the server: with them a squiggle could call another room or the hub as anyone. Use bin/agents.mjs',
   secret: 'credentials stay off the screen',
   hooks: 'the pre-commit check stays on for squiggles: no --no-verify or -n, core.hooksPath or AGENTS_ID changes. Stage only your own hunks instead',
   tree: 'a recursive read or copy from home or above reaches Downloads, Desktop, Documents and ~/.ssh: name a folder inside home',
@@ -1034,6 +1035,9 @@ export function privatePaths(self, root = dataDir()) {
     return [path.join(d, 'private'), ...(metaOf(root, id)?.private === true ? [path.join(d, 'journal.md'), path.join(root, 'runs', `${id}.jsonl`)] : [])];
   });
 }
+// The room link keys: read only by the server, closed to every squiggle, the lead too. Only your own terminal (no id) reads them.
+export const KEY_FILES = ['peers.json', 'hub.json', 'machines.json'];
+export const keyPaths = (self, root = dataDir()) => (self ? KEY_FILES.map((f) => path.join(root, f)) : []);
 // A glob reaches a closed path when its folders match all the way down; ** spans any number.
 const globReaches = (gs, cs, i = 0, j = 0) => {
   if (j >= cs.length) return true;
@@ -1045,22 +1049,31 @@ const globReaches = (gs, cs, i = 0, j = 0) => {
 // Every provider, Claude too, so it reads paths only. A folder above a closed file passes: grep -r from the repo has to keep
 // working, so a walk isn't refused. This keeps honest squiggles out; it isn't a sandbox.
 export function peerReason(tool, input = {}, o = {}) {
-  const closed = o.closed || privatePaths(o.self ?? process.env.AGENTS_ID, o.root);
+  const self = o.self ?? process.env.AGENTS_ID, keys = o.closed ? [] : keyPaths(self, o.root), closed = [...keys, ...(o.closed || privatePaths(self, o.root))];
   if (!closed.length) return '';
   const home = o.home || os.homedir(), cwd = o.cwd || process.cwd(), low = closed.map((c) => c.toLowerCase()), segs = closed.map((c) => c.split('/').filter(Boolean)), seen = new Map();
-  const within = (a) => low.some((c) => a === c || a.startsWith(c + '/'));
+  // The index of the closed path reached, or -1: the first keys.length entries are key files.
+  const within = (a) => low.findIndex((c) => a === c || a.startsWith(c + '/'));
+  const reach = (abs, p) => {
+    const a = within(abs.toLowerCase()); if (a >= 0) return a;
+    const b = within(real(abs).toLowerCase()); if (b >= 0) return b;
+    return /[*?[{]/.test(p) ? segs.findIndex((c) => globReaches(abs.split('/').filter(Boolean), c)) : -1;
+  };
+  let why = '';
   const hit = (p, from) => {
     const abs = path.resolve(from, homeWord(p, home));
-    if (!seen.has(abs)) seen.set(abs, within(abs.toLowerCase()) || within(real(abs).toLowerCase()) || (/[*?[{]/.test(p) && segs.some((c) => globReaches(abs.split('/').filter(Boolean), c))));
-    return seen.get(abs);
+    if (!seen.has(abs)) seen.set(abs, reach(abs, p));
+    const i = seen.get(abs);
+    if (i >= 0) why = i < keys.length ? REASONS.keys : REASONS.peer;
+    return i >= 0;
   };
   const found = [], walk = (v, k) => { if (typeof v === 'string') found[found.length] = [k, v]; else if (v && typeof v === 'object') Object.entries(v).forEach(([k2, v2]) => walk(v2, Array.isArray(v) ? k : k2)); };
   walk(input, '');
   for (const [k, s] of found) {
     if (k === 'command' || k === 'cmd') {
       const cmd = s.replace(/\\\n/g, '').replace(/["'\\]/g, ''), words = cmd.split(/[\s;|&()<>=`]+/).filter(Boolean).flatMap((w) => braces(w));
-      for (const dir of new Set(places(cmd, cwd, home))) if (words.some((w) => hit(w, dir))) return REASONS.peer;
-    } else if (!s.includes('\n') && s.length < 4096 && s.trim() && hit(s.trim(), cwd)) return REASONS.peer;
+      for (const dir of new Set(places(cmd, cwd, home))) if (words.some((w) => hit(w, dir))) return why;
+    } else if (!s.includes('\n') && s.length < 4096 && s.trim() && hit(s.trim(), cwd)) return why;
   }
   return '';
 }
