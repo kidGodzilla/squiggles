@@ -1,5 +1,6 @@
 // Chat view: channels, reads and post routing over the existing
 // histories. Nothing new is stored: a channel is a read of runs/<id>.jsonl, and a post is a send() tagged with its channel.
+// Channels people make and messages between two people keep their own logs (chat-rooms.mjs, chat-people.mjs).
 // Channel ids: 'team', 'lead', 'goal:<goal id>', 'ch:<slug>' (made by people, chat-rooms.mjs), 'dm:<squiggle or human id>'.
 // Pure: the server passes in what it reads.
 
@@ -133,13 +134,17 @@ function ownLines(id, ev) {
   return c < 0 ? out : [{ ts: ev[c].ts, room: id, kind: 'cleared', from: { kind: 'harness', id: 'harness' }, text: 'Chat cleared. It still remembers everything.' }, ...out];
 }
 
+// A direct message to a person, not a squiggle: its lines are in the pair's own log.
+export const personDm = (ch, squiggles = []) => ch.startsWith('dm:') && !squiggles.some((s) => s.id === ch.slice(3));
+
 // A channel's messages, oldest first. events(id) returns that squiggle's history; visible(id) hides private squiggles from the caller.
-// roomRows(ch): a custom channel's log rows; its people's posts come from there, its squiggles' replies from their turns.
+// roomRows(ch): a custom channel's or a person's log rows; its people's posts come from there, its squiggles' replies from their turns.
 export function streamFor(ch, { events, goals = [], tasks = [], squiggles = [], visible = () => true, n = 200, roomRows = () => [] } = {}) {
   const ok = (id) => squiggles.some((s) => s.id === id) && visible(id);
   const lead = squiggles.find((s) => s.lead);
   let out;
-  if (ch.startsWith('dm:')) out = ok(ch.slice(3)) ? ownLines(ch.slice(3), events(ch.slice(3))) : [];
+  if (personDm(ch, squiggles)) out = roomRows(ch).map((r) => roomMessage(r, ch));
+  else if (ch.startsWith('dm:')) out = ok(ch.slice(3)) ? ownLines(ch.slice(3), events(ch.slice(3))) : [];
   else if (ch === 'lead') out = lead && ok(lead.id) ? ownLines(lead.id, events(lead.id)) : [];
   else {
     const goal = ch.startsWith('goal:') ? ch.slice(5) : null;
@@ -174,11 +179,12 @@ export function recent(chs, { events, goals = [], tasks = [], squiggles = [], vi
     const ev = events(s.id), own = [`dm:${s.id}`, ...(s.id === lead?.id ? ['lead'] : [])].filter((c) => want.has(c));
     if (own.length) for (const m of ownLines(s.id, ev)) for (const c of own) add(c, m);
     for (const x of sharedLines(s.id, ev, { tasks, goals, byId, open })) {
+      if (x.ch.startsWith('dm:')) continue; // a squiggle's DM is counted above, and its turn for a line two people share isn't in their thread
       if (x.dup) { const key = `${x.ch}|${x.m.ts}|${x.m.text}`; if (seen.has(key)) continue; seen.add(key); }
       add(x.ch, x.m);
     }
   }
-  for (const c of chs) if (c.startsWith('ch:')) for (const r of roomRows(c)) add(c, roomMessage(r, c));
+  for (const c of chs) if (c.startsWith('ch:') || personDm(c, squiggles)) for (const r of roomRows(c)) add(c, roomMessage(r, c));
   for (const c of chs) out[c] = out[c].sort((a, b) => a - b).slice(-n);
   return out;
 }
@@ -192,8 +198,7 @@ export function route(ch, text, { goals = [], squiggles = [], humans = [], toLea
   if (ch.startsWith('dm:')) {
     const id = ch.slice(3);
     if (squiggles.some((s) => s.id === id)) base = [id];
-    else if (humans.some((h) => h.id === id)) { if (!named.length) throw new Error('messages between people come in phase 2; @name a squiggle to wake one'); }
-    else throw new Error(`no one called ${id}`);
+    else if (!humans.some((h) => h.id === id)) throw new Error(`no one called ${id}`);
   } else if (ch === 'lead') base = lead ? [lead.id] : [];
   else if (ch.startsWith('goal:')) {
     const g = goals.find((x) => x.id === ch.slice(5)); if (!g) throw new Error(`no active goal ${ch.slice(5)}`);
@@ -201,6 +206,6 @@ export function route(ch, text, { goals = [], squiggles = [], humans = [], toLea
   } else if (ch === 'team') {
     if (!named.length) { if (!toLead) return { ask: 'lead', to: [] }; base = lead ? [lead.id] : []; }
   } else if (!ch.startsWith('ch:')) throw new Error(`no channel ${ch}`);
-  // A channel people made: only @names wake anyone; a plain post waits in people's unread.
+  // A person's DM or a channel people made: only @names wake anyone; a plain post waits in people's unread.
   return { to: [...new Set([...base, ...named])] };
 }

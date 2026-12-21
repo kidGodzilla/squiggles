@@ -55,10 +55,11 @@ import { createMeetings, local, markPast, meetingNotes, parseWhen } from './meet
 import { createInbox } from './inbox.mjs';
 import { createHumans } from './humans.mjs';
 import { createChatLists, seedList, shapeFor, LIST_OPS } from './chat-lists.mjs';
-import { channels as chatChannels, browse as chatBrowse, streamFor as chatStream, route as chatRoute, channelId as chatId, recent as chatRecent } from './chat.mjs';
+import { channels as chatChannels, browse as chatBrowse, streamFor as chatStream, route as chatRoute, channelId as chatId, recent as chatRecent, personDm } from './chat.mjs';
 import { dataDir, loadConfig, providerFor, tempWorkspace, CODEX_MODELS } from './config.mjs';
 import { migrate } from './migrate.mjs';
 import { createChatRooms } from './chat-rooms.mjs';
+import { createChatPeople } from './chat-people.mjs';
 import { createAudience, createHelpers, union } from './audience.mjs';
 import { createSchedule, wakeToken, stampWake, parseWakes, wakeDue } from './schedule.mjs';
 import { makeGuard, tailnetName } from './guard.mjs';
@@ -251,7 +252,7 @@ const meetings = createMeetings(DATA, () => {
 const humans = createHumans(DATA, () => {
   const line = `data: ${JSON.stringify({ id: '*board', ev: { k: 'humans' } })}\n\n`;
   for (const res of clients) res.write(line);
-}, { ownerName: CONFIG.userName || 'You', taken: (id) => !!loadSquiggle(id) });
+}, { ownerName: CONFIG.userName || 'You', taken: (id) => !!loadSquiggle(id) || chatPeople.has(id) }); // a removed person's thread never goes to a new one
 const tilde = (v) => path.resolve(String(v).replace(/^~(?=\/|$)/, os.homedir()));
 const asks = createAsks({ file: path.join(RUNS, 'asks.json'), log: path.join(RUNS, 'asks.log') });
 const picks = createPicks({ file: path.join(RUNS, 'picks.json') });
@@ -271,6 +272,7 @@ const files = createFiles({ root: DATA, extra: Object.fromEntries(Object.entries
 const chatLists = createChatLists(DATA, (h) => seedList(h, { squiggles: listSquiggles().map((x) => ({ id: x.id, lead: !!x.lead, paused: !!x.paused })), events: (id) => tailEvents(id, 5000).filter((e) => !e.priv) }));
 const chatRooms = createChatRooms(DATA); // channels people make
 const audience = createAudience(chatRooms); // who may read a private channel's turns
+const chatPeople = createChatPeople(DATA); // messages between two people
 function chatListsChanged() { const line = `data: ${JSON.stringify({ id: '*board', ev: { k: 'chatlists' } })}\n\n`; for (const res of clients) res.write(line); }
 // Awake squiggles: while one with awake: true is working, caffeinate keeps the display on and the Mac from idle sleep or locking.
 // -w ties it to this server, so a crash can't leave the Mac awake for good.
@@ -2031,14 +2033,27 @@ const server = http.createServer(async (req, res) => {
       const peopleIds = new Set(humans.all().map((h) => h.id).concat('owner'));
       const roomsFor = (who) => chatRooms.list(who);
       const idOf = (s, who) => chatId(s, goals, roomsFor(who));
+      // Messages between two people: only a signed-in page reads or posts, as the person its session proves. A name
+      // the page sends is never enough, and a squiggle, the terminal and anything with no session is nobody ('').
+      const signedIn = () => { try { return pass.signed(req); } catch { return false; } }; // 'this computer skips the passcode' isn't a session
+      const person = async () => { const w = await sent(); return w.from === 'owner' && signedIn() ? w.human || 'owner' : ''; };
+      const isPersonDm = (ch) => personDm(ch, all);
+      const peoplePair = async (ch, claim) => {
+        const me = await person(), other = ch.slice(3);
+        if (!me) { if ((await sent()).from === 'owner') pass.signed(req, 'messaging a person'); throw new Error('messages between two people open only on their own signed-in pages'); }
+        if (claim && claim !== me) throw new Error(`this page is signed in as ${nameOf(me)}: sign in as ${nameOf(claim)} to message ${nameOf(other)}`);
+        if (!peopleIds.has(other)) throw new Error(`no one called ${other}`);
+        return [me, other];
+      };
       const seeRoom = (ch, who) => { const r = chatRooms.get(ch); if (!r || !chatRooms.canSee(r, who)) throw new Error(`no channel ${ch.replace(/^ch:/, '#')}`); return r; };
       try {
         if (url.pathname === '/api/chat/channels' && req.method === 'GET') {
           const h = url.searchParams.get('human'), who = await actor(h), reader = await viewer(req, h, c), all2 = chatChannels({ ...ctx, rooms: roomsFor(who) });
           const shaped = url.searchParams.get('all') ? all2 : shapeFor(all2, chatLists.get(await listOf(h)));
           // Unread: each channel's newest lines by someone else; the browser counts those after its own read mark.
-          const ids = [...new Set([...all2.channels, ...all2.dms].map((r) => r.id))];
-          return json(res, { ...shaped, recent: chatRecent(ids, { ...ctx, squiggles: all, tasks: board.view(), visible, who, events: (id) => eventsFor(id, 400, reader), roomRows: (x) => chatRooms.rows(x, 50) }) });
+          const ids = [...new Set([...all2.channels, ...all2.dms].map((r) => r.id))], me = await person();
+          const rowsOf = (x) => (!isPersonDm(x) ? chatRooms.rows(x, 50) : me && x !== `dm:${me}` ? chatPeople.rows(me, x.slice(3), 50) : []);
+          return json(res, { ...shaped, recent: chatRecent(ids, { ...ctx, squiggles: all, tasks: board.view(), visible, who, events: (id) => eventsFor(id, 400, reader), roomRows: rowsOf }) });
         }
         if (url.pathname === '/api/chat/browse' && req.method === 'GET') { // Browse channels
           const h = url.searchParams.get('human'), rooms = roomsFor(await actor(h));
@@ -2054,7 +2069,14 @@ const server = http.createServer(async (req, res) => {
           const raw = String(url.searchParams.get('ch') || ''), plain = /^(goal|dm):|^@|^#?(team|lead)$/.test(raw.trim()); // only a custom channel needs the reader's identity
           const who = plain ? c : await actor(url.searchParams.get('human')), ch = idOf(raw, who), reader = await viewer(req, url.searchParams.get('human'), c), n = Math.min(Number(url.searchParams.get('n')) || 200, 1000);
           if (ch.startsWith('ch:')) seeRoom(ch, who);
-          return json(res, { ch, messages: chatStream(ch, { ...ctx, squiggles: all, tasks: board.view(), visible, n, events: (id) => eventsFor(id, 400, reader), roomRows: (x) => chatRooms.rows(x, n) }) });
+          const two = isPersonDm(ch) && await peoplePair(ch);
+          return json(res, { ch, messages: chatStream(ch, { ...ctx, squiggles: all, tasks: board.view(), visible, n, events: (id) => eventsFor(id, 400, reader), roomRows: (x) => (two ? chatPeople.rows(...two, n) : chatRooms.rows(x, n)) }) });
+        }
+        if (url.pathname.startsWith('/api/chat/file/') && req.method === 'GET') { // an attachment in a message between two people
+          const [other, name] = url.pathname.slice('/api/chat/file/'.length).split('/').map(decodeURIComponent), me = await person();
+          const f = me && me !== other && chatPeople.file(me, other, name || '');
+          if (!f) return json(res, { error: 'no such file' }, 404);
+          res.writeHead(200, { 'content-type': f.type, 'x-content-type-options': 'nosniff', 'cache-control': 'private, no-store' }); return res.end(f.body);
         }
         if (url.pathname === '/api/chat/post' && req.method === 'POST') {
           const b = await body(req, res), who = await actor(b.human), ch = idOf(b.ch, who), text = String(b.text || '').trim(), imgs = Array.isArray(b.images) ? b.images.slice(0, 8) : [];
@@ -2064,6 +2086,16 @@ const server = http.createServer(async (req, res) => {
           // A private channel wakes only people in it: anyone else would get its last lines. Refused before anything is saved.
           if (ch.startsWith('ch:')) chatRooms.mayName(ch, r.to.filter((x) => x !== c), { nameOf });
           if (r.ask) return json(res, { ask: r.ask, error: 'No one named. Send to Lead? (post again with toLead, or @name someone)' }, 409);
+          if (isPersonDm(ch)) {
+            const [me, other] = await peoplePair(ch, b.human);
+            chatPeople.post(me, other, text, { images: imgs });
+            for (const [a, z] of [[me, other], [other, me]]) chatLists.touch(a, `dm:${z}`);
+            chatListsChanged();
+            // An @named squiggle gets this one line and nothing else from the thread; only then do its pictures go to files/.
+            const images = r.to.length ? imgs.map(saveImage) : [];
+            for (const id of r.to) send(id, text, 'owner', { human: me, ch, images, context: `\n\n(From a direct message between ${nameOf(me)} and ${nameOf(other)}. You see only this line, and your answer stays in your own chat.)` });
+            return json(res, { ch, to: r.to });
+          }
           const w = await sent(b.human);
           // Images are saved once and go to everyone the post wakes, as the 1:1's do.
           const images = imgs.map(saveImage);
@@ -2102,7 +2134,7 @@ const server = http.createServer(async (req, res) => {
           chatListsChanged();
           return json(res, { ch: `ch:${out.slug}`, ...out });
         }
-      } catch (e) { return json(res, { error: e.message }, 400); }
+      } catch (e) { return json(res, { error: e.message, ...(e.unlock && { unlock: true }) }, e.unlock ? 403 : 400); }
       return json(res, { error: 'no such chat route' }, 404);
     }
     if (url.pathname === '/api/board') return json(res, feed.reply(url.searchParams)); // whole by default; a page asks for parts

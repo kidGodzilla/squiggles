@@ -447,10 +447,18 @@ function paintStream(keep) {
   for (const i of el.querySelectorAll('img')) if (!i.complete) i.addEventListener('load', () => { if (landing()) landStream(el); else if (C.stuck) el.scrollTop = el.scrollHeight; }, { once: true });
 }
 function newPill(n) { C.fresh += n; const b = $('#cnew'); b.textContent = `${C.fresh} new message${C.fresh === 1 ? '' : 's'} ↓`; b.hidden = false; }
+async function unlockThread() {
+  const ch = C.ch, r = await unlocked(() => api(`/chat/read?ch=${encodeURIComponent(ch)}&n=1`), 'Unlock your messages');
+  if (!r) return; // cancelled
+  if (r.error) return toast(r.error);
+  loadChannels(); if (C.ch === ch) loadStream();
+}
 async function loadStream(id = C.ch) {
   if (id === 'browse') return;
   const seq = ++C.seq, r = await api(`/chat/read?ch=${encodeURIComponent(id)}&n=200&human=${encodeURIComponent(me().id)}`);
   if (seq !== C.seq && id === C.ch) return; // a newer read for this channel is on its way
+  // Messages between two people need this browser signed in, even where the room skips the passcode.
+  if (r?.unlock) { C.cache.delete(id); if (id === C.ch) { $('#cstream').innerHTML = `<div class="cempty"><p>Messages with ${esc(chName(id))} need your passcode on this browser.</p><button class="chip primary" data-unlock>Unlock</button></div>`; C.shown = ''; } return; }
   if (!r || r.error) { if (id === C.ch && !C.cache.has(id)) { $('#cstream').innerHTML = `<p class="cempty">${esc(r?.error ? `Couldn't open ${chName(id)}: ${r.error}` : `Couldn't reach the room. It retries when the room is back.`)}</p>`; C.shown = ''; } return; }
   C.cache.set(id, r.messages || []);
   // A line on its way goes once the channel holds it; an older post with the same words doesn't count.
@@ -632,7 +640,7 @@ function hideAsk() { const a = $('#cask'); a.hidden = true; a.innerHTML = ''; }
 // Sends ride the 1:1's tracker (sending.js): Sending, Still sending, Sent, Not sent and Try again.
 const csends = sendTracker({
   post: async (p) => {
-    const r = await api('/chat/post', { ch: p.id, text: p.text, human: me().id, ...(p.toLead && { toLead: true }), ...(p.images?.length && { images: p.images }) });
+    const r = await unlocked(() => api('/chat/post', { ch: p.id, text: p.text, human: me().id, ...(p.toLead && { toLead: true }), ...(p.images?.length && { images: p.images }) }), 'Unlock your messages');
     if (r?.ask) { csends.drop(p); askLead(p); return r; }
     if (r?.error) toast(r.error);
     else if (r) { p.to = (r.to || []).map((x) => S.sq[x]?.name || x).join(', '); streamSoon(); if (unjoined(p.id)) loadChannels(); }
@@ -745,6 +753,7 @@ function chatBuild() {
     const hb = e.target.closest('.chov [data-h]'); if (hb) return barDo(hb);
     const wh = e.target.closest('[data-who]'); if (wh) return detShow({ kind: 'profile', who: { kind: wh.dataset.wk, id: wh.dataset.who } });
     const f = e.target.closest('.cmore'); if (f) { const box = f.nextElementSibling, open = box.hidden; box.hidden = !open; f.parentNode.classList.toggle('open', open); f.textContent = open ? (f.parentNode.dataset.t ? f.parentNode.dataset.t : 'Hide status lines') : f.parentNode.dataset.t || `Show ${box.children.length} status lines`; return; }
+    if (e.target.closest('[data-unlock]')) return unlockThread();
     const r = e.target.closest('.cretry'); if (r) { const p = csends.of(C.ch).find((x) => x.pid === r.dataset.p); if (p) csends.go(p); }
   };
   $('#cjoin button').onclick = joinCh;
@@ -819,4 +828,6 @@ window.paintChatLive = paintChatLive;
 // The 1:1's reaction row (room.js paintRx) under each reactable line; rxUpdate calls chatRx when one changes.
 function paintChatRx(el) { const sid = agentOf(C.ch); if (sid) for (const d of el.querySelectorAll('.cb[data-ts]')) paintRx(d, sid); }
 window.chatRx = (chat, ts) => { if (B.view !== 'chat' || agentOf(C.ch) !== chat) return; const d = $(`#cstream .cb[data-ts="${+ts}"]`); if (d) paintRx(d, chat); };
-window.onChatBoard = () => { if (B.view === 'chat') { listSoon(); linkTasks($('#cstream')); if (C.det?.kind === 'task') detPaint(); } };
+// chatlists: someone posted in a channel people made or a DM between two people, which no squiggle's history tells the page.
+const ownLog = (id) => /^ch:/.test(id || '') || (/^dm:/.test(id || '') && !S.sq[id.slice(3)]);
+window.onChatBoard = (ev) => { if (B.view === 'chat') { listSoon(); if (ev?.k === 'chatlists' && ownLog(C.ch)) streamSoon(); linkTasks($('#cstream')); if (C.det?.kind === 'task') detPaint(); } };

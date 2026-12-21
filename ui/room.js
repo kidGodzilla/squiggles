@@ -993,7 +993,7 @@ function listen() {
   const es = listen.stream = new EventSource(`/api/stream?${asMe()}`);
   es.onmessage = async (m) => {
     const { id, ev } = JSON.parse(m.data);
-    if (id === '*board') { window.onBoard?.(); return; }
+    if (id === '*board') { window.onBoard?.(ev); return; }
     if (id === '*room') { roomCommand(ev); return; }
     if (!S.sq[id]) { await load(); return; }
     S.late[id]?.push(ev); apply(id, ev, true); window.onChatEv?.(id, ev);

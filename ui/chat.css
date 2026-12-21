@@ -54,6 +54,8 @@
 #cstream { flex: 1; display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; padding: 8px 0 12px; overscroll-behavior: contain; outline: 0 }
 #cstream > :first-child { margin-top: auto } /* short streams sit on the composer, like Slack */
 .cempty { margin: 32px auto; max-width: 440px; text-align: center; color: var(--dim); font-size: 15px; line-height: 1.45; padding: 0 20px }
+.cempty [data-unlock] { margin-top: 12px }
+@media (pointer: coarse) { .cempty [data-unlock] { min-height: 44px; min-width: 44px } }
 .cday { position: relative; display: flex; justify-content: center; margin: 14px 0 6px }
 .cday::before { content: ''; position: absolute; left: 20px; right: 20px; top: 50%; border-top: 1px solid var(--line) }
 .cday span { position: relative; padding: 0 10px; background: var(--bg); font-size: 13px; font-weight: 600; color: var(--dim) }

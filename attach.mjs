@@ -9,7 +9,8 @@ const TEXT_EXT = /^(txt|md|csv|json|log|yaml|yml|html|xml|js|mjs|ts|py|sh|swift|
 const NAME = /^chat-\d{14}-[a-z0-9]{4}(-[a-z0-9-]{1,40})?\.([a-z0-9]{2,5})$/;
 export const isImage = (f) => /\.(png|jpg|gif|webp)$/i.test(f);
 
-export function createAttach(dir) {
+// write: how a file is stored; messages between two people encrypt theirs.
+export function createAttach(dir, { write = fs.writeFileSync } = {}) {
   // name: the hub's file name for the same file (t6139), so its chat shows its own copy; kept only if it's a fresh chat name.
   function save(url, name = '') {
     const m = /^data:([a-z]+\/[a-z0-9.+-]+)((?:;[a-z]+=[^;,]*)*);base64,([A-Za-z0-9+/=]+)$/i.exec(url || '');
@@ -23,7 +24,7 @@ export function createAttach(dir) {
     const slug = path.basename(orig, path.extname(orig)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
     const n = NAME.exec(String(name));
     const f = n && n[2] === ext && !fs.existsSync(path.join(dir, name)) ? name : `chat-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}-${Math.random().toString(36).slice(2, 6)}${slug ? `-${slug}` : ''}.${ext}`;
-    fs.writeFileSync(path.join(dir, f), buf);
+    write(path.join(dir, f), buf);
     return f;
   }
   // Claude takes up to 5 MB per image and 32 MB per request; bigger files and text go by path only (the text names them).

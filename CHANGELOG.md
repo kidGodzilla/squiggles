@@ -5,6 +5,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 ## 0.1.2 (unreleased)
 
 ### Added
+- Two people can message each other in Chat: one thread they share, read only on their own signed-in pages and encrypted on disk. It wakes no squiggle; an @named one gets only that line.
 - Typing sounds have their own switch, off by default (Menu, Settings, or `room typing on|off`).
 - `bin/slow-room.mjs` measures the page over a slow link, on a demo room with months of work (`--help` lists its options).
 - Settings, Security: give each person in the room their own passcode. It signs them in by name, to read and chat; everything else stays the owner's, and the server refuses it. Removing the person or their passcode locks their devices out at once. Squiggles and the terminal can't set one; `room passcode status` lists who has one.

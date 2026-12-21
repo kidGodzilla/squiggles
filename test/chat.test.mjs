@@ -104,7 +104,7 @@ test('post routing: @named, goal owner, DM, #lead, #team asks first', () => {
   assert.deepEqual(route('team', 'anyone?', o), { ask: 'lead', to: [] });
   assert.deepEqual(route('team', 'anyone?', { ...o, toLead: true }), { to: ['lead'] });
   assert.deepEqual(route('team', '@vex look', o), { to: ['sec'] });
-  assert.throws(() => route('dm:thomas', 'hi', o), /phase 2/);
+  assert.deepEqual(route('dm:thomas', 'hi', o).to, [], 'a message between two people wakes nobody');
   assert.deepEqual(route('dm:thomas', 'hi @juno', o), { to: ['apps'] });
   assert.throws(() => route('dm:nobody', 'hi', o), /no one/);
   assert.throws(() => route('goal:gone', 'hi', o), /no active goal/);

@@ -12,7 +12,10 @@ test('first run: empty data dir boots with only the lead', async () => {
   await halt();
   try {
     assert.ok(up, out);
-    assert.deepEqual(fs.readdirSync(path.join(d, 'squiggles')), ['lead']);
+    // _people holds messages between two people (no squiggle.json, so never a squiggle); made at boot so every fence sees it.
+    const sq = path.join(d, 'squiggles'), dirs = fs.readdirSync(sq);
+    assert.deepEqual(dirs.filter((x) => fs.existsSync(path.join(sq, x, 'squiggle.json'))), ['lead']);
+    assert.deepEqual(dirs.filter((x) => x !== 'lead'), ['_people']);
     assert.equal(JSON.parse(fs.readFileSync(path.join(d, 'squiggles', 'lead', 'squiggle.json'), 'utf8')).lead, true);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });

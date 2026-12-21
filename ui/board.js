@@ -84,7 +84,7 @@ const boardSoon = async () => {
   boardBusy = true;
   try { do { boardAgain = false; await loadBoard(); } while (boardAgain); } catch (e) { console.error('board', e); } finally { boardBusy = false; }
 };
-window.onBoard = () => { boardSoon(); if (B.view === 'merge') loadUploads(); window.onChatBoard?.(); };
+window.onBoard = (ev) => { boardSoon(); if (B.view === 'merge') loadUploads(); window.onChatBoard?.(ev); };
 
 // ---------- Goals: the whiteboard ----------
 // Areas: ongoing responsibilities with no finish line sit in one strip above the columns, never in a tier.

@@ -108,6 +108,13 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
     return true;
   }
 
+  // Messages between two people: a live cookie, the owner's or a person's own. Local skips and non-browser callers never pass.
+  function signed(req, what = 'messaging') {
+    const p = cfg(); if (!p?.hash) throw err(`Set a room passcode first (Settings > Security): ${what} needs it`, 403);
+    if (!hasSession(req, p)) throw Object.assign(err('Unlock with the room passcode first', 403), { unlock: true });
+    return true;
+  }
+
   // Approving a watch: the room's own computer only. isLocal (no x-forwarded-for, Host not .ts.net: tailscale serve proxies
   // tailnet requests to 127.0.0.1) and a live cookie. No CLI pass, no local skips.
   function owner(req, what = 'approving a watch') {
@@ -212,5 +219,5 @@ export function makePasscode({ read, write, now = () => Date.now(), localBrowser
     throw err('op: unlock, confirm, lock, set, clear, local, person-set, person-remove or status');
   }
 
-  return { ok, status, who, forget, endFor, op, allowed, prove, session, owner, runner, fresh, page, codeLen: () => mem?.codeLen || 0, isLocal };
+  return { ok, status, who, forget, endFor, op, allowed, prove, session, signed, owner, runner, fresh, page, codeLen: () => mem?.codeLen || 0, isLocal };
 }
