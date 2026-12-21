@@ -80,6 +80,31 @@ test('refused: a pushurl or URL rewrite in the repo config, which could send it 
   s.done();
 });
 
+test('the repo config may hold only known keys: a signature program or a second remote\'s upload program never runs', async () => {
+  const s = setup(); git(s.repo, 'switch', '-q', '-c', 'b');
+  const prog = (name) => { const f = path.join(s.tmp, name); fs.writeFileSync(f, `#!/bin/sh\ntouch ${f}.ran\nexit 1\n`, { mode: 0o755 }); return f; };
+  // A signed commit: log --format still checks it when log.showSignature is on.
+  const tree = git(s.repo, 'rev-parse', 'HEAD^{tree}'), parent = git(s.repo, 'rev-parse', 'HEAD');
+  const body = `tree ${tree}\nparent ${parent}\nauthor t <t@t> 1 +0000\ncommitter t <t@t> 1 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\nsigned\n`;
+  const signed = execFileSync('git', ['-C', s.repo, 'hash-object', '-t', 'commit', '-w', '--stdin'], { input: body, encoding: 'utf8' }).trim();
+  git(s.repo, 'update-ref', 'refs/heads/b', signed);
+  const gpg = prog('gpg'); git(s.repo, 'config', 'log.showSignature', 'true'); git(s.repo, 'config', 'gpg.program', gpg);
+  await refused(s.p.push({ repo: 'app' }), /log\.showsignature.*gpg\.program/);
+  assert.equal(fs.existsSync(`${gpg}.ran`), false); assert.equal(s.remote('refs/heads/b'), '');
+  git(s.repo, 'config', '--unset', 'log.showSignature'); git(s.repo, 'config', '--unset', 'gpg.program');
+  // GitHub moved on without this checkout: looking up its tip would lazy-fetch from a promisor remote, running its uploadpack.
+  const other = fs.mkdtempSync(path.join(s.tmp, 'o-')); git(other, 'clone', '-q', s.bare, 'c'); git(path.join(other, 'c'), 'commit', '-q', '--allow-empty', '-m', 'ahead');
+  git(path.join(other, 'c'), 'push', '-q', 'origin', 'main:b');
+  const pack = prog('pack'); git(s.repo, 'remote', 'add', 'Other.x', s.repo); git(s.repo, 'config', 'remote.Other.x.promisor', 'true'); git(s.repo, 'config', 'remote.Other.x.uploadpack', pack);
+  await refused(s.p.push({ repo: 'app' }), /remote\.Other\.x\.promisor.*remote\.Other\.x\.uploadpack/);
+  assert.equal(fs.existsSync(`${pack}.ran`), false);
+  // An ordinary checkout's own keys still pass: remotes, branches, a worktree flag, hooksPath, user.
+  git(s.repo, 'config', '--remove-section', 'remote.Other.x'); git(s.repo, 'config', 'branch.b.vscode-merge-base', 'origin/main');
+  git(s.repo, 'config', 'extensions.worktreeConfig', 'true'); git(s.repo, 'config', 'user.name', 'x'); git(s.repo, 'config', 'lfs.repositoryformatversion', '0');
+  await refused(s.p.push({ repo: 'app' }), /has commits this checkout lacks/);
+  s.done();
+});
+
 test('refused: force, refspecs, tags, flags and deletes; only plain branch names pass', async () => {
   const s = setup(); git(s.repo, 'switch', '-q', '-c', 'b'); s.commit('x');
   for (const b of ['+b', '--force', '-f', '--mirror', '--all', '--tags', 'b:main', ':b', 'refs/heads/b', 'refs/tags/v1', 'b..c', '--delete'])

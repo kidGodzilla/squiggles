@@ -16,9 +16,16 @@ const GITHUB = new RegExp(`^(?:https://github\\.com/|git@github\\.com:)${NAME}/$
 export const isGitHub = (url) => GITHUB.test(String(url)) && !/\.\./.test(url);
 // A branch name we pass as refs/heads/<b>:refs/heads/<b>; git check-ref-format runs on it too.
 const BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*\.lock(?:\/|$))[A-Za-z0-9._/-]{1,200}(?<![./])$/;
-// The repo's own config (local or worktree scope) may not set these: each can run a command, swap the transport or
-// reroute where the push goes. hooksPath is set by our own pre-commit installer, so it is overridden, not refused.
-const BAD_CONFIG = /^(?:core\.(?:sshcommand|gitproxy|fsmonitor|askpass)|credential\.|url\.|include\.|includeif\.|https?\.|protocol\.|uploadpack\.|remote\.origin\.(?:receivepack|uploadpack|proxy|vcs|mirror|pushurl))/;
+// The repo's own config (local or worktree scope) may hold only these keys. A refuse-list missed log.showSignature
+// with gpg.program (log runs it on a signed commit) and a second remote's promisor + uploadpack (a missing object runs it).
+// Remote and branch names are free, the setting under them is not. hooksPath and the push/submodule keys are overridden by SAFE.
+const ALLOWED = new RegExp(`^(?:${[
+  'core\\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol|hookspath)',
+  'extensions\\.(?:worktreeconfig|objectformat)', 'remote\\..+\\.(?:url|fetch|prune|tagopt)',
+  'branch\\..+\\.(?:remote|merge|rebase|description|vscode-merge-base)', 'user\\.(?:name|email)', 'lfs\\.repositoryformatversion',
+  'submodule\\.(?:active|recurse)', 'push\\.(?:followtags|recursesubmodules)', 'pull\\.(?:rebase|ff)',
+].join('|')})$`, 'is');
+export const configAllowed = (key) => ALLOWED.test(String(key)) && !/^remote\.origin\.pushurl$/i.test(key);
 // Fixed overrides on every git call: no hooks of any kind, no fsmonitor, no tags or submodules riding along.
 const SAFE = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'push.followTags=false', '-c', 'push.recurseSubmodules=no', '-c', 'submodule.recurse=false', '-c', 'protocol.ext.allow=never'];
 const lower = (p) => p.toLowerCase();
@@ -77,9 +84,11 @@ export function createPush({ home = os.homedir(), data, log, gitHub = isGitHub, 
   }
 
   async function checkConfig(top) {
-    const c = await run(top, ['config', '--list', '--show-scope', '--name-only'], localMs);
+    const c = await run(top, ['config', '--list', '--show-scope', '--name-only', '-z'], localMs);
     if (c.code) no(`can't read the git config of ${top}`);
-    const bad = c.out.split('\n').map((l) => l.split('\t')).filter(([s, k]) => (s === 'local' || s === 'worktree') && BAD_CONFIG.test(k || '')).map(([, k]) => k);
+    // scope, key, scope, key, NUL-split: a newline in a remote's name can't start a fake line
+    const f = c.out.split('\0'), bad = [];
+    for (let i = 0; i + 1 < f.length; i += 2) if ((f[i] === 'local' || f[i] === 'worktree') && !configAllowed(f[i + 1])) bad[bad.length] = f[i + 1].replace(/[\0-\x1f]/g, ' ').slice(0, 120);
     if (bad.length) no(`${top} sets ${[...new Set(bad)].join(', ')} in its own git config, which could reroute the push or run a command: remove it first`);
   }
 
