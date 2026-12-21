@@ -1,0 +1,89 @@
+// Machines join and revoke.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createMachines, callerAddr, parseWhois, CODE_PREFIX } from '../machines.mjs';
+
+function rig({ tags = [], whoisFails = false } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'machines-'));
+  let t = 1_000_000;
+  const now = () => t;
+  const whois = async () => { if (whoisFails) throw new Error('down'); return { tags, host: 'other' }; };
+  const hub = createMachines({ hubFile: path.join(dir, 'machines.json'), hostFile: path.join(dir, 'hub-unused.json'), now, whois });
+  // The host's fetch lands on the hub's redeem, called from a tailnet address (whois decides).
+  const fetchFn = async (url, o) => {
+    const r = await hub.redeem(o.headers.authorization, JSON.parse(o.body), { ip: '100.64.0.9' });
+    return { ok: !r.error, status: r.code || 200, json: async () => r.error ? { error: r.error } : r };
+  };
+  const host = createMachines({ hubFile: path.join(dir, 'unused.json'), hostFile: path.join(dir, 'hub.json'), now, fetchFn });
+  return { dir, hub, host, tick: (ms) => { t += ms; } };
+}
+
+test('a code joins a host once; the key works and is stored only as a hash', async () => {
+  const { dir, hub, host } = rig();
+  const { code } = hub.code('studio', 'https://studio.tail1.ts.net');
+  assert.ok(code.startsWith(CODE_PREFIX));
+  assert.deepEqual(await host.join(code, 'laptop'), { name: 'studio', url: 'https://studio.tail1.ts.net' });
+  assert.equal(host.hub().name, 'studio');
+  const key = host.hubKey();
+  assert.equal(hub.who(`Bearer ${key}`).machine, 'laptop');
+  assert.deepEqual(hub.list().map((m) => m.name), ['laptop']);
+  const raw = fs.readFileSync(path.join(dir, 'machines.json'), 'utf8');
+  assert.ok(!raw.includes(key), 'key is not stored on the hub');
+  assert.equal(fs.statSync(path.join(dir, 'machines.json')).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(path.join(dir, 'hub.json')).mode & 0o777, 0o600);
+});
+
+test('a reused code is refused', async () => {
+  const { hub, host } = rig();
+  const { code } = hub.code('studio', 'https://studio.tail1.ts.net');
+  await host.join(code, 'laptop');
+  host.leave();
+  await assert.rejects(host.join(code, 'laptop2'), (e) => e.kind === 'used');
+  assert.deepEqual(hub.list().map((m) => m.name), ['laptop']);
+});
+
+test('an expired code is refused, by the host before calling and by the hub', async () => {
+  const { hub, host, tick } = rig();
+  const { code } = hub.code('studio', 'https://studio.tail1.ts.net');
+  tick(10 * 60 * 1000 + 1);
+  await assert.rejects(host.join(code, 'laptop'), (e) => e.kind === 'expired');
+  const key = JSON.parse(Buffer.from(code.slice(CODE_PREFIX.length), 'base64url')).key;
+  assert.equal((await hub.redeem(`Bearer ${key}`, { name: 'laptop' }, { ip: '100.64.0.9' })).code, 410);
+  assert.equal(hub.list().length, 0);
+});
+
+test("a removed machine's key is refused", async () => {
+  const { hub, host } = rig();
+  await host.join(hub.code('studio', 'https://studio.tail1.ts.net').code, 'laptop');
+  const key = host.hubKey();
+  assert.equal(hub.remove('laptop'), 'removed laptop');
+  assert.equal(hub.who(`Bearer ${key}`).code, 401);
+  assert.equal(hub.list().length, 0);
+});
+
+test('a tagged device is refused, and so is a caller whois cannot name', async () => {
+  for (const o of [{ tags: ['tag:server'] }, { whoisFails: true }]) {
+    const { hub, host } = rig(o);
+    await assert.rejects(host.join(hub.code('studio', 'https://studio.tail1.ts.net').code, 'laptop'), (e) => e.kind === 'refused');
+    assert.equal(hub.list().length, 0);
+    assert.equal(host.hub(), null);
+  }
+});
+
+test('bad keys slow to a stop', () => {
+  const { hub } = rig();
+  for (let i = 0; i < 10; i++) assert.equal(hub.who('Bearer nope').code, 401);
+  assert.equal(hub.who('Bearer nope').code, 429);
+});
+
+test('callerAddr trusts only the address serve appended, and only on a loopback socket', () => {
+  const req = (sock, xff) => ({ socket: { remoteAddress: sock }, headers: xff ? { 'x-forwarded-for': xff } : {} });
+  assert.deepEqual(callerAddr(req('127.0.0.1', '1.2.3.4, 100.64.0.9')), { ip: '100.64.0.9' });
+  assert.deepEqual(callerAddr(req('::1')), { local: true });
+  assert.ok(callerAddr(req('100.64.0.9', '100.64.0.9')).error);
+  assert.deepEqual(parseWhois(JSON.stringify({ Node: { Tags: ['tag:x'], ComputedName: 'srv' } })), { tags: ['tag:x'], host: 'srv' });
+  assert.deepEqual(parseWhois(JSON.stringify({ Node: { ComputedName: 'mac' } })).tags, []);
+});

@@ -134,6 +134,11 @@
         <div class="setform"><label for="peersOn">Linking</label><span><input type="checkbox" id="peersOn"> <label for="peersOn">Link with other rooms</label></span></div>
         <div id="peerBody"></div>
       </section>
+      <section class="setcard" id="setMachines" role="tabpanel" data-stab="sharing">
+        <h2>Machines</h2>
+        <p class="sethint">Other Macs that run squiggles for this room. Only your own Macs on the tailnet can join; tagged devices are refused. CLI: <code>machines</code>, <code>machine code</code>, <code>machine join '&lt;code&gt;'</code>, <code>machine remove &lt;name&gt;</code>.</p>
+        <div id="machBody"></div>
+      </section>
       <section class="setcard" id="setPass" role="tabpanel" data-stab="security">
         <h2>Passcode</h2>
         <p class="sethint">The lock screen asks for it: 8 to 64 characters. Snoop protection for a shared iPad, not a vault. CLI: <code>room passcode set &lt;code&gt;|clear|local on|off</code>.</p>
@@ -239,6 +244,7 @@
 <script src="/ui/asks.js"></script>
 <script src="/ui/picks.js"></script>
 <script src="/ui/peers.js"></script>
+<script src="/ui/machines.js"></script>
 <script src="/ui/keys.js"></script>
 <script src="/ui/review.js"></script>
 <script src="/ui/invited.js"></script>

@@ -5,6 +5,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 ## 0.1.2 (unreleased)
 
 ### Added
+- Machines: another of your Macs can join this room with a one-time code (`machine code`, then `machine join` on the other Mac, or Settings › Sharing › Machines). The room keeps only a hash of each key; removing a machine revokes it; tagged tailnet devices are refused.
 - Two people can message each other in Chat: one thread they share, read only on their own signed-in pages and encrypted on disk. It wakes no squiggle; an @named one gets only that line.
 - Typing sounds have their own switch, off by default (Menu, Settings, or `room typing on|off`).
 - `bin/slow-room.mjs` measures the page over a slow link, on a demo room with months of work (`--help` lists its options).

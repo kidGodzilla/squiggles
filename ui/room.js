@@ -944,6 +944,7 @@ async function roomCommand(ev) {
     case 'meetingSoon': meetingSoon(ev.value); break;
     case 'share': paintShare(ev.value); break;
     case 'peers': loadPeers(); return;
+    case 'machines': loadMachines(); return;
     case 'asks': loadAsks(); loadLeadq(); return;
     case 'picks': loadPicks(); return;
     case 'waits': return;

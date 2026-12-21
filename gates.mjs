@@ -124,6 +124,8 @@ function controlRefusal({ what, caller = '', lead = false, page = false, passcod
 
 // Peering opens a line to another room.
 export const peersRefusal = (who) => controlRefusal({ ...who, what: 'change peers' });
+// Machines run this room's squiggles on another Mac.
+export const machinesRefusal = (who) => controlRefusal({ ...who, what: 'change machines' });
 // Goals set what the board serves and which work is gated before merge.
 export const goalsRefusal = (who) => controlRefusal({ ...who, what: 'change goals' });
 

@@ -33,7 +33,7 @@ import { reportHoldMs, reportsText, reportLines, away } from './focus.mjs';
 import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
 import { HOME_FENCE } from './fence.mjs';
-import { sender, personRefusal, personOpRefusal, goneRefusal, PERSON_CODE_OPS, personCodeRefusal, shipBy, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
+import { sender, personRefusal, personOpRefusal, goneRefusal, PERSON_CODE_OPS, personCodeRefusal, shipBy, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, machinesRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
 import { createUploads } from './uploads.mjs';
 import { MAIN, createPush, jsonlLog, Refused as PushRefused } from './push.mjs';
 import { wantsPrecheck, precheckPrompt, runPrecheck, PRECHECK_MODEL } from './precheck.mjs';
@@ -66,6 +66,7 @@ import { makeGuard, tailnetName } from './guard.mjs';
 import { makePasscode, publicVia } from './passcode.mjs';
 import { createTunnel, killStale, MIN_CODE } from './tunnel.mjs';
 import { createPeers, fence, checkName } from './peers.mjs';
+import { createMachines, callerAddr, parseWhois } from './machines.mjs';
 import { callerChain, browserCaller } from './caller.mjs';
 import * as codexHook from './codex/guard.mjs';
 import { withHook as claudeFence } from './claude/guard.mjs';
@@ -1818,6 +1819,26 @@ async function peerJoin(req, res) {
   broadcast('*room', { k: 'room', action: 'peers' });
   return json(res, r);
 }
+// Machines: other Macs that run squiggles for this room. This room is the hub for machines.json; hub.json names the hub this Mac answers to.
+const machines = createMachines({ hubFile: path.join(DATA, 'machines.json'), hostFile: path.join(DATA, 'hub.json'), whois: async (ip) => parseWhois(await tsRun(['whois', '--json', ip])) });
+async function machinesOp(b) {
+  if (b.op === 'remove') return machines.remove(b.name);
+  if (b.op === 'cancel') return machines.cancel();
+  if (b.op === 'leave') return machines.leave();
+  const self = await peerSelf();
+  if (b.op === 'join') return await machines.join(b.code, b.name ? checkName(b.name) : self.name);
+  if (b.op === 'code') { if (!self.url) throw new Error(NEED_SHARE); return machines.code(self.name, self.url); }
+  throw new Error('op: code, cancel, remove, join or leave');
+}
+// A host spends our code. Before the passcode like a peer join: the one-time code is the pass, and the hub asks Tailscale which device it is.
+async function machineJoin(req, res) {
+  const via = publicVia(req); if (via) return json(res, { error: `not over ${via}` }, 403);
+  const b = await body(req, res, 4 * 1024); if (res.headersSent) return;
+  const r = await machines.redeem(req.headers.authorization, b, callerAddr(req));
+  if (r.error) return json(res, { error: r.error }, r.code);
+  broadcast('*room', { k: 'room', action: 'machines' });
+  return json(res, r);
+}
 // The page's list keeps only the two charter lines its cards show; the whole charter comes when the sheet or a Team search asks.
 const leanSquiggle = (s) => ({ ...s, cut: true, charter: String(s.charter || '').split('\n').filter((l) => /What you (care about|guard):/i.test(l)).join('\n') });
 // Event-loop stalls over 1s, and any timed sync work over 200ms: logged to runs/stalls.jsonl with the requests in flight, so slow ops can be found and moved off the loop.
@@ -1845,6 +1866,7 @@ const server = http.createServer(async (req, res) => {
     if (shut) return json(res, { error: shut.error }, shut.status);
     if (url.pathname === '/api/peer/message' && req.method === 'POST') return await peerMessage(req, res);
     if (url.pathname === '/api/peer/join' && req.method === 'POST') return await peerJoin(req, res);
+    if (url.pathname === '/api/machine/join' && req.method === 'POST') return await machineJoin(req, res);
     if (url.pathname === '/api/passcode') {
       if (req.method === 'GET') return json(res, pass.status(req));
       const b = req.method === 'POST' ? await body(req, res) : {}, c = ['set', 'clear', 'local'].includes(b.op) && await callerSquiggle(req);
@@ -1919,6 +1941,14 @@ const server = http.createServer(async (req, res) => {
       const no = peersRefusal({ caller: pc, lead: !!(pc && loadSquiggle(pc)?.lead), page: await pass.page(req), passcode: !!roomCfg().passcode?.hash });
       if (no) return json(res, { error: no.error, ...(no.unlock && { unlock: true }) }, no.status);
       try { const r = await peersOp(b); broadcast('*room', { k: 'room', action: 'peers' }); return json(res, r); }
+      catch (e) { return json(res, { error: e.message, ...(e.kind ? { kind: e.kind } : {}) }, 400); }
+    }
+    if (url.pathname === '/api/machines' && req.method === 'GET') return json(res, { self: await peerSelf(), hub: machines.hub(), pending: machines.invited(), machines: machines.list() });
+    if (url.pathname === '/api/machines' && req.method === 'POST') {
+      const b = await body(req, res), pc = await callerSquiggle(req);
+      const no = machinesRefusal({ caller: pc, lead: !!(pc && loadSquiggle(pc)?.lead), page: await pass.page(req), passcode: !!roomCfg().passcode?.hash });
+      if (no) return json(res, { error: no.error, ...(no.unlock && { unlock: true }) }, no.status);
+      try { const r = await machinesOp(b); broadcast('*room', { k: 'room', action: 'machines' }); return json(res, r); }
       catch (e) { return json(res, { error: e.message, ...(e.kind ? { kind: e.kind } : {}) }, 400); }
     }
     if (url.pathname === '/api/humans') {

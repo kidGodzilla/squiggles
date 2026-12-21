@@ -399,6 +399,8 @@ try {
   ok(await ev("B.view === 'files' && location.search === '?view=settings&s=files' && document.querySelector('#filesView').offsetWidth > 0 && document.querySelector('#setNav [aria-current=page]').dataset.sec === 'files'"), 'Settings: Files from the list');
   await ev("document.querySelector('#setNav [data-sec=prefs]').click(), true"); await pause(300); await shot('1440-dark-settings-prefs');
   ok(await ev("B.view === 'settings' && location.search === '?view=settings&s=prefs' && document.querySelector('#setView h1').textContent === 'Preferences' && !document.querySelector('#settingsBtn')"), 'Settings: Preferences is the old Settings page; no Settings button left in the menu');
+  await ev("document.querySelector('.settabs [data-stab=sharing]').click(), true"); await pause(400); await ev("document.querySelector('#setMachines').scrollIntoView(), true"); await shot('1440-dark-settings-machines');
+  ok(await ev("(() => { const m = document.querySelector('#setMachines'), b = m.querySelector('[data-m=make]'); return m.offsetWidth > 0 && /No machines yet/.test(m.textContent) && b && b.disabled && !!m.querySelector('[data-m=paste]'); })()"), 'Settings: Sharing lists Machines, Add a machine waits for Share, Join a hub is offered');
   await ev("history.back(), true"); await pause(400);
   ok(await ev("B.view === 'files'"), 'Settings: Back returns to the previous section');
   await ev("setView('chat'), true"); await key('7', 4); await pause(300);

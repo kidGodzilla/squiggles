@@ -18,7 +18,7 @@ const afterMerge = async () => {
 const [cmd, ...a] = process.argv.slice(2);
 
 // Your terminal unlocks squiggle settings, charters, hiring, stopping, clearing and removing, quitting, deleting shared files and sharing; merges stay browser-only.
-const UNLOCKS = /^\/(squiggles(\/[^/]+\/(update|stop|clear|remove))?|files|quit|slots|share|watches|humans|room|peers|push|asks|tasks)$/;
+const UNLOCKS = /^\/(squiggles(\/[^/]+\/(update|stop|clear|remove))?|files|quit|slots|share|watches|humans|room|peers|machines|push|asks|tasks)$/;
 // A local picture as the data URL the room takes (tell and post --image).
 const imageUrl = async (img) => {
   const { readFileSync } = await import('node:fs'), { resolve, extname, basename } = await import('node:path');
@@ -428,6 +428,20 @@ const cmds = {
     const rows = r.peers.map((p) => `${p.name}  ${p.url}${p.lastIn ? `  in ${t(p.lastIn)}` : ''}${p.lastOut ? `  out ${t(p.lastOut)}` : ''}${p.lastError ? `  ${p.lastErrorKind === 'unreachable' ? "can't reach" : 'key refused'} ${t(p.lastErrorAt)}: ${p.lastError}` : ''}`);
     return [`peers ${r.on ? 'on' : 'off'}; this room is ${r.self.name}${r.self.url ? ` at ${r.self.url}` : ' (not shared)'}`, ...(r.pending ? [`invite open as ${r.pending.name} until ${t(r.pending.expires)}`] : []), ...rows].join('\n') + (rows.length ? '' : '\nno peers');
   },
+  // machines | machine code | machine join '<code>' [name] | machine cancel | machine remove <name> | machine leave: other Macs that run squiggles for this room
+  machines: async () => {
+    const r = await call('/machines'), t = (x) => new Date(x).toLocaleString('en-CA', { hour12: false }).slice(0, 17).replace(',', '');
+    return [`this Mac is ${r.self.name}${r.hub ? `; answers to hub ${r.hub.name} (${r.hub.url})` : ''}`, ...(r.pending ? [`code open until ${t(r.pending.expires)}`] : []),
+      ...(r.machines.length ? r.machines.map((m) => `${m.name}  joined ${t(m.joined)}${m.lastSeen ? `  seen ${t(m.lastSeen)}` : ''}`) : ['no machines joined'])].join('\n');
+  },
+  machine: async () => {
+    const [op, x, y] = a;
+    if (op === 'code') { const c = await call('/machines', { op }); return `Machine code, works once until ${new Date(c.expires).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. On the other Mac run: machine join '${c.code}'`; }
+    if (op === 'join') { const h = await call('/machines', { op, code: x, name: y }); return `joined hub ${h.name} (${h.url})`; }
+    if (op === 'cancel' || op === 'leave') return call('/machines', { op });
+    if (op === 'remove') return call('/machines', { op, name: x });
+    throw new Error("machine code | machine join '<code>' [name] | machine cancel | machine remove <name> | machine leave");
+  },
   peer: async () => {
     const [op, name, ...r] = a;
     if (op === 'invite') { const c = await call('/peers', { op, name }); return `Pairing code, works once until ${new Date(c.expires).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Give it to the other room's 'peer join':\n${c.code}`; }
@@ -610,6 +624,12 @@ if (!cmds[cmd]) {
     'cost [days]',
     'notes <query>',
     'quit [now]',
+    'machines',
+    'machine code',
+    'machine join "<code>" [name]',
+    'machine cancel',
+    'machine remove <name>',
+    'machine leave',
     'peers',
     'peer invite [name]',
     'peer join "<code>"',
