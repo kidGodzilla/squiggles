@@ -66,7 +66,7 @@ import { makeGuard, tailnetName } from './guard.mjs';
 import { makePasscode, publicVia } from './passcode.mjs';
 import { createTunnel, killStale, MIN_CODE } from './tunnel.mjs';
 import { createPeers, fence, checkName } from './peers.mjs';
-import { createMachines, callerAddr, parseWhois } from './machines.mjs';
+import { createMachines, callerAddr, parseWhois, hubRoute, forwardedSquiggle, hostOnly } from './machines.mjs';
 import { callerChain, browserCaller } from './caller.mjs';
 import * as codexHook from './codex/guard.mjs';
 import { withHook as claudeFence } from './claude/guard.mjs';
@@ -293,6 +293,7 @@ function setStatus(id, status, note, proactive) {
   if (proactive?.length) r.proactive = proactive; else delete r.proactive;
   saveState();
   emit(id, { k: 'state', status, note: r.note || '', ...(r.proactive && { proactive: r.proactive }), priv: union(r.priv, r.notePriv) });
+  pushState(true);
   if (status !== 'working' && r.after?.length) setTimeout(() => drainAfter(id), 0); // what waited for this turn to end
 }
 const ownTasks = (id, since) => { try { return ownIdeas(board.view(), id, since); } catch { return []; } }; // Proactive
@@ -1741,6 +1742,7 @@ const endStreams = () => { for (const c of [...clients]) if (!pass.ok(c.req)) c.
 // Process tree before the cookie: a squiggle holding a session cookie is still a squiggle.
 const realRoots = () => Object.fromEntries(Object.entries(files.SOURCES).map(([k, d]) => { try { return [k, fs.realpathSync(d)]; } catch { return [k, d]; } }).filter(([k, d]) => d !== files.SOURCES[k]));
 async function callerSquiggle(req) {
+  if (req.machine) return req.machine.squiggle; // a joined Mac's call: the squiggle it named, never a local process
   // The turn process, and a Codex app-server (per squiggle, cleared on exit) so its background children count between turns.
   const procs = new Map([...rt].flatMap(([id, r]) => [r.proc?.pid, r.cx?.proc?.pid].filter(Boolean).map((p) => [p, id])));
   return (await callerChain(req)).map((p) => procs.get(p)).find(Boolean) || '';
@@ -1826,7 +1828,7 @@ async function machinesOp(b) {
   if (b.op === 'cancel') return machines.cancel();
   if (b.op === 'leave') return machines.leave();
   const self = await peerSelf();
-  if (b.op === 'join') return await machines.join(b.code, b.name ? checkName(b.name) : self.name);
+  if (b.op === 'join') { const r = await machines.join(b.code, b.name ? checkName(b.name) : self.name); pushState(); return r; }
   if (b.op === 'code') { if (!self.url) throw new Error(NEED_SHARE); return machines.code(self.name, self.url); }
   throw new Error('op: code, cancel, remove, join or leave');
 }
@@ -1839,6 +1841,25 @@ async function machineJoin(req, res) {
   broadcast('*room', { k: 'room', action: 'machines' });
   return json(res, r);
 }
+// A joined Mac's squiggles' status: its machine key, before the passcode like the join. Changes reach open pages as state events.
+async function machineState(req, res) {
+  const via = publicVia(req); if (via) return json(res, { error: `not over ${via}` }, 403);
+  const m = machines.who(req.headers.authorization); if (m.error) return json(res, { error: m.error }, m.code);
+  const b = await body(req, res, 256 * 1024); if (res.headersSent) return;
+  const r = machines.report(m.machine, b.squiggles, (id) => !!loadSquiggle(id));
+  if (r.error) return json(res, { error: r.error }, 400);
+  for (const x of r.changed) broadcast(x.id, { ts: Date.now(), k: 'state', status: x.status || 'idle', note: x.note || '' });
+  if (r.gone.length) broadcast('*room', { k: 'room', action: 'squiggles' });
+  return json(res, { ok: true, took: r.changed.length });
+}
+// Joined to a hub: tell it our squiggles' status every 15 s, and soon after any change.
+let pushTimer = null;
+function pushState(soon) {
+  try { if (!machines.hub()) return; } catch { return; } // setStatus can run before machines exists
+  if (soon) { if (!pushTimer) pushTimer = setTimeout(() => { pushTimer = null; pushState(); }, 500); return; }
+  machines.pushState(listSquiggles().map((s) => view(s))).catch(() => {});
+}
+setInterval(() => pushState(), Number(process.env.SQUIGGLES_PUSH_MS) || 15000).unref(); // tests only shorten it
 // The page's list keeps only the two charter lines its cards show; the whole charter comes when the sheet or a Team search asks.
 const leanSquiggle = (s) => ({ ...s, cut: true, charter: String(s.charter || '').split('\n').filter((l) => /What you (care about|guard):/i.test(l)).join('\n') });
 // Event-loop stalls over 1s, and any timed sync work over 200ms: logged to runs/stalls.jsonl with the requests in flight, so slow ops can be found and moved off the loop.
@@ -1864,9 +1885,20 @@ const server = http.createServer(async (req, res) => {
     if (gone) { pass.endFor(pass.who(req)); endStreams(); if (!gone.page) return json(res, { error: gone.error }, gone.status); }
     const shut = personRefusal({ method: req.method, path: url.pathname, person: pass.who(req) });
     if (shut) return json(res, { error: shut.error }, shut.status);
+    // A joined Mac's board or chat call: its machine key, on those routes only. The squiggle it names must not be one of ours or another Mac's.
+    if (hubRoute(req.method, url.pathname) && /^Bearer\s/i.test(req.headers.authorization || '')) {
+      const via = publicVia(req); if (via) return json(res, { error: `not over ${via}` }, 403);
+      const m = machines.who(req.headers.authorization); if (m.error) return json(res, { error: m.error }, m.code);
+      const sq = forwardedSquiggle(req.headers['x-squiggle']);
+      if (sq === null) return json(res, { error: 'bad x-squiggle' }, 400);
+      if (sq && loadSquiggle(sq)) return json(res, { error: `${sq} lives on this hub, not on ${m.machine}` }, 403);
+      const home = sq && machines.hostOf(sq); if (home && home !== m.machine) return json(res, { error: `${sq} lives on ${home}, not on ${m.machine}` }, 403);
+      req.machine = { name: m.machine, squiggle: sq };
+    }
     if (url.pathname === '/api/peer/message' && req.method === 'POST') return await peerMessage(req, res);
     if (url.pathname === '/api/peer/join' && req.method === 'POST') return await peerJoin(req, res);
     if (url.pathname === '/api/machine/join' && req.method === 'POST') return await machineJoin(req, res);
+    if (url.pathname === '/api/machine/state' && req.method === 'POST') return await machineState(req, res);
     if (url.pathname === '/api/passcode') {
       if (req.method === 'GET') return json(res, pass.status(req));
       const b = req.method === 'POST' ? await body(req, res) : {}, c = ['set', 'clear', 'local'].includes(b.op) && await callerSquiggle(req);
@@ -1883,7 +1915,18 @@ const server = http.createServer(async (req, res) => {
         const r = pass.op(req, b); if (r.cookie) res.setHeader('set-cookie', r.cookie); endStreams(); return json(res, off ? { ...r.body, sharingOff: true } : r.body);
       } catch (e) { return json(res, { error: e.message }, e.code || 400); }
     }
-    if (!(url.pathname === '/' || p[0] === 'ui') && !pass.ok(req)) return json(res, { error: 'locked' }, 401);
+    // A joined Mac takes wakes, messages and asks from itself or its hub only.
+    if (hostOnly(req.method, url.pathname) && machines.hub()) {
+      const g = await machines.fromHub(callerAddr(req)); if (g.error) return json(res, { error: g.error }, 403);
+      if (g.hub) req.fromHub = true;
+    }
+    if (!(url.pathname === '/' || p[0] === 'ui') && !req.machine && !req.fromHub && !pass.ok(req)) return json(res, { error: 'locked' }, 401);
+    // Joined to a hub: the board and chat live there, so this Mac's calls go to it.
+    if (!req.machine && hubRoute(req.method, url.pathname) && machines.hub()) {
+      const b = req.method === 'GET' ? undefined : await body(req, res); if (res.headersSent) return;
+      const r = await machines.forward(req.method, url.pathname + url.search, b, await callerSquiggle(req));
+      return json(res, r.body, r.status);
+    }
     if (url.pathname === '/') return serveFile(res, path.join(ROOT, 'ui', 'index.html'), UI_CSP);
     // UI seam: <data>/local.css loads after room.css; empty when absent.
     if (url.pathname === '/local.css') { res.writeHead(200, { 'content-type': 'text/css' }); return res.end(readText(path.join(DATA, 'local.css'))); }
@@ -1909,7 +1952,7 @@ const server = http.createServer(async (req, res) => {
       // Who asks matters, and costs a process walk, only while some row holds something private.
       const who = [...rt.values()].some((r) => r.priv?.length || r.notePriv || Object.values(r.subs || {}).some((x) => x.priv)) ? await viewer(req, url.searchParams.get('human')) : '';
       const l = listSquiggles().map((s) => view(s, who));
-      return json(res, url.searchParams.has('lean') ? l.map(leanSquiggle) : l);
+      return json(res, (url.searchParams.has('lean') ? l.map(leanSquiggle) : l).concat(machines.remote())); // ours, then joined Macs'
     }
     if (url.pathname === '/api/squiggles' && req.method === 'POST') {
       const b = await body(req, res), c = await callerSquiggle(req), owner = () => { try { return pass.session(req); } catch { return false; } };
@@ -2050,7 +2093,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/room') { const { passcode, ...c } = roomCfg(); return json(res, { ...c, fileRoots: files.SOURCES, fileReal: realRoots(), home: os.homedir(), piModels: PI_MODELS, cursorModels: CURSOR_MODELS }); } // never the passcode hash; fileRoots: chat images; fileReal: the same behind symlinks (CLI paths are realpaths)
     // Chat view: channel list, a channel's messages, and a post that wakes only who it routes to (chat.mjs).
     if (url.pathname.startsWith('/api/chat/')) {
-      const c = await callerSquiggle(req), lead = !!(c && loadSquiggle(c)?.lead), all = listSquiggles().map((s) => view(s));
+      const c = await callerSquiggle(req), lead = !!(c && loadSquiggle(c)?.lead), all = listSquiggles().map((s) => view(s)).concat(machines.remote());
       const visible = (id) => !peerRefusal({ owner: id, closed: all.find((x) => x.id === id)?.private === true, caller: c, lead });
       const seen = all.filter((x) => visible(x.id)), goals = board.goals().active || [], ctx = { goals, squiggles: seen, humans: humans.all() };
       // whoSent, with the caller already found above: one process-tree walk and one page check per request.
@@ -2179,7 +2222,7 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req, res);
       if (writesNote(b)) {
         const c = await callerSquiggle(req), cs = c && loadSquiggle(c), isLow = (x) => !x.lead && trustOf(x) === 'low';
-        const ws = !c && loadSquiggle(watches.watchOf(await callerChain(req)));
+        const ws = !c && !req.machine && loadSquiggle(watches.watchOf(await callerChain(req)));
         const no = noteRefusal({ b, caller: c, low: !!cs && isLow(cs), lowInRoom: listSquiggles().some(isLow), page: !c && await pass.page(req), marked: !!board.view().find((t) => t.id === b.id)?.split, passcode: !!roomCfg().passcode?.hash, watch: !!ws && !isLow(ws) });
         if (no) return json(res, { error: no.error, ...(no.unlock && { unlock: true }) }, no.status);
       }

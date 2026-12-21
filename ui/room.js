@@ -187,7 +187,7 @@ function renderStage() {
     if (!t) {
       const p = P(id);
       t = document.createElement('div'); t.id = 't-' + id; t.className = 'tile' + (p.lead ? ' lead' : ''); t.tabIndex = 0;
-      t.innerHTML = `${avatarSVG(p, undefined, 't' + p.gid + '_')}<div class="bubble"></div><div class="status"></div><div class="thought"></div><div class="ticker"></div><div class="subs"></div><div class="tag"><b>${esc(p.name)}</b><span>${esc(p.role)}</span></div><button class="chatbtn" title="Chat with ${esc(p.name)}">Chat</button><button class="ib editbtn" title="Edit ${esc(p.name)}" aria-label="Edit ${esc(p.name)}"><svg viewBox="0 0 16 16"><path d="M10.5 2.5l3 3L6 13H3v-3z"/></svg></button>`;
+      t.innerHTML = `${avatarSVG(p, undefined, 't' + p.gid + '_')}<div class="bubble"></div><div class="status"></div><div class="thought"></div><div class="ticker"></div><div class="subs"></div><div class="tag"><b>${esc(p.name)}</b><span>${esc(p.role)}${S.sq[id].host ? ` (on ${esc(S.sq[id].host)})` : ''}</span></div><button class="chatbtn" title="Chat with ${esc(p.name)}">Chat</button><button class="ib editbtn" title="Edit ${esc(p.name)}" aria-label="Edit ${esc(p.name)}"><svg viewBox="0 0 16 16"><path d="M10.5 2.5l3 3L6 13H3v-3z"/></svg></button>`;
       // Chat opens the floating window; anywhere else on the tile is a 1:1 with that squiggle.
       t.onclick = (e) => { if (e.target.closest('.editbtn')) openSheet(id); else if (e.target.closest('.chatbtn') || S.office) openChat(id); else oneOnOne(id); };
       t.onkeydown = (e) => { if (e.key === 'Enter' && e.target === t) oneOnOne(id); };
@@ -613,6 +613,7 @@ function wantOlder(id) {
 const evKey = (ev) => [ev.ts, ev.k, ev.tid || ev.text || ev.status || ''].join('|');
 async function loadHist(id, got, all = false) {
   let evs = null;
+  if (S.sq[id]?.host) { S.late[id] = []; evs = []; } // a joined Mac's squiggle keeps its history there
   for (let i = 0; i < 3 && !evs; i++) {
     if (i) await new Promise((r) => setTimeout(r, 1000));
     S.late[id] = []; // what arrives live while this is on its way
@@ -635,6 +636,7 @@ async function loadHist(id, got, all = false) {
 }
 // What a working squiggle is doing right now, for its tile: the last few steps, not the history.
 async function lastStep(id) {
+  if (S.sq[id]?.host) return;
   const evs = await api(`/squiggles/${id}/events?n=6&${asMe()}`).catch(() => null);
   if (!Array.isArray(evs) || S.term[id]?.length) return;
   for (const ev of evs) if (ev.k === 'tool') pushTool(id, ev); else if (ev.k === 'out') attachOut(id, ev);
@@ -918,6 +920,7 @@ async function roomCommand(ev) {
   if (ev.k === 'removed') { document.getElementById('cw-' + ev.id)?.remove(); await load(); return; }
   let v = String(ev.value ?? '').toLowerCase(); // let: 'review' becomes 'merge' below
   switch (ev.action) {
+    case 'squiggles': await load(); return; // a joined Mac's squiggle left this room's list
     case 'slots': if (B.view === 'settings' && !document.activeElement?.closest('#setSlots')) renderSlots(); return;
     case 'defaults': if (B.view === 'settings' && !document.activeElement?.closest('#setDefaults')) renderDefaults(); return;
     case 'radio': prefs.music = v !== 'off'; if (prefs.music && STATIONS.some(([s]) => s === v)) prefs.station = v; paintSound(); break;

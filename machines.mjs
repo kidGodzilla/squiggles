@@ -40,8 +40,16 @@ export function callerAddr(req) {
 // whois(ip) -> { tags: [] , host } from `tailscale whois --json`. Fails closed: no answer, no join.
 export function parseWhois(out) {
   const w = JSON.parse(out);
-  return { tags: Array.isArray(w?.Node?.Tags) ? w.Node.Tags : [], host: String(w?.Node?.ComputedName || w?.Node?.Name || '') };
+  const n = w?.Node || {}, dns = String(n.Name || '').replace(/\.$/, '').toLowerCase(), addrs = (Array.isArray(n.Addresses) ? n.Addresses : []).map((x) => String(x).split('/')[0]);
+  return { tags: Array.isArray(n.Tags) ? n.Tags : [], host: String(n.ComputedName || n.Name || ''), ...(dns && { dns }), ...(addrs.length && { addrs }) };
 }
+
+// The board and chat calls a joined host sends to its hub, and the only routes where the hub takes a machine key.
+export const hubRoute = (method, p) => (method === 'GET' && p === '/api/board') || (method === 'POST' && (p === '/api/tasks' || p === '/api/goals')) || p.startsWith('/api/chat/');
+// What only this Mac or its hub may do on a joined host: wake, message or stop a squiggle, file or run an ask.
+export const hostOnly = (method, p) => method === 'POST' && (p === '/api/asks' || /^\/api\/squiggles\/[^/]+\/(send|wake|stop)$/.test(p));
+// The squiggle a host says is calling: a plain id or nothing.
+export const forwardedSquiggle = (h) => { const s = String(h || ''); return !s ? '' : /^[a-z0-9][a-z0-9-]{0,39}$/.test(s) ? s : null; };
 
 export function createMachines({ hubFile, hostFile, now = Date.now, fetchFn = globalThis.fetch, whois = async () => { throw new Error('no whois'); } }) {
   const read = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
@@ -119,5 +127,63 @@ export function createMachines({ hubFile, hostFile, now = Date.now, fetchFn = gl
     write(hostFile, { name: c.name, url: c.url, key: out.key, joined: iso() });
     return { name: c.name, url: c.url };
   }
-  return { list, invited, code, cancel, remove, who, redeem, hub, hubKey, leave, join };
+  // May this caller (callerAddr) do a hostOnly call here? This Mac, or the hub's own device by tailscale whois (its ts.net
+  // name or address in the hub URL, untagged). Any other tailnet device, your phone included, is refused: the page lives
+  // on the hub. Not joined: { open } and the usual rules apply. -> { local } | { hub } | { open } | { error }
+  async function fromHub(caller = {}) {
+    if (caller.error) return { error: caller.error };
+    if (caller.local) return { local: true };
+    const h = hub(); if (!h) return { open: true };
+    let w; try { w = await whois(caller.ip); } catch { return { error: "can't tell which device this is (tailscale whois failed)" }; }
+    const at = new URL(h.url).hostname.toLowerCase();
+    if (!w.tags.length && (w.dns === at || (w.addrs || []).includes(at))) return { hub: true };
+    return { error: `only ${h.name} can wake, message or run asks on this Mac` };
+  }
+  // Send one board or chat call to the hub with this Mac's key and the calling squiggle's id. Never a cookie or a person:
+  // the hub treats it as that squiggle, or as a terminal when no squiggle called. -> { status, body }
+  async function forward(method, pathAndQuery, b, squiggle = '') {
+    const h = read(hostFile, null); if (!h?.key) throw new Error('not joined to a hub');
+    const r = await fetchFn(`${h.url}${pathAndQuery}`, { method, redirect: 'error', signal: AbortSignal.timeout(30000),
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${h.key}`, ...(squiggle && { 'x-squiggle': squiggle }) }, ...(method === 'GET' ? {} : { body: JSON.stringify(b ?? {}) }) })
+      .catch((e) => ({ status: 502, err: `Can't reach the hub ${h.name}: ${e.cause?.code || e.message}. The board and chat live there.` }));
+    if (r.err) return { status: r.status, body: { error: r.err } };
+    const out = await r.json().catch(() => ({ error: `${h.name} sent no JSON (${r.status})` }));
+    if (r.status === 401 && !(out && out.unlock)) return { status: 401, body: { error: `${h.name} refused this Mac's key (${out?.error || 'unknown key'}). If it was removed there: machine leave, then join with a new code.` } };
+    return { status: r.status, body: out };
+  }
+  // Host -> hub status: this Mac's squiggles, safe fields only, so the hub's Room and Chat can show them.
+  const pushState = (squiggles) => forward('POST', '/api/machine/state', { squiggles: squiggles.map(safeState) });
+
+  // ----- hub: what joined Macs last reported. Memory only; a report older than STATE_TTL is gone. -----
+  const reports = new Map(); // machine -> { at, squiggles }
+  // -> { changed: [squiggle] } | { error }. isOurs(id): a squiggle living on this hub, which a host can't claim.
+  function report(machine, list, isOurs = () => false) {
+    if (!Array.isArray(list) || list.length > 200) return { error: 'squiggles: a list of at most 200' };
+    const taken = new Set([...reports].filter(([m]) => m !== machine).flatMap(([, r]) => r.squiggles.map((x) => x.id)));
+    const out = [], seen = new Set();
+    for (const s0 of list) {
+      const id = forwardedSquiggle(s0?.id); if (!id || seen.has(id) || isOurs(id) || taken.has(id)) continue;
+      seen.add(id); out.push({ ...safeState(s0), id, host: machine });
+    }
+    const before = new Map((reports.get(machine)?.squiggles || []).map((x) => [x.id, x]));
+    reports.set(machine, { at: now(), squiggles: out });
+    return { changed: out.filter((x) => { const b = before.get(x.id); return !b || b.status !== x.status || b.note !== x.note; }), gone: [...before.keys()].filter((id) => !seen.has(id)) };
+  }
+  // Every live host squiggle, each with its host's name. A removed Mac's report goes with it.
+  function remote() {
+    const live = new Set(list().map((m) => m.name)), t = now();
+    for (const [m, r] of reports) if (!live.has(m) || t - r.at > STATE_TTL) reports.delete(m);
+    return [...reports.values()].flatMap((r) => r.squiggles);
+  }
+  const hostOf = (id) => remote().find((x) => x.id === id)?.host || '';
+  return { list, invited, code, cancel, remove, who, redeem, hub, hubKey, leave, join, forward, fromHub, pushState, report, remote, hostOf };
+}
+export const STATE_TTL = 2 * 60 * 1000;
+// What a host may tell the hub about one squiggle: no session, cwd, charter or costs.
+const STATE_KEYS = { name: 40, role: 120, status: 20, note: 2000, model: 60, look: 40, lookSeed: 40, lastWake: 40, lastEnd: 40 };
+export function safeState(s = {}) {
+  const o = { id: String(s.id || '') };
+  for (const [k, n] of Object.entries(STATE_KEYS)) if (typeof s[k] === 'string' || typeof s[k] === 'number') o[k] = String(s[k]).slice(0, n);
+  for (const k of ['paused', 'private']) if (s[k] === true) o[k] = true;
+  return o;
 }

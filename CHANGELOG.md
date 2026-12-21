@@ -6,6 +6,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 ### Added
 - Machines: another of your Macs can join this room with a one-time code (`machine code`, then `machine join` on the other Mac, or Settings › Sharing › Machines). The room keeps only a hash of each key; removing a machine revokes it; tagged tailnet devices are refused.
+- A joined Mac uses the hub's board and chat (its key opens only those), shows its squiggles in the hub's Room with "(on <Mac>)", and takes wakes, messages and asks only from itself or the hub.
 - Two people can message each other in Chat: one thread they share, read only on their own signed-in pages and encrypted on disk. It wakes no squiggle; an @named one gets only that line.
 - Typing sounds have their own switch, off by default (Menu, Settings, or `room typing on|off`).
 - `bin/slow-room.mjs` measures the page over a slow link, on a demo room with months of work (`--help` lists its options).
