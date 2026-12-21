@@ -49,7 +49,7 @@ function appsBuild() {
   pop.innerHTML = '<div class="agrab" aria-hidden="true"></div>'
     + `<div class="agrid">${APPS.map(tile).join('')}</div>`
     + `<div class="aalso">${ALSO.map(([k, l]) => `<button type="button" role="menuitem" data-app="${k}">${l}<b class="acount" hidden></b></button>`).join('')}</div>`
-    + `<p class="akeys">${navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl '}1 to ${navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl '}7 to switch apps.</p>`;
+    + `<p class="akeys">${((m) => `<span class="aall">${m}1 to ${m}7</span><span class="ashut">${m}1 to ${m}5, ${m}7</span>`)(navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl ')} to switch apps.</p>`; // invited people have no Review (room.css)
   const scrim = document.createElement('div'); scrim.id = 'appsScrim';
   document.body.append(scrim, pop);
   scrim.onclick = () => appsClose(true);

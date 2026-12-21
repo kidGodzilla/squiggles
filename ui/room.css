@@ -68,6 +68,7 @@ header { min-width: 0; overflow-x: clip } /* nothing in the top bar may widen th
 .aalso button.on { color: var(--text); font-weight: 600; background: var(--panel2) }
 .aalso .acount { position: static; margin-left: 6px }
 .akeys { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; color: var(--dim) }
+.akeys .ashut, body.invited .akeys .aall { display: none } body.invited .akeys .ashut { display: inline }
 .agrab { display: none }
 #appsScrim { display: none; position: fixed; inset: 0; z-index: 59; background: rgba(0,0,0,.4) }
 #appsScrim.on { display: block }
