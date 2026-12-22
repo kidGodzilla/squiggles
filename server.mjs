@@ -206,7 +206,7 @@ function emit(id, ev, stored) {
   fs.appendFileSync(path.join(RUNS, `${id}.jsonl`), JSON.stringify(stored ? { ts: ev.ts, ...stored } : ev) + '\n');
   const line = (e) => `data: ${JSON.stringify({ id, ev: e })}\n\n`, all = ev.priv ? '' : line(ev);
   for (const res of clients) { const e = all || shownTo(id, ev, res.who); if (e) res.write(all || line(e)); }
-  if (ev.k !== 'screen' && !ev.priv) pushState(true); // joined to a hub: it mirrors this chat (private-channel lines stay here)
+  if (ev.k !== 'screen' && audience.open(ev.priv, 'owner')) pushState(true); // joined to a hub: it mirrors the owner's chat (private-channel lines and other people's 1:1s stay here)
 }
 // Push to GitHub: the fence refuses git push, so squiggles push through here (push.mjs). Every attempt: runs/pushes.jsonl.
 const pusher = createPush({ data: DATA, log: jsonlLog(path.join(RUNS, 'pushes.jsonl')), goals: () => board.goals() });
@@ -271,9 +271,9 @@ const unstale = (id, text) => {
 };
 const files = createFiles({ root: DATA, extra: Object.fromEntries(Object.entries(CONFIG.fileSources || {}).map(([k, v]) => [k, tilde(v)])), tasks: () => { try { return board.view(); } catch { return []; } } });
 // Each person's Chat sidebar: first read seeds from their last 14 days of posts.
-const chatLists = createChatLists(DATA, (h) => seedList(h, { squiggles: listSquiggles().map((x) => ({ id: x.id, lead: !!x.lead, paused: !!x.paused })), events: (id) => tailEvents(id, 5000).filter((e) => !e.priv) }));
+const chatLists = createChatLists(DATA, (h) => seedList(h, { squiggles: listSquiggles().map((x) => ({ id: x.id, lead: !!x.lead, paused: !!x.paused })), events: (id) => tailEvents(id, 5000).filter((e) => audience.open(e.priv, h)) }));
 const chatRooms = createChatRooms(DATA); // channels people make
-const audience = createAudience(chatRooms); // who may read a private channel's turns
+const audience = createAudience(chatRooms, { isSquiggle: (id) => lastMeta.has(id) }); // who may read a private channel's turns, or a person's 1:1
 const chatPeople = createChatPeople(DATA); // messages between two people
 function chatListsChanged() { const line = `data: ${JSON.stringify({ id: '*board', ev: { k: 'chatlists' } })}\n\n`; for (const res of clients) res.write(line); }
 // Awake squiggles: while one with awake: true is working, caffeinate keeps the display on and the Mac from idle sleep or locking.
@@ -740,13 +740,14 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
   // A wake keeps its ⟨wake due⟩ token through the slot and restart queues; what's shown or sent is stamped now.
   const raw = text; text = stampWake(text);
   // Who may read this, and so its answer: a turn has one audience, and what doesn't fit the running one waits for its end.
-  priv = union(audience.privOf(ch), priv);
+  priv = union(audience.privOf(ch, from === 'owner' ? human || 'owner' : ''), priv); // a person's 1:1 is theirs
   const said = { k: 'user', text, from, ...(human && { human }), ...(images.length && { imgs: images.map((f) => `/files/${f}`) }), ...(ch && { ch }), priv };
   if (r.status === 'working' && !audience.joins(r.priv, priv, from, from === 'owner' ? human || 'owner' : from)) {
     (r.after ||= []).push({ text: raw, from, human, images, asker, ch, context, priv, relay }); saveState();
     if (!replay) { emit(id, { ...said, wait: true }); emit(id, { k: 'log', text: 'read when this turn ends', priv }); }
     return;
   }
+  if (r.status === 'working') fromRun(r, priv); // a person joining an open turn makes the rest of it theirs
   if (late && r.status !== 'working') emit(id, { k: 'start', from, text, ...(human && { human }), ...(ch && { ch }), priv }); // its own line was shown when it came; this opens the turn for Chat
   const fresh = !replay || late;
   if (relay) (r.relay ||= []).push(relay); // the chat this turn's answer goes back to
@@ -1001,10 +1002,10 @@ function blockedNew(s, to, note) {
   return fresh;
 }
 // The lead's chat has other readers, so a private turn's report says only that it ended.
-const PRIVATE_NOTE = (s) => `(from a private channel; ask ${s.name})`;
+const PRIVATE_NOTE = (s, priv) => `(from a ${audience.channel(priv) ? 'private channel' : '1:1'}; ask ${s.name})`;
 function askTeammate(s, to, note, task) {
   if (!blockedNew(s, to, note)) return;
-  try { send(to, blockedAsk(s, note, task), s.id, { priv: R(s.id).priv }); } catch (e) { console.error('blocked ask', s.id, to, e.message); inbox.push(`[${s.name} · BLOCKED] ${R(s.id).priv?.length ? PRIVATE_NOTE(s) : note} (couldn't reach ${to}: ${e.message})`); flushInbox(); }
+  try { send(to, blockedAsk(s, note, task), s.id, { priv: R(s.id).priv }); } catch (e) { console.error('blocked ask', s.id, to, e.message); inbox.push(`[${s.name} · BLOCKED] ${R(s.id).priv?.length ? PRIVATE_NOTE(s, R(s.id).priv) : note} (couldn't reach ${to}: ${e.message})`); flushInbox(); }
 }
 // What a turn said reaches whoever asked: relayed squiggles and the DMs of people who wrote.
 function answered(s, text, isError) {
@@ -1056,7 +1057,7 @@ function turnEnded(s, text, isError, subtype) {
   setStatus(s.id, st.status, st.note, own);
   if (mate) askTeammate(s, mate, st.ask);
   if (!s.lead && st.status !== 'idle' && st.status !== 'waiting') {
-    if (st.status !== 'blocked' || blockedNew(s, 'lead', st.note)) inbox.push(`[${s.name} · ${own.length ? `PROACTIVE (${own.join(', ')}, its own idea)` : st.status.toUpperCase()}] ${R(s.id).priv?.length ? PRIVATE_NOTE(s) : st.note}`);
+    if (st.status !== 'blocked' || blockedNew(s, 'lead', st.note)) inbox.push(`[${s.name} · ${own.length ? `PROACTIVE (${own.join(', ')}, its own idea)` : st.status.toUpperCase()}] ${R(s.id).priv?.length ? PRIVATE_NOTE(s, R(s.id).priv) : st.note}`);
     flushInbox();
   }
   if (s.lead) flushInbox();
@@ -1143,7 +1144,8 @@ function broadcast(id, ev) {
   let closed;
   for (const res of clients) {
     if (res.caller && res.caller !== owner && !res.lead && (closed ??= loadSquiggle(owner)?.private === true)) continue;
-    res.write(line);
+    if (!ev.priv) { res.write(line); continue; }
+    const e = shownTo(id, ev, res.who); if (e) res.write(`data: ${JSON.stringify({ id, ev: maskEvent(e) })}\n\n`); // a stamped line: only its readers
   }
 }
 
@@ -1432,7 +1434,7 @@ function endMeeting() {
     const logs = {}, names = {};
     for (const id of cur.attendees) {
       names[id] = loadSquiggle(id)?.name || id;
-      logs[id] = parseLines(readText(path.join(RUNS, `${id}.jsonl`))).filter((e) => !e.priv).map(shown);
+      logs[id] = parseLines(readText(path.join(RUNS, `${id}.jsonl`))).filter((e) => audience.open(e.priv, 'owner')).map(shown);
     }
     const n = meetingNotes(cur, logs, names, Date.now(), USER);
     fs.appendFileSync(path.join(RUNS, 'meetings.log'), n.log);
@@ -1876,7 +1878,7 @@ function pushState(soon) {
   const list = listSquiggles(), have = hubHave, events = {}; let room = EVENTS_PUSH_MAX;
   for (const s of list) { // what the hub lacks of each squiggle's events, newest kept within the budget
     if (!(s.id in have)) continue;
-    const evs = tailEvents(s.id, MIRROR_KEEP).filter((e) => !e.priv && e.ts >= have[s.id] && e.k !== 'screen' && JSON.stringify(e).length <= EVENT_MAX);
+    const evs = tailEvents(s.id, MIRROR_KEEP).filter((e) => audience.open(e.priv, 'owner') && e.ts >= have[s.id] && e.k !== 'screen' && JSON.stringify(e).length <= EVENT_MAX);
     if (!evs.some((e) => e.ts > have[s.id])) continue;
     const keep = []; for (let i = evs.length - 1; i >= 0; i--) { const n = JSON.stringify(evs[i]).length; if (n > room) break; room -= n; keep.unshift(evs[i]); }
     if (keep.length) events[s.id] = keep;

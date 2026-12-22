@@ -130,7 +130,7 @@ test('a private post and its answer: people in the channel see both, others neit
 });
 
 test("a squiggle named in that 1:1 isn't sent the private lines unless it's in the channel", async () => {
-  await say('bob', 'open-beta', 'owner'); await until(async () => (await history('bob', 'ann')).includes('did open-beta'), 'the open answer'); await settled('bob');
+  await say('bob', 'open-beta', 'owner'); await until(async () => (await history('bob', 'owner')).includes('did open-beta'), 'the open answer'); await settled('bob'); // the owner's 1:1 is their own
   await say('bob', '@iris can you help here', 'owner');
   await until(() => inbox('iris').includes('can you help here'), () => log.slice(-800));
   assert.match(inbox('iris'), /open-beta/, 'open lines still go'); assert.doesNotMatch(inbox('iris'), /secret-alpha/);
@@ -181,7 +181,7 @@ test("a helper agent that outlives its private turn stays private in the next op
   await fresh('Secret three');
   await post('ch:secret-three', '@bob helper secret-iota', 'owner');
   await until(async () => (await history('bob', 'owner')).includes('did secret-iota'), () => log.slice(-800)); await settled('bob');
-  await say('bob', 'slow later open-late', 'ann');
+  await post('team', '@bob slow later open-late', 'ann'); // an open turn: a person's 1:1 is theirs alone
   await until(async () => (await history('bob', 'owner')).includes('secret-lambda'), () => log.slice(-800));
   assert.match(await history('bob', 'owner'), /secret-kappa/);
   assert.doesNotMatch(await team('ann'), /secret-/, "the helper's step isn't on the team list");
@@ -189,4 +189,43 @@ test("a helper agent that outlives its private turn stays private in the next op
   await until(async () => (await history('bob', 'ann')).includes('did open-late'), () => log.slice(-800)); await settled('bob');
   assert.match(await history('bob', 'ann'), /Reply to open-late/);
   assert.doesNotMatch(await history('bob', 'ann'), /secret-/); assert.doesNotMatch(ann.t, /secret-/);
+});
+
+// A person's chat with a squiggle is theirs. Another person sees only that a turn ran; squiggles see it all.
+test("two people's chats with the lead: each sees only their own turns, the other's only as a status", async () => {
+  await settled('boss');
+  await say('boss', 'secret-jdm', 'owner');
+  await until(async () => (await history('boss', 'owner')).includes('did secret-jdm'), () => log.slice(-800)); await settled('boss');
+  await post('lead', 'secret-adm', 'ann');
+  await until(async () => (await history('boss', 'ann')).includes('did secret-adm'), () => log.slice(-800)); await settled('boss');
+  const chat = async (who) => JSON.stringify(await get(`/api/chat/read?ch=lead&human=${who}`));
+  for (const [me, other] of [['owner', 'adm'], ['ann', 'jdm']]) {
+    const mine = me === 'owner' ? 'jdm' : 'adm';
+    for (const read of [await history('boss', me), await chat(me)]) { assert.match(read, new RegExp(`secret-${mine}`)); assert.doesNotMatch(read, new RegExp(`secret-${other}`), `${me} reads only their own`); }
+    assert.match(await history('boss', me), /"k":"end","status":"\w+"}/, "the other's turn is a bare status");
+  }
+  assert.doesNotMatch(await team('ann'), /secret-jdm/); assert.doesNotMatch(await team('owner'), /secret-adm/);
+  assert.doesNotMatch(JSON.stringify(await get('/api/chat/channels?human=ann')), /secret-jdm/, 'nor in her unread list');
+  assert.match(inbox('boss'), /secret-jdm[\s\S]*secret-adm/, 'the lead itself reads both');
+});
+
+test("a squiggle's status note from Ann's 1:1 reaches the lead's report queue only as 'ask Bob', so the owner never reads it in the lead chat", async () => {
+  await settled('bob');
+  await say('bob', 'secret-anote', 'ann');
+  await until(async () => (await history('bob', 'ann')).includes('did secret-anote'), () => log.slice(-800)); await settled('bob');
+  const queued = JSON.stringify(JSON.parse(fs.readFileSync(path.join(DATA, 'runs', 'state.json'), 'utf8'))['*inbox'] || []);
+  assert.match(queued, /\[Bob · DONE\] \(from a 1:1; ask Bob\)/, 'the report says only where to ask');
+  assert.doesNotMatch(queued, /secret-anote/);
+  assert.doesNotMatch(await history('boss', 'owner'), /secret-anote/);
+});
+
+test("a person's message to a squiggle busy with an open turn is read at once, and the rest of that turn is theirs", async () => {
+  await settled('bob');
+  await api('/api/squiggles/bob/send', { text: 'slow open-wake', from: 'harness' }); await until(() => inbox('bob').includes('open-wake'), 'the open turn');
+  await say('bob', 'secret-ajoin', 'ann');
+  await until(() => inbox('bob').includes('secret-ajoin'), 'read while the turn runs, not after');
+  go('bob');
+  await until(async () => (await history('bob', 'ann')).includes('did secret-ajoin'), () => log.slice(-800)); await settled('bob');
+  assert.doesNotMatch(await history('bob', 'owner'), /secret-ajoin/, "the owner doesn't read Ann's words or their answer");
+  assert.doesNotMatch(await team('owner'), /secret-ajoin/);
 });

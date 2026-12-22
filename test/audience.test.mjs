@@ -79,3 +79,33 @@ test("a background helper's end brings back channels it was told later", () => {
   assert.deepEqual(h.of({ type: 'system', subtype: 'task_updated', task_id: 't1', patch: { status: 'completed' } }), ['ch:in'], 'the same end as a task update');
   assert.deepEqual(h.of({ type: 'system', subtype: 'task_notification', task_id: 'b9', status: 'completed' }), [], 'an unknown run stays open');
 });
+
+// A person's chat with a squiggle is theirs; other people never read it, squiggles still do.
+test('a person\'s 1:1 turn is shown to them and to squiggles, never to another person', () => {
+  const p = createAudience({ get: (id) => CH[id] || null, canSee: (c, who) => !c.private || c.members.includes(who) }, { isSquiggle: (id) => ['lead', 'kit'].includes(id) });
+  for (const ch of [undefined, 'lead', 'dm:kit', 'dm:ann']) assert.deepEqual(p.privOf(ch, 'thomas'), ['person:thomas']);
+  for (const ch of ['team', 'goal:g1', 'ch:open']) assert.deepEqual(p.privOf(ch, 'thomas'), [], `${ch} is a shared channel`);
+  assert.deepEqual(p.privOf('ch:in', 'bob'), ['ch:in']);
+  assert.deepEqual(p.privOf(undefined), [], 'a squiggle or the harness stamps nothing');
+  const say = { ts: 1, k: 'say', text: 'for thomas', priv: ['person:thomas'] };
+  assert.equal(p.shownTo(say, 'thomas').text, 'for thomas');
+  for (const who of ['lead', 'kit']) assert.ok(p.shownTo(say, who), `${who} sees the work`);
+  for (const who of ['owner', 'ann', '', undefined]) assert.equal(p.shownTo(say, who), null, `${who} is kept out`);
+  assert.deepEqual(p.shownTo({ ts: 2, k: 'end', status: 'done', note: 'x', priv: ['person:thomas'] }, 'owner'), { ts: 2, k: 'end', status: 'done' });
+  // Someone else's message waits for the turn to end; a squiggle's or the harness's joins it.
+  assert.equal(p.joins(['person:thomas'], ['person:owner'], 'owner', 'owner'), false);
+  assert.equal(p.joins(['person:thomas'], [], 'owner', 'owner'), false);
+  assert.equal(p.joins(['person:thomas'], ['person:thomas'], 'owner', 'thomas'), true);
+  assert.equal(p.joins(['person:thomas'], [], 'kit', 'kit'), true);
+  assert.equal(p.joins(['person:thomas'], [], 'harness', 'harness'), true);
+  // A person writing a busy squiggle joins the turn when it only adds their own stamp and they can read the turn.
+  assert.equal(p.joins([], ['person:owner'], 'owner', 'owner'), true, 'an open turn takes a person\'s 1:1 message');
+  assert.equal(p.joins(['ch:in'], ['person:owner'], 'owner', 'owner'), true, 'a member joins their channel\'s turn');
+  assert.equal(p.joins(['ch:in'], ['person:ann'], 'owner', 'ann'), false, 'not a member');
+  assert.equal(p.joins([], ['person:owner'], 'owner', 'ann'), false, 'someone else\'s stamp');
+  assert.equal(p.joins([], ['person:owner', 'ch:in'], 'owner', 'owner'), false, 'a channel the turn lacks');
+  assert.equal(p.joins([], ['person:kit'], 'mention', 'kit'), false);
+  assert.ok(p.open(['person:owner'], 'owner') && p.open(undefined, 'owner'));
+  assert.ok(!p.open(['person:thomas'], 'owner') && !p.open(['ch:in'], 'owner'));
+  assert.ok(p.channel(['person:a', 'ch:in']) && !p.channel(['person:a']) && !p.channel(undefined));
+});

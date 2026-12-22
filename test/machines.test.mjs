@@ -87,3 +87,17 @@ test('callerAddr trusts only the address serve appended, and only on a loopback 
   assert.deepEqual(parseWhois(JSON.stringify({ Node: { Tags: ['tag:x'], ComputedName: 'srv' } })), { tags: ['tag:x'], host: 'srv' });
   assert.deepEqual(parseWhois(JSON.stringify({ Node: { ComputedName: 'mac' } })).tags, []);
 });
+
+test("a host's mirrored chat: the owner's own 1:1 crosses with its stamp; private channels and other people's 1:1s don't", () => {
+  const { hub } = rig();
+  const evs = [
+    { ts: 1, k: 'say', text: 'open' },
+    { ts: 2, k: 'say', text: 'owner 1:1', priv: ['person:owner'] },
+    { ts: 3, k: 'say', text: 'ann 1:1', priv: ['person:ann'] },
+    { ts: 4, k: 'say', text: 'channel', priv: ['ch:in'] },
+    { ts: 5, k: 'say', text: 'both', priv: ['person:owner', 'ch:in'] },
+  ];
+  const r = hub.report('mac', [{ id: 'bo', status: 'idle' }], () => false, '', { bo: evs });
+  assert.deepEqual(r.added.map(([, e]) => e.text), ['open', 'owner 1:1']);
+  assert.deepEqual(hub.eventsOf('bo').find((e) => e.ts === 2).priv, ['person:owner'], 'the stamp stays, so the hub hides it from other people');
+});

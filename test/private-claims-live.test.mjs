@@ -130,7 +130,7 @@ test('a private post and its answer: people in the channel see both, others neit
 test('helper of a private turn speaking during a later open turn', async () => {
   await post('ch:secret-room', '@bob helper secret-iota', 'owner');
   await until(async () => (await history('bob', 'owner')).includes('did secret-iota'), () => log.slice(-800)); await settled('bob');
-  await say('bob', 'open-late', 'ann');
+  await post('team', '@bob open-late', 'ann'); // an open turn: a person's 1:1 is theirs alone
   await until(async () => (await history('bob', 'owner')).includes('did open-late'), () => log.slice(-800)); await settled('bob');
   assert.match(await history('bob', 'owner'), /secret-kappa/, 'stub said it');
   const h = /secret-kappa/.test(await history('bob', 'ann')); console.log('HELPER LINE SHOWN TO ANN:', h); assert.ok(!h);

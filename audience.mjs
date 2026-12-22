@@ -4,10 +4,22 @@
 const list = (x) => (Array.isArray(x) ? x : []);
 export const union = (...ls) => [...new Set(ls.flatMap(list))];
 
-export function createAudience(rooms) {
-  const privOf = (ch) => (String(ch || '').startsWith('ch:') && rooms.get(ch)?.private ? [ch] : []);
+// A person's own chat with a squiggle: their turn is stamped `person:<id>`. Other people never read it; squiggles do,
+// so the team still sees the work. isSquiggle(id) tells squiggles from people.
+const PERSON = 'person:';
+const ONE_TO_ONE = (ch) => !ch || ch === 'lead' || String(ch).startsWith('dm:');
+export function createAudience(rooms, { isSquiggle = () => false } = {}) {
+  // human: the person who posted, on a post from a person.
+  const privOf = (ch, human) => [...(String(ch || '').startsWith('ch:') && rooms.get(ch)?.private ? [ch] : []), ...(human && ONE_TO_ONE(ch) ? [PERSON + human] : [])];
   // A channel that can't be found hides the line: it was private when it was stamped. No viewer sees nothing private.
-  const sees = (priv, who) => list(priv).every((ch) => { const c = who && rooms.get(ch); return !!c && rooms.canSee(c, who); });
+  const sees = (priv, who) => list(priv).every((ch) => {
+    if (ch.startsWith(PERSON)) return !!who && (who === ch.slice(PERSON.length) || !!isSquiggle(who));
+    const c = who && rooms.get(ch); return !!c && rooms.canSee(c, who);
+  });
+  // Nothing on it but this person's own stamp: fine to keep where only they read (their lists, meeting notes, the hub).
+  const open = (priv, who) => list(priv).every((ch) => ch === PERSON + who);
+  // Stamped by a private channel, not just a person's own chat.
+  const channel = (priv) => list(priv).some((ch) => !ch.startsWith(PERSON));
   // The event as this viewer may have it: whole, a bare status line (so the page still closes the turn), or null.
   // own: a squiggle reading its own history.
   function shownTo(ev, who, own = false) {
@@ -21,13 +33,14 @@ export function createAudience(rooms) {
   // May this message be read by the turn that's running? Its answer is shown to the running turn's readers only, so a message
   // from another channel, or from someone who couldn't read the answer, waits for a turn of its own.
   function joins(running, message, from, who) {
-    const run = list(running), msg = list(message);
-    if (msg.some((c) => !run.includes(c))) return false;
+    const run = list(running), msg = list(message), extra = msg.filter((c) => !run.includes(c));
+    // A person writing a busy squiggle adds only their own 1:1 stamp: it joins, and the turn is theirs from then on.
+    if (extra.length) return from === 'owner' && extra.every((c) => c === PERSON + who) && sees(run, who);
     if (msg.length === run.length) return true;
     if (from === 'harness') return true;
     return !['mention', 'terminal'].includes(from) && sees(run, who);
   }
-  return { privOf, sees, shownTo, joins };
+  return { privOf, sees, open, channel, shownTo, joins };
 }
 
 // Which private channels a line of the claude CLI belongs to. A helper agent can outlive the turn that started it, so its lines

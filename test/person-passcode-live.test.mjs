@@ -59,14 +59,15 @@ test('signed in as Ana: the page learns who they are, not who else has a passcod
 
 test('what Ana writes is from Ana, whatever name the request claims', async () => {
   for (const human of ['sam', 'owner', undefined]) {
+    // Ana's 1:1 is hers, so she reads it back.
     const text = `hello as ${human}`, r = await post('/api/squiggles/apps/send', { text, human }, ana);
     assert.equal(r.status, 200, r.error);
-    const e = await until(async () => (await get('/api/squiggles/apps/events', owner)).body.find((x) => x.k === 'user' && x.text === text), text);
+    const e = await until(async () => (await get('/api/squiggles/apps/events', ana)).body.find((x) => x.k === 'user' && x.text === text), text);
     assert.equal(e.human, 'ana');
   }
   const r = await post('/api/chat/post', { ch: 'apps', text: 'posted line', human: 'sam' }, ana);
   assert.equal(r.status, 200, r.error);
-  const p = await until(async () => (await get('/api/squiggles/apps/events', owner)).body.find((x) => x.k === 'user' && x.text === 'posted line'), 'the post');
+  const p = await until(async () => (await get('/api/squiggles/apps/events', ana)).body.find((x) => x.k === 'user' && x.text === 'posted line'), 'the post');
   assert.equal(p.human, 'ana');
 });
 

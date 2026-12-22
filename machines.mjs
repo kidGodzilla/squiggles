@@ -160,15 +160,17 @@ export function createMachines({ hubFile, hostFile, now = Date.now, fetchFn = gl
   // ----- hub: what joined Macs last reported. Memory only; a report older than STATE_TTL is gone. -----
   const reports = new Map(); // machine -> { at, squiggles, url }
   // A host squiggle's recent events, as its host pushed them: the hub's chat and Room read these. Memory only.
-  // Private-channel events never cross: the host leaves them out and the hub drops any that come.
+  // Private-channel events and other people's 1:1s never cross: the host leaves them out and the hub drops any that come.
+  // The owner's own 1:1 crosses with its stamp, so the hub shows it to the owner and squiggles only.
   const mirror = new Map(); // id -> [event]
+  const ownersOnly = (priv) => Array.isArray(priv) && priv.every((c) => c === 'person:owner');
   function takeEvents(id, evs) {
     if (!mirror.has(id)) mirror.set(id, []);
     if (!Array.isArray(evs)) return [];
     const have = mirror.get(id) || [], last = have.at(-1)?.ts || 0, same = new Set(have.filter((e) => e.ts === last).map((e) => JSON.stringify(e)));
     const add = [];
     for (const e of evs.slice(-MIRROR_KEEP)) {
-      if (!e || typeof e !== 'object' || Array.isArray(e) || typeof e.ts !== 'number' || typeof e.k !== 'string' || e.k === 'screen' || e.priv || e.ts < last) continue;
+      if (!e || typeof e !== 'object' || Array.isArray(e) || typeof e.ts !== 'number' || typeof e.k !== 'string' || e.k === 'screen' || (e.priv && !ownersOnly(e.priv)) || e.ts < last) continue;
       const j = JSON.stringify(e); if (j.length > EVENT_MAX || (e.ts === last && same.has(j))) continue;
       add.push(e);
     }
