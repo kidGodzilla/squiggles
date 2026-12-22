@@ -7,11 +7,12 @@ import path from 'node:path';
 import { createWatches, sigOf, lineDiff, guardReason } from '../watches.mjs';
 
 const H = os.homedir();
-function setup({ guard = () => '' } = {}) {
+// wokeAt: when the Mac last woke on the fake clock; 0 means it never slept.
+function setup({ guard = () => '', wokeAt = () => 0 } = {}) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'watches-'));
   let t = 1e12;
   const clock = { now: () => t, step: (ms) => { t += ms; } };
-  const W = createWatches({ file: `${d}/watches.json`, outDir: (o) => `${d}/${o}`, now: clock.now, guard });
+  const W = createWatches({ file: `${d}/watches.json`, outDir: (o) => `${d}/${o}`, now: clock.now, guard, wokeAt });
   return { d, W, clock, done: () => fs.rmSync(d, { recursive: true }) };
 }
 // A fake exec answering from a queue of { code, out }.
@@ -256,4 +257,20 @@ test('a running watch is known by its pid, and only while it runs', async () => 
     seen.push(W.watchOf([9, 4242, 1]));
     assert.deepEqual(seen, ['alpha', '', '']);
   } finally { end(); }
+});
+
+// A run cut off by the Mac sleeping is tried again in two minutes and doesn't count toward 'failing'.
+test('a failed run the Mac slept through is retried, not counted; real failures still wake at three', async () => {
+  let woke = 0; const { W, clock, done } = setup({ wokeAt: () => woke });
+  try {
+    const w = W.add({ owner: 'ops', cmd: 'echo up', cwd: '/tmp', every: '5m' }); W.approve(w.id, w.hash);
+    const fail = execOf(Array.from({ length: 6 }, () => ({ code: 255, out: '' })));
+    const wakes = [];
+    // Three runs the Mac woke during: none counts.
+    for (let i = 0; i < 3; i++) { woke = clock.now() + 1000; wakes.push(...await W.tick({ exec: fail })); clock.step(5 * 6e4); }
+    assert.equal(wakes.length, 0, 'three sleeps wake nobody');
+    // Long after the last wake: real failures count again, and the third wakes the owner.
+    for (let i = 0; i < 3; i++) { wakes.push(...await W.tick({ exec: fail })); clock.step(5 * 6e4); }
+    assert.equal(wakes.length, 1); assert.match(wakes[0].prompt, /failed 3 times/);
+  } finally { done(); }
 });

@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import vm from 'node:vm';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { askHash, mask } from './asks.mjs';
 import { commandReason, privateCheck } from './fence.mjs';
 import { claudeCaller } from './notes.mjs';
@@ -62,7 +62,12 @@ export function ownerProvider(o, data = dataDir()) {
   let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(path.join(data, 'config.json'), 'utf8')); } catch {}
   try { return providerOf(JSON.parse(fs.readFileSync(path.join(data, 'squiggles', o, 'squiggle.json'), 'utf8')), cfg) || ''; } catch { return 'unknown'; }
 }
-export function createWatches({ file, outDir, now = () => Date.now(), data = dataDir(), guard = (o, c, d) => guardReason(o, c, d, data), providerFor = (o) => ownerProvider(o, data) }) {
+// When the Mac last woke, in ms; 0 if unknown (not a Mac, or no reading), so a failure counts as usual.
+export function macWokeAt() {
+  try { return Number(execFileSync('sysctl', ['-n', 'kern.waketime'], { encoding: 'utf8', timeout: 5e3 }).match(/sec = (\d+)/)[1]) * 1e3; }
+  catch { return 0; }
+}
+export function createWatches({ file, outDir, now = () => Date.now(), data = dataDir(), guard = (o, c, d) => guardReason(o, c, d, data), providerFor = (o) => ownerProvider(o, data), wokeAt = macWokeAt }) {
   const load = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { n: 0, watches: [] }; } };
   const save = (s) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(`${file}.tmp`, JSON.stringify(s, null, 2)); fs.renameSync(`${file}.tmp`, file); };
   const outFile = (w) => path.join(outDir(w.owner), `watch-${w.id}.out`);
@@ -122,12 +127,14 @@ export function createWatches({ file, outDir, now = () => Date.now(), data = dat
       if (watchHash(w0) !== w0.approvedHash) { set(w0.id, { state: 'paused', why: 'command differs from what was approved' }); return; }
       const g = guard(w0.owner, w0.cmd, w0.cwd);
       if (g) { set(w0.id, { state: 'paused', why: `guard: ${g}` }); out(wake(w0, `Watch ${w0.id} is paused: your guard now refuses \`${w0.cmd}\` (${g}).`)); return; }
-      running.add(w0.id); onRunning?.(running.size); // the Mac stays awake while a watch runs
+      const t0 = now(); running.add(w0.id); onRunning?.(running.size); // the Mac stays awake while a watch runs
       let r, pid; try { r = await runWatch(w0, { exec, started: (p) => { pid = p; if (p) pids.set(p, w0.owner); } }).catch((e) => ({ exit: 'error', out: e.message })); } finally { running.delete(w0.id); pids.delete(pid); onRunning?.(running.size); }
       // Load, change, save with no await between: parallel runs can't overwrite each other.
       const s = load(), w = s.watches.find((x) => x.id === w0.id); if (!w || (w.state !== 'on' && w.state !== 'failing')) return;
       w.lastRun = now(); w.next = now() + w.every; w.lastExit = r.exit;
       const failed = r.exit === 'timeout' || r.exit === 'error' || r.exit === 255;
+      // A run the Mac slept through (woke during it, or within a minute before it) is tried again in two minutes, not counted.
+      if (failed && wokeAt() >= t0 - 6e4) { w.next = now() + 12e4; save(s); return; }
       if (failed) {
         w.fails++;
         if (w.fails === FAILS_WAKE) { w.state = 'failing'; out(wake(w, `Watch ${w.id} failed ${w.fails} times in a row (exit ${r.exit}): ${mask(r.out).slice(-500)}`)); }
