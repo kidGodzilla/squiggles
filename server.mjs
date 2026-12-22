@@ -1716,17 +1716,23 @@ const parseLines = (text) => text.split('\n').filter(Boolean).flatMap((l) => { t
 // Lines saved before this release still hold what was printed, so every read masks them: once per event, and only those asked for.
 const masked = new WeakMap();
 const shown = (e) => { if (!e || typeof e !== 'object') return e; let m = masked.get(e); if (!m) { m = maskEvent(e); masked.set(e, m); } return m; };
-function tailEvents(id, n = 400) {
-  let m = null; try { m = machines.eventsOf(id); } catch {} // a joined Mac's squiggle: what it sent the hub
-  if (m) return m.slice(-n).map(shown);
+// The last n events, unmasked; a joined Mac's squiggle's are what it sent the hub.
+function rawTail(id, n) {
+  let m = null; try { m = machines.eventsOf(id); } catch {}
+  if (m) return m.slice(-n);
   const lines = n > TAIL_KEEP ? parseLines(readText(path.join(RUNS, `${id}.jsonl`))) : tailParsed(id);
-  return lines.slice(-n).map((e) => (e.k === 'screen' && e.gone && liveScreen.get(id)?.ts === e.ts ? { ...liveScreen.get(id), ...(e.priv && { priv: e.priv }) } : e)).map(shown);
+  const live = liveScreen.get(id);
+  return lines.slice(-n).map((e) => (e.k === 'screen' && e.gone && live?.ts === e.ts ? { ...live, ...(e.priv && { priv: e.priv }) } : e));
 }
+function tailEvents(id, n = 400) { return rawTail(id, n).map(shown); }
 // A history as one person or squiggle may read it. A squiggle reads all of its own.
 const shownTo = (id, ev, who) => audience.shownTo(ev, who, who === id);
+// Walks back from the newest and masks only what it keeps: masking every kept line of every squiggle froze the room after a restart.
 function eventsFor(id, n, who) {
   const evs = tailEvents(id, n); if (!evs.some((e) => e.priv)) return evs;
-  return tailEvents(id, Math.max(n, TAIL_KEEP)).map((e) => shownTo(id, e, who)).filter(Boolean).slice(-n);
+  const raw = rawTail(id, Math.max(n, TAIL_KEEP)), out = [];
+  for (let i = raw.length - 1; i >= 0 && out.length < n; i--) { const e = shownTo(id, shown(raw[i]), who); if (e) out.push(e); }
+  return out.reverse();
 }
 // Who is reading, for those: the squiggle whose process asks, else the page's person. Unknown processes are no one.
 async function viewer(req, human, caller) {
