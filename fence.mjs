@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const DIRS = ['downloads', 'desktop', 'documents'];
 // Home folders no squiggle or pre-check may Read, Edit or Write (claude --disallowedTools). Bash, Grep and Glob go through
@@ -384,6 +385,7 @@ function treeReason(cmd, cwd, home) {
     if (name === 'find') ops = args.slice(0, (args.findIndex((a) => /^[-!(]/.test(a)) + 1 || args.length + 1) - 1);
     else for (let i = 0; i < args.length; i++) { if (!args[i].startsWith('-')) ops.push(args[i]); else if (VAL[name]?.test(args[i])) i++; }
     if (PATTERN_FIRST.has(name) && !((name === 'grep' || name === 'rg') && args.some((a) => PATTERN_FLAG.test(a)))) ops = ops.slice(1);
+    if (args.some((a) => a.includes(PATTERN))) ops = patternOps(args);
     if (/^7z/.test(name) && /^[au]$/.test(ops[0] || '') && ops.length === 2) ops.push('.'); // 7z a out.7z: no file list adds the whole folder
     if (!ops.length && !NEEDS_PATH.has(name)) ops = ['.'];
     for (const o of ops) {
@@ -558,17 +560,196 @@ function aliasPushes(cmd, dirs) {
   }
   return false;
 }
-function uploads(raw, dirs) {
-  const text = withoutArrayCalls(raw), bare = unquote(text);
+function uploads(raw, dirs, read) {
+  const text = withoutArrayCalls(withoutText(raw, read, dirs[0])), bare = unquote(text);
   return pushes(bare) || pushesInside(text) || wrapsGit(text) || aliasPushes(bare, dirs);
+}
+// The rules above read a command as loose words, so text was refused as if it ran. readShell splits a command the way the
+// shell does: simple commands, their words, heredoc bodies. Anything it isn't sure of (backticks, $'...', <(...), arrays, case, an
+// open quote) gives null, and the command is read loosely as before. Used only to set aside text that can't run, by the three below.
+export function readShell(raw) {
+  raw = String(raw);
+  const cmds = [], docs = [], n = raw.length;
+  let i = 0, depth = 0, words = [], from = -1, doc = null;
+  // Past the ) of a $( ... ), from its (; false when unsure.
+  let deep = 0;
+  const subst = () => { const ok = ++deep < 50 && inner(); deep--; return ok; };
+  const inner = () => {
+    for (let d = 0; i < n;) {
+      const c = raw[i];
+      if (c === '`' || c === '#' || (c === '<' && raw[i + 1] === '<') || (c === '$' && /['"{]/.test(raw[i + 1] || ''))) return false;
+      if (c === '"') { if (!double()) return false; continue; }
+      if (c === "'") { i = raw.indexOf("'", i + 1) + 1; if (!i) return false; continue; }
+      if (c === '(') d++;
+      i += c === '\\' ? 2 : 1;
+      if (c === ')' && !--d) return true;
+    }
+    return false;
+  };
+  const double = () => {
+    for (i++; i < n;) {
+      const c = raw[i];
+      if (c === '"') { i++; return true; }
+      if (c === '`' || (c === '$' && raw[i + 1] === '{' && !/^\$\{\w+\}/.test(raw.slice(i, i + 80)))) return false;
+      if (c === '$' && raw[i + 1] === '(') { i++; if (!subst()) return false; } else i += c === '\\' ? 2 : 1;
+    }
+    return false;
+  };
+  const word = () => { if (from >= 0) words.push({ at: from, end: i, text: raw.slice(from, i) }); from = -1; };
+  const close = () => { word(); if (words.length) cmds.push({ words, depth }); words = []; };
+  while (i < n) {
+    const c = raw[i], next = raw[i + 1];
+    if (c === '`' || (c === '$' && (next === "'" || next === '"')) || ((c === '<' || c === '>' || c === '=') && next === '(')) return null;
+    if (c === '\\' && next === '\n') { if (from >= 0) return null; i += 2; continue; }
+    if (c === '#' && from < 0) {
+      const e = raw.indexOf('\n', i), t = raw.slice(i, e < 0 ? n : e);
+      if (/["'`\\]|<</.test(t)) return null;
+      i += t.length; continue;
+    }
+    if (c === '<' && next === '<') {
+      const m = /^<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|([\w.-]+))(?=[\s;&|)>]|$)/.exec(raw.slice(i, i + 200));
+      if (!m || doc || from >= 0 || !words.length) return null;
+      doc = { tabs: !!m[1], end: m[2] ?? m[3] ?? m[4], quoted: !m[4], cmd: cmds.length };
+      i += m[0].length; continue;
+    }
+    if (c === '\n') {
+      close(); i++;
+      if (!doc) continue;
+      for (doc.at = i; ;) {
+        const e = raw.indexOf('\n', i), line = raw.slice(i, e < 0 ? n : e);
+        if ((doc.tabs ? line.replace(/^\t+/, '') : line) === doc.end) { doc.stop = i; i += line.length; break; }
+        if (e < 0) return null;
+        i = e + 1;
+      }
+      docs.push(doc); doc = null; continue;
+    }
+    const redirect = (c === '&' && (raw[i - 1] === '>' || next === '>')) || (c === '|' && raw[i - 1] === '>');
+    if (c === '(' || c === ')') { close(); depth += c === '(' ? 1 : -1; if (depth < 0) return null; i++; continue; }
+    if (!redirect && /[;&|]/.test(c)) { close(); i++; continue; }
+    if (c === ' ' || c === '\t') { word(); i++; continue; }
+    if (/\s/.test(c)) return null;
+    if (from < 0) from = i;
+    if (c === "'") { i = raw.indexOf("'", i + 1) + 1; if (!i) return null; }
+    else if (c === '"') { if (!double()) return null; }
+    else if (c === '$' && next === '(') { i++; if (!subst()) return null; }
+    else if (c === '$' && next === '{') { const m = /^\$\{\w+\}/.exec(raw.slice(i, i + 80)); if (!m) return null; i += m[0].length; }
+    else i += c === '\\' ? 2 : 1;
+  }
+  close();
+  return i > n || doc || depth ? null : { cmds, docs };
+}
+// raw with each [from, to, text] put in.
+const swap = (raw, cuts) => {
+  let out = '', at = 0;
+  for (const [a, b, t] of cuts.sort((x, y) => x[0] - y[0])) { out += raw.slice(at, a) + t; at = b; }
+  return out + raw.slice(at);
+};
+const textOf = (words) => words.map((w) => unquote(w.text)).join(' ');
+// The file a heredoc goes into, when that is all its command does (cat > file); '' otherwise.
+const docTarget = (words) => /^cat >>? ?([\w./~${}-]+)$/.exec(textOf(words))?.[1] || '';
+// A note written down: printf or echo, only quoted words, into a .md or .txt file (printf '...' >> journal.md). Its file, or ''.
+const QUOTED = /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S])*")$/;
+const noteTarget = (words) => {
+  if (!/^(?:printf|echo)$/.test(words[0].text)) return '';
+  const rest = words.slice(1), j = rest.findIndex((w) => /^>>?/.test(w.text));
+  if (j < 1 || !rest.slice(0, j).every((w) => QUOTED.test(w.text))) return '';
+  const to = rest[j].text.replace(/^>>?/, '') || rest[j + 1]?.text || '', n = to === rest[j + 1]?.text ? j + 2 : j + 1;
+  return n === rest.length && /^[\w./~-]+\.(?:md|txt)$/.test(to) ? to : '';
+};
+// NAME=value before a command (AGENTS_MINE=1 git commit). GIT_ ones change what git runs, so they don't count.
+const envPrefix = (words) => { let k = 0; while (k < words.length - 1 && /^(?!GIT_)[A-Za-z_]\w*=[\w./-]*$/.test(words[k].text)) k++; return k; };
+// A doc comment's opener is a glob over every folder when read as a path. It is dropped at the start of a line of code on its way
+// into a script or page file, node or python, where no shell reads it.
+// Only one shaped like a comment: closed on its own line, or followed by a line that starts with a star.
+const DOC_OPEN = /(?<!\\\n)^([ \t]*(?:"""|'''|["'])?)\/\*{2}(?=[ \t][^\n]*\*\/|[ \t]*(?:[^\n\/]*)\n[ \t]*\*[ \/\n])/gm;
+const CODE_FILE = /\.(?:[cm]?[jt]sx?|vue|css|html?)$/, CODE_STDIN = /^(?:node|python3?)(?: -)?$/;
+const dropOpeners = (body) => body.replace(DOC_OPEN, '$1');
+// A * standing alone in that code (a comment line, a multiplication) is no glob either. In a `template` it may be a shell command's: left.
+const dropStars = (body) => dropOpeners(body).split('`').map((s, i) => (i % 2 ? s : s.replace(/(?<!\S|\\\n[ \t]*)\*\/?(?=\s|$)/g, ''))).join('`');
+export function withoutDocs(raw, read, edit = dropOpeners) {
+  const cuts = [];
+  for (const d of read?.docs || []) {
+    const { words } = read.cmds[d.cmd];
+    // zsh writes cat > file | sh to both, so a file only counts with no pipe on its line.
+    const line = raw.slice(raw.lastIndexOf('\n', d.at - 2) + 1, d.at);
+    if (!d.quoted || !((CODE_FILE.test(docTarget(words)) && !line.includes('|')) || CODE_STDIN.test(textOf(words)))) continue;
+    cuts.push([d.at, d.stop, edit(raw.slice(d.at, d.stop))]);
+  }
+  return cuts.length ? swap(raw, cuts) : raw;
+}
+// A quoted search pattern is one word: the | in grep -rE "a|b" admin isn't a pipe, so the folders named after it are what is searched.
+const PATTERN = '\uE001', SEARCH_LEAD = /^(?:do|then|else|time|!|\{)$/;
+export function wholePatterns(raw, read) {
+  const cuts = [];
+  for (const { words } of read?.cmds || []) {
+    let k = 0; while (words[k] && SEARCH_LEAD.test(words[k].text)) k++;
+    if (!words[k] || !PATTERN_FIRST.has(path.basename(words[k].text))) continue;
+    for (const w of words.slice(k + 1)) if (/[;&|\n()]/.test(w.text) && /^(?:'[^']*'|"(?:[^"\\$]|\\[\s\S]|\$(?!\())*")$/.test(w.text)) cuts.push([w.at, w.end, PATTERN]);
+  }
+  return cuts.length ? swap(raw, cuts) : raw;
+}
+// What a search with a whole pattern reads: every word but the pattern, and the current folder too unless one after the pattern is
+// plainly a folder (not a flag, a flag's value, a redirect or a comment).
+function patternOps(args) {
+  const pat = args.findLastIndex((a) => a.includes(PATTERN)), rest = args.slice(pat + 1);
+  const named = !rest.some((a) => a[0] === '#') && rest.some((a, k) => !/^-|[<>]/.test(a) && /[\w.~*$]/.test(a) && !(k && /^-[^=]*$|[<>]$/.test(rest[k - 1])));
+  return [...args.filter((a) => !a.startsWith('-') && !a.includes(PATTERN)), ...(named ? [] : ['.'])];
+}
+// Text that names an upload but can't run: what a squiggle says to the harness CLI (task, suggest) and what it writes to a .md or
+// .txt file. Set aside only when every command in there is one that can't run or copy text, with no substitution. The harness's own
+// push verb is the approved way to upload: spelled out in full, that one word is set aside beside any command.
+const HARNESS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bin', 'agents.mjs');
+const SAYS = new Set(['task', 'suggest']), INERT = new Set(['cat', 'cd', 'date', 'echo', 'grep', 'head', 'ls', 'tail', 'true', 'wc']);
+const INERT_GIT = new Set(['add', 'branch', 'commit', 'diff', 'log', 'rev-parse', 'show', 'status']);
+const REUSED = /\$_|\$\{_|\b(?:alias|trap|eval|fc|functions|hash|enable|source|read|unset|PATH|path)\b|(?:^|[;&|\n])\s*\.\s|\b(?:node|cat)\s*\(|\bfunction\s+(?:node|cat)\b/;
+export function withoutText(raw, read, cwd) {
+  if (!read) return raw;
+  const { cmds, docs } = read, shell = swap(raw, docs.map((d) => [d.at, d.stop, '']));
+  // A note's quoted words are only written to a file, so words like 'read' or 'path' in them aren't shell.
+  const notes = cmds.filter(({ words, depth }) => !depth && noteTarget(words)).flatMap(({ words }) => words.slice(1).filter((w) => QUOTED.test(w.text)).map((w) => [w.at, w.end, "''"]));
+  if (REUSED.test(unquote(swap(raw, [...docs.map((d) => [d.at, d.stop, '']), ...notes])))) return raw;
+  const cds = cmds.filter((c) => /^(?:cd|pushd|popd)$/.test(unquote(c.words[0].text))), to = cds[0]?.words[1]?.text || '';
+  const dir = !cds.length ? cwd : cds.length === 1 && cds[0] === cmds[0] && /^\/[\w./-]+$/.test(to) ? to : '';
+  const harness = (w) => w === HARNESS || (w === 'bin/agents.mjs' && !!dir && path.resolve(dir, w) === HARNESS);
+  // $A, set once in the command, to the harness alone.
+  const named = new Set();
+  for (const { words } of cmds) {
+    const m = words.length === 1 && /^([A-Za-z]\w*)=(["'])node ([\w./-]+)\2$/.exec(words[0].text);
+    if (m && harness(m[3]) && shell.split(new RegExp(`\\b${m[1]}\\+?=`)).length === 2) named.add(`$${m[1]}`);
+  }
+  const verbAt = (words) => (words[0].text === 'node' && harness(words[1]?.text) ? 2 : named.has(words[0].text) ? 1 : 0);
+  const writesDoc = new Set(docs.filter((d) => docTarget(cmds[d.cmd].words)).map((d) => d.cmd));
+  const inert = !/\$\(/.test(shell) && cmds.every(({ words, depth }, k) => {
+    const [a, b] = words;
+    if (depth) return false;
+    if (writesDoc.has(k) || noteTarget(words)) return true;
+    if (words.some((w) => !/^["']/.test(w.text) && />/.test(w.text.replace(/^(?:\d|&)?>+(?:&\d|\/dev\/null)$/, '')))) return false;
+    return verbAt(words) || INERT.has(a.text) || (words[envPrefix(words)].text === 'git' && INERT_GIT.has(words[envPrefix(words) + 1]?.text)) || (words.length === 1 && (named.has(`$${a.text.split('=')[0]}`) || /^\w+=[\w./-]*$/.test(a.text)));
+  });
+  const cuts = [];
+  for (const { words, depth } of cmds) {
+    const v = verbAt(words), verb = words[v]?.text;
+    if (!v || depth) continue;
+    if (verb === 'push' && v === 2 && words.length === v + 2 && /^[\w./~-]+$/.test(words[v + 1].text)) cuts.push([words[v].at, words[v].end, '_']);
+    else if (inert && SAYS.has(verb)) for (const w of words.slice(v + 1)) if (/^(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*")$/.test(w.text)) cuts.push([w.at, w.end, '_']);
+  }
+  // Every command here only reads, commits or writes notes, so nothing runs the note: its quoted words are text.
+  if (inert) for (const { words } of cmds) if (noteTarget(words)) for (const w of words.slice(1)) if (QUOTED.test(w.text)) cuts.push([w.at, w.end, "''"]);
+  if (inert) for (const d of docs) {
+    const file = docTarget(cmds[d.cmd].words), name = path.basename(file);
+    if (d.quoted && /[\w-]\.(?:md|txt)$/.test(file) && (raw.slice(0, d.at) + raw.slice(d.stop)).split(name).length === 2) cuts.push([d.at, d.stop, '']);
+  }
+  return cuts.length ? swap(raw, cuts) : raw;
 }
 export function commandReason(cmd, cwd = process.cwd(), home = os.homedir()) {
   if (String(cmd).length > MAX_COMMAND) return REASONS.long;
   if (bigBrace(cmd)) return REASONS.word;
-  if (fencedCommand(cmd, cwd, home)) return REASONS.dirs;
-  const raw = cmd; cmd = unquote(cmd);
+  const raw = cmd, read = readShell(raw);
+  if (fencedCommand(withoutDocs(raw, read), cwd, home)) return REASONS.dirs;
+  cmd = unquote(cmd);
   if (mentionsSsh(cmd, home) || (startsHome(cmd, cwd, home) && /(^|[\s=;&|(`])\.ssh\b/i.test(cmd)) || relReason(cmd, cwd, home) === REASONS.ssh) return REASONS.ssh;
-  return treeReason(cmd, cwd, home) || (uploads(raw, cdDirs(cmd, cwd, home)) ? REASONS.push : '') || ownedWrite(cmd) || hookSkipReason(raw, cdDirs(cmd, cwd, home));
+  const dirs = cdDirs(cmd, cwd, home);
+  return (treeReason(cmd, cwd, home) && treeReason(unquote(wholePatterns(raw, read)), cwd, home)) || (uploads(raw, dirs, read) ? REASONS.push : '') || ownedWrite(cmd) || hookSkipReason(raw, dirs);
 }
 
 // Private data (config privateDirs, privateTools, privateRemote): folders, tools and remote machines only Claude squiggles may
@@ -1060,19 +1241,24 @@ export function peerReason(tool, input = {}, o = {}) {
     return /[*?[{]/.test(p) ? segs.findIndex((c) => globReaches(abs.split('/').filter(Boolean), c)) : -1;
   };
   let why = '';
-  const hit = (p, from) => {
+  // only: 'keys' or 'peer' counts just that kind.
+  const hit = (p, from, only) => {
     const abs = path.resolve(from, homeWord(p, home));
     if (!seen.has(abs)) seen.set(abs, reach(abs, p));
     const i = seen.get(abs);
-    if (i >= 0) why = i < keys.length ? REASONS.keys : REASONS.peer;
-    return i >= 0;
+    if (i < 0 || (only === 'keys' && i >= keys.length) || (only === 'peer' && i < keys.length)) return false;
+    why = i < keys.length ? REASONS.keys : REASONS.peer;
+    return true;
   };
   const found = [], walk = (v, k) => { if (typeof v === 'string') found[found.length] = [k, v]; else if (v && typeof v === 'object') Object.entries(v).forEach(([k2, v2]) => walk(v2, Array.isArray(v) ? k : k2)); };
   walk(input, '');
   for (const [k, s] of found) {
     if (k === 'command' || k === 'cmd') {
-      const cmd = s.replace(/\\\n/g, '').replace(/["'\\]/g, ''), words = cmd.split(/[\s;|&()<>=`]+/).filter(Boolean).flatMap((w) => braces(w));
-      for (const dir of new Set(places(cmd, cwd, home))) if (words.some((w) => hit(w, dir))) return why;
+      // A doc comment, and a lone * in code going into a script file, are no glob: the first for either kind, the * for the key files.
+      const flat = (c) => c.replace(/["'\\]/g, '').split(/[\s;|&()<>=`]+/).filter(Boolean).flatMap((w) => braces(w));
+      const read = readShell(s), whole = (edit) => withoutDocs(s, read, edit).replace(/\\\n/g, '');
+      const joined = whole(), cmd = joined.replace(/["'\\]/g, ''), words = flat(joined), kwords = flat(whole(dropStars));
+      for (const dir of new Set(places(cmd, cwd, home))) if (kwords.some((w) => hit(w, dir, 'keys')) || words.some((w) => hit(w, dir, 'peer'))) return why;
     } else if (!s.includes('\n') && s.length < 4096 && s.trim() && hit(s.trim(), cwd)) return why;
   }
   return '';

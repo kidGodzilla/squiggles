@@ -318,6 +318,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- The command guard no longer refuses text that can't run: a doc comment written into a script file, a quoted search pattern with a | in it, or a note, task or suggestion that names an upload.
 - A watch run cut off by the Mac sleeping is tried again in two minutes and no longer counts toward "failing".
 - Task cards stay short however long the title or note: title 5 lines, note 3. The popup shows it all, and a search hit shows in full.
 - Squiggles, the lead included, can no longer read the room link keys (`peers.json`) in the data folder: every guard refuses them and Claude squiggles deny them in their settings too.
