@@ -58,3 +58,13 @@ test("a helper agent's lines keep the channels of the turn that started it", () 
   h.of(use('m', 'SendMessage')); turn = [];
   assert.deepEqual(line('c'), ['ch:two'], 'an open helper told something in a private turn keeps that too');
 });
+
+// An open turn may message a helper that holds a private channel's words; its reply holds them too.
+test("an open turn's message to a private helper brings back that helper's channels", () => {
+  let turn = ['ch:in']; const h = createHelpers(() => turn);
+  h.of({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'a', name: 'Agent', input: {} }] } }); turn = [];
+  assert.deepEqual(h.of({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'm', name: 'SendMessage', input: { to: 'a' } }] } }), [], 'the message itself is the open turn\'s');
+  assert.deepEqual(h.of({ type: 'assistant', parent_tool_use_id: 'm', message: { content: [] } }), ['ch:in'], 'the helper answering');
+  assert.deepEqual(h.of({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'm', content: 'the secret plan' }] } }), ['ch:in'], 'its reply, back in the turn');
+  assert.deepEqual(h.of({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'x', content: 'ls' }] } }), [], 'other results stay open');
+});
