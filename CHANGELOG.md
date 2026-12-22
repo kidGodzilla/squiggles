@@ -318,6 +318,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- Task cards stay short however long the title or note: title 5 lines, note 3. The popup shows it all, and a search hit shows in full.
 - Squiggles, the lead included, can no longer read the room link keys (`peers.json`) in the data folder: every guard refuses them and Claude squiggles deny them in their settings too.
 - Codex squiggles start with the Codex app's browser, computer use, plugins and MCP servers off; the app itself keeps them.
 - The app menu's key hint no longer names Review's key for someone signed in with their own passcode.

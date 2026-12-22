@@ -335,6 +335,10 @@ mark { background: rgba(245,192,74,.45); color: inherit; border-radius: 3px; pad
 .note .nf .face { width: 26px; height: 20px; border-radius: 5px } .note .nf .nown { order: 3 } .note .nf:not(:has(.ng)) .nown { margin-left: auto }
 .note .nf .ng { margin-left: auto; padding: 1px 7px; border-radius: 99px; background: rgba(0,0,0,.08); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px }
 .note .nn { margin-top: 6px; font: 12px/1.35 var(--sans); color: rgba(43,36,22,.75) }
+/* A card stays short whatever the text; the popup shows it all, and a search hit stays visible. */
+.note :is(.nt, .nn, .np) { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden }
+.note .nt { -webkit-line-clamp: 5 } .note .nn { -webkit-line-clamp: 3 } .note .np { -webkit-line-clamp: 1 }
+.note :is(.nt, .nn, .np):has(mark) { -webkit-line-clamp: unset }
 .note.stale { opacity: .62; filter: saturate(.55); border-radius: 2px 2px 3px 30px / 2px 2px 3px 14px }
 .note.stale .nf .age { color: #a3271d; font-weight: 600 }
 .note.done .nt { text-decoration: line-through; text-decoration-thickness: 2px; text-decoration-color: rgba(0,0,0,.45) }
