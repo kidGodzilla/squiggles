@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { checkName, checkUrl } from './peers.mjs';
+import { BUNDLE_MAX } from './branches.mjs';
 
 export const CODE_PREFIX = 'squiggles-machine1.';
 const TTL = 10 * 60 * 1000, BAD_MAX = 10, WINDOW = 10 * 60 * 1000;
@@ -47,7 +48,7 @@ export function parseWhois(out) {
 // The board and chat calls a joined host sends to its hub, and the only routes where the hub takes a machine key.
 export const hubRoute = (method, p) => (method === 'GET' && p === '/api/board') || (method === 'POST' && (p === '/api/tasks' || p === '/api/goals')) || p.startsWith('/api/chat/');
 // What only this Mac or its hub may do on a joined host: wake, message or stop a squiggle, file or run an ask.
-export const hostOnly = (method, p) => method === 'POST' && (p === '/api/asks' || /^\/api\/squiggles\/[^/]+\/(send|wake|stop|clear)$/.test(p));
+export const hostOnly = (method, p) => method === 'POST' && (p === '/api/asks' || p === '/api/machine/bundle' || /^\/api\/squiggles\/[^/]+\/(send|wake|stop|clear)$/.test(p));
 // The squiggle a host says is calling: a plain id or nothing.
 export const forwardedSquiggle = (h) => { const s = String(h || ''); return !s ? '' : /^[a-z0-9][a-z0-9-]{0,39}$/.test(s) ? s : null; };
 
@@ -223,7 +224,26 @@ export function createMachines({ hubFile, hostFile, now = Date.now, fetchFn = gl
     if (r.err) return { status: 502, body: { error: r.err } };
     return { status: r.status, body: await r.json().catch(() => ({ error: `${m} sent no JSON (${r.status})` })) };
   }
-  return { list, invited, code, cancel, remove, who, redeem, hub, hubKey, leave, join, forward, fromHub, pushState, report, remote, hostOf, toHost, eventsOf };
+  // Hub -> host: a review branch's commits the hub lacks, as a git bundle. q: { repo, branch, have }.
+  // -> { status, tip, bundle? } | { status, error }
+  async function bundleFrom(machine, q) {
+    const url = reports.get(machine)?.url;
+    if (!url) return { status: 503, error: `${machine} hasn't said where to reach it: turn on Share the room there` };
+    const r = await fetchFn(`${url}/api/machine/bundle`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(300000), headers: { 'content-type': 'application/json' }, body: JSON.stringify(q) })
+      .catch((e) => ({ err: `Can't reach ${machine}: ${e.cause?.code || e.message}` }));
+    if (r.err) return { status: 502, error: r.err };
+    if (r.status === 200 && /octet-stream/.test(r.headers.get('content-type') || '')) {
+      // Read no more than BUNDLE_MAX: a host can't fill the hub's memory or disk.
+      const big = { status: 413, error: `${machine} sent over ${BUNDLE_MAX >> 20} MB` };
+      if (Number(r.headers.get('content-length') || 0) > BUNDLE_MAX) { r.body?.cancel?.().catch(() => {}); return big; }
+      const parts = []; let n = 0;
+      for await (const c of r.body || []) { n += c.length; if (n > BUNDLE_MAX) { r.body.cancel?.().catch(() => {}); return big; } parts.push(c); }
+      return { status: 200, tip: r.headers.get('x-tip') || '', bundle: Buffer.concat(parts) };
+    }
+    const b = await r.json().catch(() => ({ error: `${machine} sent no JSON (${r.status})` }));
+    return { status: r.status, ...(r.status === 200 ? { tip: b.tip } : { error: b.error || `${machine} said ${r.status}` }) };
+  }
+  return { list, invited, code, cancel, remove, who, redeem, hub, hubKey, leave, join, forward, fromHub, pushState, report, remote, hostOf, toHost, bundleFrom, eventsOf };
 }
 export const STATE_TTL = 2 * 60 * 1000;
 export const MIRROR_KEEP = 400, EVENT_MAX = 16 * 1024; // a host squiggle's events the hub keeps, and the biggest one it takes

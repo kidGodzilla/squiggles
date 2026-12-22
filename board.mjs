@@ -22,7 +22,7 @@ export const blockedReport = (st, name) => st?.status === 'blocked' && namesUser
 const MERGE = ['gated', 'open'];
 const expand = (p) => String(p || '').replace(/^~(?=$|\/)/, os.homedir());
 // The commit a branch pointed at when it went to review: merge takes that, never a later tip.
-const realRepo = (p) => { try { return fs.realpathSync(expand(p)); } catch { return expand(p); } };
+export const realRepo = (p) => { try { return fs.realpathSync(expand(p)); } catch { return expand(p); } };
 // Read from .git, no process; git only for a layout gitrefs doesn't know. Task edits stay sync, so two can't interleave.
 const tipOf = (repo, branch) => {
   if (badBranch(branch)) return '';
@@ -40,6 +40,9 @@ export const badBranch = (b) => { b = String(b || ''); return b.startsWith('-') 
 const usable = (b) => { if (badBranch(b)) throw new Error(`${JSON.stringify(String(b))} is not a usable branch name: rename the branch`); return b; };
 const hasBranch = (repo, branch) => !!tipOf(repo, branch);
 // A review task names a branch. "repo:branch" pins the repo (a path or a goal repo's name); a bare branch is looked up in the goal's repos.
+// task.host vouches only for the branch the hub fetched from that Mac; any other repo or branch drops it.
+const where = (task) => `${task.repo || ''}:${task.branch || ''}`;
+const unhost = (task, was) => { if (where(task) !== was) delete task.host; };
 function resolveBranch(spec, goal) {
   const m = /^(.*?):([^:]+)$/.exec(String(spec || '').trim());
   let repo = m ? m[1] : '', branch = (m ? m[2] : String(spec || '')).trim();
@@ -328,10 +331,10 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
     // Re-read: the board may have changed while git ran.
     const t = tasks(), task = t.find((x) => x.id === id);
     if (!task) throw new Error(`no task ${id}`);
-    task.repo = repo; task.branch = have?.branch || br; task.worktrees = [...new Set([...(task.worktrees || []), p])]; task.confirmed = today();
+    const was = where(task); task.repo = repo; task.branch = have?.branch || br; unhost(task, was); task.worktrees = [...new Set([...(task.worktrees || []), p])]; task.confirmed = today();
     saveTasks(t); return { ...task, path: p, created: !have };
   }
-  function taskOp({ op, id, title, goal, owner, status, note, by, asked, idea, parent, split, titles, branch, act, text, n, who, repo: repoArg, evidence, why, ask, needAsk, bySquiggle, alert, size, step, gate, tried, askedOf }) {
+  function taskOp({ op, id, title, goal, owner, status, note, by, asked, idea, parent, split, titles, branch, act, text, n, who, repo: repoArg, evidence, why, ask, needAsk, bySquiggle, alert, size, step, gate, tried, askedOf, host }) {
     const t = tasks();
     // Suggestions: a squiggle notices something outside its task and files it for the lead, unowned and off every goal.
     // Similar titles (open or declined) count as the same suggestion. accept turns it into a normal task; decline closes it.
@@ -406,10 +409,11 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
         const spec = branch || (task.repo ? `${task.repo}:${task.branch}` : task.branch);
         const goal = task.goal ? TIERS.flatMap((x) => goals()[x]).find((g) => g.id === task.goal) : null;
         Object.assign(task, resolveBranch(spec, goal)); task.reviewed = today();
+        if (host) task.host = String(host); else delete task.host; // the Mac the branch came from
         const was = JSON.stringify(task.tips || {}); pinTips(task, reposFor(task, goal));
         if (task.shipped && JSON.stringify(task.tips || {}) !== was) delete task.shipped; // a sign-off covers the commit it saw
         try { const b = detectBase(task.repo, task.branch); if (b !== baseOf(task.repo)) task.base = b; else delete task.base; } catch {}
-      } else if (branch) Object.assign(task, resolveBranch(branch, task.goal ? TIERS.flatMap((x) => goals()[x]).find((g) => g.id === task.goal) : null));
+      } else if (branch) { const was = where(task); Object.assign(task, resolveBranch(branch, task.goal ? TIERS.flatMap((x) => goals()[x]).find((g) => g.id === task.goal) : null)); unhost(task, was); }
       if (status === 'blocked' && bySquiggle && namesUser(note ?? task.note, userName)) throw new Error(blockedRule(userName));
       // The ask: what this is, why, and what the user decides, readable cold. Squiggles can't put a branch in review without one.
       if (ask !== undefined) { if (String(ask).trim()) task.ask = String(ask).trim(); else delete task.ask; }
@@ -503,7 +507,9 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
     }
     else if (op === 'edit') {
       for (const [k, v] of Object.entries({ title, goal, owner, note, asked, ask })) if (v !== undefined) { if (v) task[k] = v; else delete task[k]; }
+      const was = where(task);
       if (branch !== undefined) { if (branch) Object.assign(task, resolveBranch(branch, task.goal ? TIERS.flatMap((x) => goals()[x]).find((g) => g.id === task.goal) : null)); else { delete task.branch; delete task.repo; } }
+      unhost(task, was);
       if (parent !== undefined) { if (parent && parent !== task.id) task.parent = parent; else delete task.parent; }
       if (split !== undefined) { if (split === true || split === 'true') task.split = true; else delete task.split; }
       task.confirmed = today();
@@ -836,5 +842,7 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
       if (at.repo && at.branch) await countAhead(at.repo, at.branch);
     } catch {} // the edit itself says what is wrong
   }
-  return { retired, goals, tasks, view, goalOp, taskOp, warmBase, suggestionNews, merges, mergeSweep, mergeDiff, merge, mergeState, gated, mergeBack, worktrees, orphanNotes, TIERS, STATUSES, MERGE };
+  // Branches the hub fetched from this Mac: pullBranch moves an existing hub branch only when one of these holds it.
+  const hostedBy = (machine) => (repo, branch) => tasks().some((t) => t.host === machine && t.branch === branch && t.repo && realRepo(t.repo) === realRepo(repo));
+  return { retired, goals, tasks, view, goalOp, taskOp, warmBase, hostedBy, suggestionNews, merges, mergeSweep, mergeDiff, merge, mergeState, gated, mergeBack, worktrees, orphanNotes, TIERS, STATUSES, MERGE };
 }

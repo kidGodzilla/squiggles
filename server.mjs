@@ -17,7 +17,7 @@ import path from 'node:path';
 import os from 'node:os';
 import vm from 'node:vm';
 import { makeFeed, sendJson, zips } from './board-feed.mjs';
-import { createBoard, ownIdeas, plainAsk, ASK_WORDS, blockedReport, namesUser } from './board.mjs';
+import { createBoard, ownIdeas, plainAsk, ASK_WORDS, blockedReport, namesUser, realRepo } from './board.mjs';
 import { blockedAsk, blockedOn, forReview, REPEAT_MS, toldAlready } from './blocked.mjs';
 import { createReactions, findMessage, packNames } from './reactions.mjs';
 import { createFiles } from './files.mjs';
@@ -66,6 +66,7 @@ import { makeGuard, tailnetName } from './guard.mjs';
 import { makePasscode, publicVia } from './passcode.mjs';
 import { createTunnel, killStale, MIN_CODE } from './tunnel.mjs';
 import { createPeers, fence, checkName } from './peers.mjs';
+import { bundleOf, pullBranch } from './branches.mjs';
 import { createMachines, callerAddr, parseWhois, hubRoute, forwardedSquiggle, hostOnly, MIRROR_KEEP, EVENT_MAX } from './machines.mjs';
 import { callerChain, browserCaller } from './caller.mjs';
 import * as codexHook from './codex/guard.mjs';
@@ -1853,6 +1854,16 @@ async function machineJoin(req, res) {
   broadcast('*room', { k: 'room', action: 'machines' });
   return json(res, r);
 }
+// Where a host's review branch may sit on this hub: its goal's repos only, the one it names if it names one.
+function hostBranch(b) {
+  const t = board.tasks().find((x) => x.id === b.id); if (!t) return { error: `no task ${b.id}` };
+  const spec = String(b.branch || (t.repo ? `${t.repo}:${t.branch}` : t.branch || '')).trim(), m = /^(.*?):([^:]+)$/.exec(spec), branch = (m ? m[2] : spec).trim();
+  if (!branch) return { error: 'review needs a branch: task move <id> review [repo:]<branch> ["<test result>"]' };
+  const goal = board.TIERS.flatMap((x) => board.goals()[x]).find((g) => g.id === t.goal), repos = goal?.repos || [], real = (r) => realRepo(r);
+  if (!m?.[1]) return { branch, repos };
+  const pick = repos.find((x) => x === m[1] || path.basename(x) === m[1] || real(x) === real(m[1]));
+  return pick ? { branch, repos: [pick] } : { error: `${m[1]} isn't one of ${t.goal}'s repos: ${repos.join(' ') || 'it has none'}` };
+}
 // A joined Mac's squiggles' status: its machine key, before the passcode like the join. Changes reach open pages as state events.
 async function machineState(req, res) {
   const via = publicVia(req); if (via) return json(res, { error: `not over ${via}` }, 403);
@@ -1961,6 +1972,13 @@ const server = http.createServer(async (req, res) => {
       if (g.hub) req.fromHub = true;
     }
     if (!(url.pathname === '/' || p[0] === 'ui') && !req.machine && !req.fromHub && !pass.ok(req)) return json(res, { error: 'locked' }, 401);
+    if (url.pathname === '/api/machine/bundle' && req.method === 'POST') { // the hub fetches a review branch from here
+      if (!req.fromHub) return json(res, { error: 'only the hub this Mac joined can fetch its branches' }, 403);
+      const r = await bundleOf(os.homedir(), await body(req, res, 256 * 1024)); if (res.headersSent) return;
+      if (r.error) return json(res, { error: r.error }, r.code);
+      if (!r.bundle) return json(res, { tip: r.tip });
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-tip': r.tip, 'content-length': r.bundle.length }); return res.end(r.bundle);
+    }
     // Joined to a hub: the board and chat live there, so this Mac's calls go to it.
     if (!req.machine && hubRoute(req.method, url.pathname) && machines.hub()) {
       const b = req.method === 'GET' ? undefined : await body(req, res); if (res.headersSent) return;
@@ -2277,6 +2295,14 @@ const server = http.createServer(async (req, res) => {
       const bc = b.bySquiggle && b.status === 'blocked' && b.note && !namesUser(b.note, CONFIG.userName) && !forReview(b.note) && loadSquiggle(await callerSquiggle(req));
       const ask = bc && !bc.lead && { note: String(b.note), to: blockedTo(bc, b.note) };
       if (ask?.to) Object.assign(b, { status: 'waiting', note: `on ${loadSquiggle(ask.to).name}: ${ask.note}` });
+      // A host squiggle's review branch sits on its Mac: fetch it here first, so the Merge tab has it like any local branch.
+      delete b.host;
+      if (b.op === 'move' && b.status === 'review' && req.machine) {
+        const p = hostBranch(b); if (p.error) return json(res, { error: p.error }, 400);
+        const got = await pullBranch(p.repos, p.branch, (q) => machines.bundleFrom(req.machine.name, q), undefined, board.hostedBy(req.machine.name));
+        if (got.error) return json(res, { error: `${req.machine.name}'s branch didn't reach the hub: ${got.error}` }, 409);
+        b.branch = `${got.repo}:${p.branch}`; b.host = req.machine.name;
+      }
       await board.warmBase(b);
       delete b.gate; const stepOp = b.op === 'needs' || b.op === 'after';
       if (stepOp) b.gate = await leadGate(req);

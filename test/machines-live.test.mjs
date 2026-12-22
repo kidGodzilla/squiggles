@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { boot, freePort } from './room.mjs';
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -55,9 +55,11 @@ async function room(name, self = '') {
   const d = path.join(tmp, name); fs.mkdirSync(d);
   fs.writeFileSync(path.join(d, 'room.json'), JSON.stringify({ peerName: name }));
   const port0 = await freePort(), base = `http://127.0.0.1:${port0}`;
-  const b = await boot(d, { port: port0 }, { PATH: `${BIN}:${process.env.PATH}`, PEER_SELF_URL: self || base, SQUIGGLES_TAILSCALE: TS, SQUIGGLES_PUSH_MS: '300' });
+  const b = await boot(d, { port: port0 }, { HOME: d, PATH: `${BIN}:${process.env.PATH}`, PEER_SELF_URL: self || base, SQUIGGLES_TAILSCALE: TS, SQUIGGLES_PUSH_MS: '300' });
   assert.ok(b.up, `${name} did not start: ${b.out}`);
   const r = { d, base, b, cli: (...a) => { try { return execFileSync(process.execPath, [path.join(REPO, 'bin', 'agents.mjs'), ...a], { env: { PATH: process.env.PATH, HOME: d, SQUIGGLES_HOME: d }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return `ERR ${e.stderr}${e.stdout}`; } } };
+  // The same, leaving this process free: the stand-in tailscale serve below runs here, so a call the hub makes back to the host needs it.
+  r.cliAsync = (...a) => new Promise((ok) => execFile(process.execPath, [path.join(REPO, 'bin', 'agents.mjs'), ...a], { env: { PATH: process.env.PATH, HOME: d, SQUIGGLES_HOME: d }, encoding: 'utf8' }, (e, out, err) => ok(e ? `ERR ${err}${out}` : out)));
   r.page = page(base);
   { const x = await r.page.post('/api/passcode', { op: 'set', code: 'test-code-4321' }); assert.equal(x.status, 200, JSON.stringify(x.body)); }
   assert.equal((await r.page.post('/api/passcode', { op: 'unlock', code: 'test-code-4321' })).status, 200);
@@ -197,6 +199,43 @@ test("the hub wakes and messages a host's squiggle there, and its task move land
   const t = tasksOf(hub).find((x) => x.title === 'Filed on the host'); assert.ok(t);
   const out = host.cli('task', 'move', t.id, 'doing'); assert.doesNotMatch(out, /ERR/, out);
   assert.equal(tasksOf(hub).find((x) => x.id === t.id).status, 'doing');
+});
+
+// A review branch committed on the host reaches the hub's repo as a local branch, so the hub's Merge tab merges it.
+test("a host's review branch is fetched into the hub's repo and merges there; nothing is pushed", async () => {
+  const { hub, host } = rooms;
+  const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const git = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { stdio: 'pipe', env }).toString().trim();
+  const hr = path.join(hub.d, 'r'), cr = path.join(host.d, 'r');
+  fs.mkdirSync(hr); git(hr, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(hr, 'a'), 'one'); git(hr, 'add', 'a'); git(hr, 'commit', '-qm', 'one');
+  execFileSync('git', ['clone', '-q', hr, cr], { env });
+  const g = (await hub.page.post('/api/goals', { op: 'add', title: 'Gated repo goal', tier: 'now', repos: ['~/r'] })).body;
+  assert.ok(g.id, JSON.stringify(g));
+  assert.doesNotMatch(host.cli('task', 'add', 'Review from the host', g.id), /ERR/);
+  const t = tasksOf(hub).find((x) => x.title === 'Review from the host'); assert.ok(t);
+  const br = `${t.id}-x`;
+  git(cr, 'checkout', '-qb', br); fs.writeFileSync(path.join(cr, 'b'), 'two'); git(cr, 'add', 'b'); git(cr, 'commit', '-qm', 'two');
+  const tip = git(cr, 'rev-parse', 'HEAD');
+
+  const out = await host.cliAsync('task', 'move', t.id, 'review', br, 'ran it: works', '--ask', 'Merge the host change that adds file b, made on the other Mac for this test');
+  assert.doesNotMatch(out, /ERR/, out);
+  const after = tasksOf(hub).find((x) => x.id === t.id);
+  assert.equal(after.status, 'review'); assert.equal(after.host, 'host');
+  assert.equal(git(hr, 'rev-parse', `refs/heads/${br}`), tip, "the branch sits in the hub's repo");
+  assert.equal(git(hr, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main', "the hub's checkout is untouched");
+  const row = (await hub.page.get('/api/merges')).body.find((m) => m.id === t.id);
+  assert.ok(row, 'on the Merge tab');
+  assert.match(JSON.stringify((await hub.page.get(`/api/merges/${t.id}/diff`)).body), /two/, 'its diff shows the host commit');
+  const m = await hub.page.post('/api/merges', { op: 'merge', id: t.id });
+  assert.equal(m.status, 200, JSON.stringify(m.body));
+  assert.equal(git(hr, 'merge-base', '--is-ancestor', tip, 'main') || 'ok', 'ok', 'merged into the hub main');
+  assert.equal(git(cr, 'remote'), 'origin', 'the host has no new remote');
+  assert.equal(git(hr, 'remote'), '', 'the hub reaches no remote');
+
+  // Only the hub's device may ask the host for a bundle.
+  const ask = (ip) => request(`${host.base}/api/machine/bundle`, { method: 'POST', headers: { 'content-type': 'application/json', ...(ip && { 'x-forwarded-for': ip }) }, body: JSON.stringify({ repo: '~/r', branch: br }) });
+  assert.notEqual((await ask()).status, 200, 'this Mac without the hub is refused');
+  assert.equal((await ask('100.64.0.2')).status, 403, 'a phone is not the hub');
 });
 
 // The hub's page reads bo's reply, stops bo's turn on the host, sends it a picture and clears its chat there.

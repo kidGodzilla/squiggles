@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createMachines, callerAddr, parseWhois, CODE_PREFIX } from '../machines.mjs';
+import { BUNDLE_MAX } from '../branches.mjs';
 
 function rig({ tags = [], whoisFails = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'machines-'));
@@ -100,4 +101,23 @@ test("a host's mirrored chat: the owner's own 1:1 crosses with its stamp; privat
   const r = hub.report('mac', [{ id: 'bo', status: 'idle' }], () => false, '', { bo: evs });
   assert.deepEqual(r.added.map(([, e]) => e.text), ['open', 'owner 1:1']);
   assert.deepEqual(hub.eventsOf('bo').find((e) => e.ts === 2).priv, ['person:owner'], 'the stamp stays, so the hub hides it from other people');
+});
+
+test("the hub reads at most BUNDLE_MAX of a host's bundle, even without a length", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'machines-'));
+  try {
+    let sent = 0, lie = false;
+    const chunk = new Uint8Array(1 << 20);
+    const fetchFn = async () => new Response(new ReadableStream({ pull(c) { sent += chunk.length; c.enqueue(chunk); } }), { headers: { 'content-type': 'application/octet-stream', 'x-tip': 'a'.repeat(40), ...(lie && { 'content-length': String(BUNDLE_MAX + 1) }) } });
+    const hub = createMachines({ hubFile: path.join(dir, 'machines.json'), hostFile: path.join(dir, 'h.json'), fetchFn, whois: async () => ({ tags: [], host: 'laptop', dns: 'laptop.tail1.ts.net' }) });
+    const host = createMachines({ hubFile: path.join(dir, 'u.json'), hostFile: path.join(dir, 'hub.json'), fetchFn: async (url, o) => { const r = await hub.redeem(o.headers.authorization, JSON.parse(o.body), { ip: '100.64.0.9' }); return { ok: !r.error, status: r.code || 200, json: async () => r }; } });
+    await host.join(hub.code('studio', 'https://studio.tail1.ts.net').code, 'laptop');
+    hub.report('laptop', [], () => false, 'https://laptop.tail1.ts.net');
+    const r = await hub.bundleFrom('laptop', { repo: '~/r', branch: 't1-x', have: [] });
+    assert.equal(r.status, 413); assert.match(r.error, /over 200 MB/); assert.equal(r.bundle, undefined);
+    assert.ok(sent <= BUNDLE_MAX + 4 * chunk.length, `stopped reading near the cap (read ${sent >> 20} MB)`);
+    lie = true; sent = 0;
+    assert.equal((await hub.bundleFrom('laptop', { repo: '~/r', branch: 't1-x', have: [] })).status, 413);
+    assert.ok(sent < 8 * chunk.length, 'a declared length over the cap is refused before reading');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
