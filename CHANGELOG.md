@@ -132,6 +132,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - Review lists watches waiting for approval, with the command, folder, schedule and reason, plus Approve and Drop. They count on the Review tab, in a chat's waiting line and in `needs`.
 
 ### Security
+- Voice's pinned packages move past known advisories (tar 8.1.8, semver 7.8.6); `npm audit` is clean, and a test keeps them from sliding back.
 - When an open turn messages a helper that already holds a private channel's words, the helper's reply and the rest of that turn now stay private to that channel. They used to show to the whole room.
 - A background helper that was told a private channel's words keeps them private when it finishes, even if a later open turn hears the finish.
 - A person's 1:1 with a squiggle is theirs: other people see only that a turn ran; squiggles still read it. Reports to the lead from it say only "from a 1:1; ask <name>". On a joined Mac, only the owner's own 1:1 reaches the hub, and only the owner reads it there.
