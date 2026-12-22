@@ -22,6 +22,16 @@ fs.writeFileSync(TS, `#!/bin/sh\ncase "$1 $3" in
 "whois 100.64.0.1") echo '{"Node":{"ComputedName":"air","Name":"air.tail.ts.net.","Addresses":["127.0.0.1/32"]}}';;
 "whois 100.64.0.2") echo '{"Node":{"ComputedName":"phone","Name":"phone.tail.ts.net.","Addresses":["100.64.0.2/32"]}}';;
 whois*) echo '{"Node":{"ComputedName":"srv","Tags":["tag:server"]}}';; *) echo '{}';; esac\n`, { mode: 0o755 });
+// A stand-in claude on the rooms' PATH: a turn starts and ends at once, so a wake or message runs without a model.
+// A prompt saying REPLY gets one line back; one saying SLOW runs a minute, until stopped.
+const BIN = path.join(tmp, 'bin'); fs.mkdirSync(BIN); fs.writeFileSync(path.join(BIN, 'claude'), `#!/bin/sh
+read -r line
+case "$line" in
+*SLOW*) exec sleep 60;;
+*REPLY*) echo '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"Bo answers from the host"}]}}';;
+esac
+exit 0
+`, { mode: 0o755 });
 
 const rooms = {};
 const PAGE = { 'user-agent': 'Mozilla/5.0', 'sec-fetch-site': 'same-origin' };
@@ -41,11 +51,11 @@ function page(base) {
   });
   return { get: (u) => call('GET', u), post: (u, b, extra) => call('POST', u, b, extra) };
 }
-async function room(name) {
+async function room(name, self = '') {
   const d = path.join(tmp, name); fs.mkdirSync(d);
   fs.writeFileSync(path.join(d, 'room.json'), JSON.stringify({ peerName: name }));
   const port0 = await freePort(), base = `http://127.0.0.1:${port0}`;
-  const b = await boot(d, { port: port0 }, { PEER_SELF_URL: base, SQUIGGLES_TAILSCALE: TS, SQUIGGLES_PUSH_MS: '300' });
+  const b = await boot(d, { port: port0 }, { PATH: `${BIN}:${process.env.PATH}`, PEER_SELF_URL: self || base, SQUIGGLES_TAILSCALE: TS, SQUIGGLES_PUSH_MS: '300' });
   assert.ok(b.up, `${name} did not start: ${b.out}`);
   const r = { d, base, b, cli: (...a) => { try { return execFileSync(process.execPath, [path.join(REPO, 'bin', 'agents.mjs'), ...a], { env: { PATH: process.env.PATH, HOME: d, SQUIGGLES_HOME: d }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return `ERR ${e.stderr}${e.stdout}`; } } };
   r.page = page(base);
@@ -55,8 +65,19 @@ async function room(name) {
   return (rooms[name] = r);
 }
 
-before(async () => { await room('hub'); await room('host'); await room('other'); });
+// The host's room as the hub reaches it: tailscale serve on loopback, naming the hub's device as the caller.
+// Hub and host share this Mac, so without it the hub's calls would look like this Mac's own.
+let serve;
+before(async () => {
+  serve = http.createServer((q, s) => {
+    const t = new URL(rooms.host.base), f = http.request({ host: t.hostname, port: t.port, path: q.url, method: q.method, agent: false, headers: { ...q.headers, host: t.host, 'x-forwarded-for': '100.64.0.1' } }, (x) => { s.writeHead(x.statusCode, x.headers); x.pipe(s); });
+    f.on('error', () => { s.writeHead(502); s.end(); }); q.pipe(f);
+  });
+  const sp = await freePort(); await new Promise((ok) => serve.listen(sp, '127.0.0.1', ok));
+  await room('hub'); await room('host', `http://127.0.0.1:${sp}`); await room('other');
+});
 after(async () => {
+  serve?.close();
   for (const r of Object.values(rooms)) await r.b.halt();
   fs.rmSync(tmp, { recursive: true, force: true });
 });
@@ -114,6 +135,9 @@ test('a joined host refuses wakes, messages and asks from any tailnet device but
   for (const from of ['100.64.0.1', undefined]) {
     const r = await post(host.base, '/api/asks', from, { op: 'nope' }); assert.ok(![401, 403].includes(r.status), `asks from ${from || 'this Mac'}: ${r.status} ${r.text}`);
   }
+  // Stop on this Mac stays the owner's or the lead's; the hub's stop was gated on the hub.
+  assert.match((await post(host.base, '/api/squiggles/bo/stop', undefined)).text, /Unlock with the room passcode/, 'stop from this Mac needs the owner');
+  assert.equal((await post(host.base, '/api/squiggles/bo/stop', '100.64.0.1')).status, 200, "the hub's stop is taken");
   // Not joined: the gate is off and the usual lock applies (a tailnet caller without a session is locked out, not 403'd).
   addSquiggle(other, 'bo', 'Bo');
   assert.equal((await post(other.base, '/api/squiggles/bo/stop', '100.64.0.1')).status, 401);
@@ -144,6 +168,67 @@ test("a host's squiggle shows in the hub's list with its host, and its channel p
   const msgs = (await hub.page.get(`/api/chat/read?ch=${encodeURIComponent(ch.body.ch)}`)).body.messages;
   const m = msgs.find((x) => x.text === 'Hello from the host');
   assert.ok(m, JSON.stringify(msgs)); assert.equal(m.from.id, 'bo');
+  // The host's next report replaces the hand-made one (which said nothing of where to reach it).
+  let back = false;
+  for (const end = Date.now() + 5000; !back && Date.now() < end; await sleep(200)) back = (await hub.page.get('/api/squiggles')).body.find((s) => s.id === 'bo')?.status === 'idle';
+  assert.ok(back, "the host's own report is back");
+});
+
+// The hub's wake and message for bo run on the host; bo's task move lands on the hub's board.
+test("the hub wakes and messages a host's squiggle there, and its task move lands on the hub's board", async () => {
+  const { hub, host } = rooms;
+  const events = async () => (await host.page.get('/api/squiggles/bo/events?n=50')).body;
+  const w = await hub.page.post('/api/squiggles/bo/wake', { why: 'from the hub' });
+  assert.equal(w.status, 200, JSON.stringify(w.body));
+  const s = await hub.page.post('/api/squiggles/bo/send', { text: 'Hello Bo, from the hub' });
+  assert.equal(s.status, 200, JSON.stringify(s.body));
+  let ev = [];
+  for (const end = Date.now() + 10000; Date.now() < end; await sleep(200)) { ev = await events(); if (ev.some((e) => e.k === 'user' && e.text === 'Hello Bo, from the hub')) break; }
+  assert.ok(ev.some((e) => e.k === 'user' && e.text === 'Hello Bo, from the hub'), `message ran on the host: ${JSON.stringify(ev.slice(-5))}`);
+  assert.ok(!fs.existsSync(path.join(hub.d, 'squiggles', 'bo')), 'nothing of bo on the hub');
+  assert.equal((await hub.page.post('/api/squiggles/bo/send', { text: 'x', pins: [{ n: 1, x: 0.5, y: 0.5 }] })).status, 400, "pins point at the hub's screen, not the host's");
+  // The hub's device names who sent it there; it can't speak as one of the host's own squiggles.
+  const post = (b) => request(`${host.base}/api/squiggles/bo/send`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '100.64.0.1' }, body: JSON.stringify(b) });
+  assert.equal((await post({ text: 'From Ada on the hub', via: { from: 'ada', name: 'Ada', hub: 'hub' } })).status, 200);
+  for (const end = Date.now() + 5000; Date.now() < end; await sleep(200)) { ev = await events(); if (ev.some((e) => e.text === 'From Ada on the hub')) break; }
+  assert.equal(ev.find((e) => e.text === 'From Ada on the hub')?.from, 'ada');
+  const spoof = await post({ text: 'x', via: { from: 'bo' } }); assert.equal(spoof.status, 403, spoof.text);
+  // bo's task move, from the host's CLI, lands on the hub's board.
+  const t = tasksOf(hub).find((x) => x.title === 'Filed on the host'); assert.ok(t);
+  const out = host.cli('task', 'move', t.id, 'doing'); assert.doesNotMatch(out, /ERR/, out);
+  assert.equal(tasksOf(hub).find((x) => x.id === t.id).status, 'doing');
+});
+
+// The hub's page reads bo's reply, stops bo's turn on the host, sends it a picture and clears its chat there.
+test("the hub reads a host squiggle's reply and stops its turn there", async () => {
+  const { hub, host } = rooms;
+  const until = async (f, ms = 10000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) { const v = await f(); if (v) return v; } return null; };
+  assert.equal((await hub.page.post('/api/squiggles/bo/send', { text: 'REPLY please' })).status, 200);
+  const read = await until(async () => { const r = await hub.page.get('/api/chat/read?ch=dm:bo'); return JSON.stringify(r.body).includes('Bo answers from the host') && r; });
+  assert.ok(read, "the reply shows in the hub's chat");
+  const ev = (await hub.page.get('/api/squiggles/bo/events?n=50')).body;
+  assert.ok(Array.isArray(ev) && ev.some((e) => e.k === 'say' && e.text === 'Bo answers from the host'), `the hub's Room has bo's history: ${JSON.stringify(ev).slice(0, 300)}`);
+  const status = async (r) => (await r.page.get('/api/squiggles')).body.find((x) => x.id === 'bo')?.status;
+  await until(async () => (await status(host)) !== 'working');
+  assert.equal((await hub.page.post('/api/squiggles/bo/send', { text: 'SLOW turn' })).status, 200);
+  assert.ok(await until(async () => (await status(host)) === 'working'), 'bo is mid-turn on the host');
+  const s = await hub.page.post('/api/squiggles/bo/stop', {}); assert.equal(s.status, 200, JSON.stringify(s.body));
+  assert.ok(await until(async () => (await status(host)) !== 'working', 5000), "the hub's stop ended the turn");
+  assert.ok(await until(async () => (await status(hub)) !== 'working', 5000), 'the hub sees it stopped');
+  const no = await request(`${hub.base}/api/squiggles/bo/stop`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.notEqual(no.status, 200, 'a caller with no page and no squiggle cannot stop bo');
+  // A picture reaches bo under the hub's file name, so both Macs show it; the hub's clear empties bo's chat there.
+  assert.equal((await hub.page.post('/api/squiggles/bo/send', { text: 'A picture', images: ['data:image/png;base64,iVBORw0KGgo='] })).status, 200);
+  const hostEv = async () => (await host.page.get('/api/squiggles/bo/events?n=50')).body;
+  const pic = await until(async () => (await hostEv()).find((e) => e.k === 'user' && e.text === 'A picture'));
+  assert.ok(pic?.imgs?.length === 1, `the picture reached bo: ${JSON.stringify(pic)}`);
+  const f = pic.imgs[0].replace('/files/', '');
+  assert.ok(fs.existsSync(path.join(host.d, 'files', f)) && fs.existsSync(path.join(hub.d, 'files', f)), `${f} on both Macs`);
+  const noClear = await request(`${hub.base}/api/squiggles/bo/clear`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.notEqual(noClear.status, 200, 'a caller with no page cannot clear bo');
+  const c = await hub.page.post('/api/squiggles/bo/clear', {}); assert.equal(c.status, 200, JSON.stringify(c.body));
+  assert.equal((await hostEv()).at(-1)?.k, 'cleared', "bo's chat on the host is cleared");
+  assert.ok(await until(async () => (await hub.page.get('/api/squiggles/bo/events?n=5')).body.at?.(-1)?.k === 'cleared', 5000), 'and the hub sees it');
 });
 
 test("a cancelled or expired code is refused; a removed machine is gone", async () => {

@@ -613,7 +613,6 @@ function wantOlder(id) {
 const evKey = (ev) => [ev.ts, ev.k, ev.tid || ev.text || ev.status || ''].join('|');
 async function loadHist(id, got, all = false) {
   let evs = null;
-  if (S.sq[id]?.host) { S.late[id] = []; evs = []; } // a joined Mac's squiggle keeps its history there
   for (let i = 0; i < 3 && !evs; i++) {
     if (i) await new Promise((r) => setTimeout(r, 1000));
     S.late[id] = []; // what arrives live while this is on its way
@@ -636,7 +635,6 @@ async function loadHist(id, got, all = false) {
 }
 // What a working squiggle is doing right now, for its tile: the last few steps, not the history.
 async function lastStep(id) {
-  if (S.sq[id]?.host) return;
   const evs = await api(`/squiggles/${id}/events?n=6&${asMe()}`).catch(() => null);
   if (!Array.isArray(evs) || S.term[id]?.length) return;
   for (const ev of evs) if (ev.k === 'tool') pushTool(id, ev); else if (ev.k === 'out') attachOut(id, ev);

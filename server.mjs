@@ -66,7 +66,7 @@ import { makeGuard, tailnetName } from './guard.mjs';
 import { makePasscode, publicVia } from './passcode.mjs';
 import { createTunnel, killStale, MIN_CODE } from './tunnel.mjs';
 import { createPeers, fence, checkName } from './peers.mjs';
-import { createMachines, callerAddr, parseWhois, hubRoute, forwardedSquiggle, hostOnly } from './machines.mjs';
+import { createMachines, callerAddr, parseWhois, hubRoute, forwardedSquiggle, hostOnly, MIRROR_KEEP, EVENT_MAX } from './machines.mjs';
 import { callerChain, browserCaller } from './caller.mjs';
 import * as codexHook from './codex/guard.mjs';
 import { withHook as claudeFence } from './claude/guard.mjs';
@@ -206,6 +206,7 @@ function emit(id, ev, stored) {
   fs.appendFileSync(path.join(RUNS, `${id}.jsonl`), JSON.stringify(stored ? { ts: ev.ts, ...stored } : ev) + '\n');
   const line = (e) => `data: ${JSON.stringify({ id, ev: e })}\n\n`, all = ev.priv ? '' : line(ev);
   for (const res of clients) { const e = all || shownTo(id, ev, res.who); if (e) res.write(all || line(e)); }
+  if (ev.k !== 'screen' && !ev.priv) pushState(true); // joined to a hub: it mirrors this chat (private-channel lines stay here)
 }
 // Push to GitHub: the fence refuses git push, so squiggles push through here (push.mjs). Every attempt: runs/pushes.jsonl.
 const pusher = createPush({ data: DATA, log: jsonlLog(path.join(RUNS, 'pushes.jsonl')), goals: () => board.goals() });
@@ -731,7 +732,7 @@ function cursorTurn(s, prompt) {
 }
 // from 'owner' means a person on the page; human says which one (humans.json), and the squiggle reads 'From <name>: '.
 // ch: the Chat channel a post came from ('team', 'goal:<id>', ...), kept on the shown line so the channel can read it back.
-function send(id, text, from = 'owner', { replay = false, human, images = [], asker, slot = false, ch, context = '', priv = [], relay = '', late = false } = {}) {
+function send(id, text, from = 'owner', { replay = false, human, images = [], asker, slot = false, ch, context = '', priv = [], relay = '', late = false, via = '' } = {}) {
   const s = loadSquiggle(id);
   if (!s) throw new Error(`no squiggle ${id}`);
   const r = R(id);
@@ -776,7 +777,7 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
     }
   }
   const who = from === 'owner' && (humans.all().find((h) => h.id === (human || 'owner')) || { id: human, name: human });
-  const leadId = listSquiggles().find((x) => x.lead)?.id, peer = from === 'terminal' ? 'a terminal or detached process' : loadSquiggle(from)?.name;
+  const leadId = listSquiggles().find((x) => x.lead)?.id, peer = from === 'terminal' ? 'a terminal or detached process' : via || loadSquiggle(from)?.name; // via: a hub's squiggle, by name
   // context: what the squiggle reads beside the message, not shown in its chat (a channel's last lines).
   let content = labelled(text, { from, who: who?.name, leadId, name: peer }) + context + (images.length ? `\n\n(Attached: ${images.map((f) => path.join(FILES, f)).join(', ')})` : '');
   const shown = { ...said, ...(who && { human: who.id }) };
@@ -1713,6 +1714,8 @@ const parseLines = (text) => text.split('\n').filter(Boolean).flatMap((l) => { t
 const masked = new WeakMap();
 const shown = (e) => { if (!e || typeof e !== 'object') return e; let m = masked.get(e); if (!m) { m = maskEvent(e); masked.set(e, m); } return m; };
 function tailEvents(id, n = 400) {
+  let m = null; try { m = machines.eventsOf(id); } catch {} // a joined Mac's squiggle: what it sent the hub
+  if (m) return m.slice(-n).map(shown);
   const lines = n > TAIL_KEEP ? parseLines(readText(path.join(RUNS, `${id}.jsonl`))) : tailParsed(id);
   return lines.slice(-n).map((e) => (e.k === 'screen' && e.gone && liveScreen.get(id)?.ts === e.ts ? { ...liveScreen.get(id), ...(e.priv && { priv: e.priv }) } : e)).map(shown);
 }
@@ -1846,19 +1849,47 @@ async function machineState(req, res) {
   const via = publicVia(req); if (via) return json(res, { error: `not over ${via}` }, 403);
   const m = machines.who(req.headers.authorization); if (m.error) return json(res, { error: m.error }, m.code);
   const b = await body(req, res, 256 * 1024); if (res.headersSent) return;
-  const r = machines.report(m.machine, b.squiggles, (id) => !!loadSquiggle(id));
+  const r = machines.report(m.machine, maskEvent(b.squiggles), (id) => !!loadSquiggle(id), b.url, maskEvent(b.events));
   if (r.error) return json(res, { error: r.error }, 400);
+  for (const [id, ev] of r.added) broadcast(id, ev); // its chat, mirrored
   for (const x of r.changed) broadcast(x.id, { ts: Date.now(), k: 'state', status: x.status || 'idle', note: x.note || '' });
   if (r.gone.length) broadcast('*room', { k: 'room', action: 'squiggles' });
-  return json(res, { ok: true, took: r.changed.length });
+  return json(res, { ok: true, took: r.changed.length, have: r.have });
+}
+// Who sent a wake or message the hub passed on: the owner (or a person), a terminal there, or one of its squiggles,
+// labelled with its name and the hub's. Never one of ours: the hub can't speak as this Mac's squiggles.
+function viaHub(v = {}) {
+  const from = String(v.from || ''), human = forwardedSquiggle(v.human) || undefined;
+  if (from === 'owner') return { from, human };
+  if (from === 'terminal' || !from) return { from: 'terminal' };
+  if (!forwardedSquiggle(from)) return { error: 'bad via' };
+  if (loadSquiggle(from)) return { error: `${from} lives on this Mac` };
+  const clip = (x) => String(x || '').replace(/[^\w .'-]/g, '').slice(0, 40);
+  return { from, via: `${clip(v.name) || from} (on ${clip(v.hub) || 'the hub'})` };
 }
 // Joined to a hub: tell it our squiggles' status every 15 s, and soon after any change.
 let pushTimer = null;
 function pushState(soon) {
   try { if (!machines.hub()) return; } catch { return; } // setStatus can run before machines exists
   if (soon) { if (!pushTimer) pushTimer = setTimeout(() => { pushTimer = null; pushState(); }, 500); return; }
-  machines.pushState(listSquiggles().map((s) => view(s))).catch(() => {});
+  const list = listSquiggles(), have = hubHave, events = {}; let room = EVENTS_PUSH_MAX;
+  for (const s of list) { // what the hub lacks of each squiggle's events, newest kept within the budget
+    if (!(s.id in have)) continue;
+    const evs = tailEvents(s.id, MIRROR_KEEP).filter((e) => !e.priv && e.ts >= have[s.id] && e.k !== 'screen' && JSON.stringify(e).length <= EVENT_MAX);
+    if (!evs.some((e) => e.ts > have[s.id])) continue;
+    const keep = []; for (let i = evs.length - 1; i >= 0; i--) { const n = JSON.stringify(evs[i]).length; if (n > room) break; room -= n; keep.unshift(evs[i]); }
+    if (keep.length) events[s.id] = keep;
+  }
+  peerSelf().then((me) => machines.pushState(list.map((s) => view(s)), me.url, Object.keys(events).length ? events : null)).then((r) => {
+    const h = r?.body?.have; if (!h || typeof h !== 'object') return;
+    hubHave = h;
+    // First word from the hub: send what it lacks now, not in 15 s.
+    if (list.some((s) => s.id in h && !(s.id in have) && (tailEvents(s.id, 1)[0]?.ts || 0) > h[s.id])) pushState(true);
+  }).catch(() => {});
 }
+// Each of our squiggles' newest event the hub holds, from its last answer. Unknown until it answers.
+let hubHave = {};
+const EVENTS_PUSH_MAX = 150 * 1024;
 setInterval(() => pushState(), Number(process.env.SQUIGGLES_PUSH_MS) || 15000).unref(); // tests only shorten it
 // The page's list keeps only the two charter lines its cards show; the whole charter comes when the sheet or a Team search asks.
 const leanSquiggle = (s) => ({ ...s, cut: true, charter: String(s.charter || '').split('\n').filter((l) => /What you (care about|guard):/i.test(l)).join('\n') });
@@ -2440,6 +2471,28 @@ const server = http.createServer(async (req, res) => {
     }
     if (p[0] === 'api' && p[1] === 'squiggles' && p[2]) {
       const id = p[2], s = loadSquiggle(id);
+      // A squiggle on a joined Mac: its history is what it sent here; a wake, message, stop or clear goes there, saying who sent it.
+      if (!s && p[3] === 'events' && req.method === 'GET' && machines.hostOf(id)) {
+        const c = await callerSquiggle(req), no = peerRefusal({ owner: id, closed: machines.remote().find((x) => x.id === id)?.private === true, caller: c, lead: !!(c && loadSquiggle(c)?.lead) });
+        if (no) return json(res, { error: no.error }, no.status);
+        return json(res, eventsFor(id, Number(url.searchParams.get('n') || 400), await viewer(req, url.searchParams.get('human'), c)));
+      }
+      if (!s && req.method === 'POST' && ['send', 'wake', 'stop', 'clear'].includes(p[3]) && machines.hostOf(id)) {
+        const b = await body(req, res); if (res.headersSent) return;
+        if (p[3] === 'stop' || p[3] === 'clear') { // this Mac's own gate first; the host takes the hub's word
+          const c = await callerSquiggle(req), no = squiggleRefusal({ id, action: p[3], caller: c, lead: !!(c && loadSquiggle(c)?.lead), page: await pass.page(req), passcode: !!roomCfg().passcode?.hash });
+          if (no) return json(res, { error: no.error, ...(no.unlock && { unlock: true }) }, no.status);
+          const r = await machines.toHost(id, p[3], {}); return json(res, r.body, r.status);
+        }
+        if (b.pins?.length) return json(res, { error: "pins point at this Mac's shared screen, not the other Mac's: send the picture" }, 400);
+        // Pictures: saved here too, under the name the host is asked to use, so this chat shows them.
+        const images = (b.images || []).slice(0, 8); let names;
+        try { names = images.map((x) => saveImage(x)); } catch (e) { return json(res, { error: e.message }, 400); }
+        const w = await whoSent(req, b.human), cs = w.from !== 'owner' && w.from !== 'terminal' && loadSquiggle(w.from);
+        const via = { from: w.from, ...(w.human && { human: w.human }), ...(cs && { name: cs.name || w.from }), hub: (await peerSelf()).name };
+        const r = await machines.toHost(id, p[3], p[3] === 'send' ? { text: String(b.text || ''), via, ...(images.length && { images, names }) } : { why: String(b.why || 'asked'), via });
+        return json(res, r.body, r.status);
+      }
       if (!s) return json(res, { error: 'no such squiggle' }, 404);
       if ((p[3] === 'frame' || p[3] === 'live') && req.method === 'GET') { // a live window's newest frame, and whether it moved
         const c = await callerSquiggle(req), cs = c && loadSquiggle(c);
@@ -2453,7 +2506,7 @@ const server = http.createServer(async (req, res) => {
       if (p[3] === 'media' && req.method === 'GET') return serveMedia(req, res, liveScreen.get(id)?.kind === 'video' ? mediaFile.get(id) : null);
       if (!['events', 'journal'].includes(p[3]) && req.method !== 'POST') return json(res, { error: 'POST only' }, 405);
       const b = req.method === 'POST' ? await body(req, res) : {};
-      if (['stop', 'clear', 'remove'].includes(p[3])) {
+      if (['stop', 'clear', 'remove'].includes(p[3]) && !(req.fromHub && p[3] !== 'remove')) { // a stop or clear the hub passed on was gated there
         const c = await callerSquiggle(req);
         const no = squiggleRefusal({ id, action: p[3], caller: c, lead: !!(c && loadSquiggle(c)?.lead), page: await pass.page(req), passcode: !!roomCfg().passcode?.hash });
         if (no) return json(res, { error: no.error, ...(no.unlock && { unlock: true }) }, no.status);
@@ -2465,18 +2518,20 @@ const server = http.createServer(async (req, res) => {
           return json(res, p[3] === 'events' ? eventsFor(id, Number(url.searchParams.get('n') || 400), await viewer(req, url.searchParams.get('human'), c)) : readText(path.join(sqDir(id), 'journal.md')));
         }
         case 'send': {
-          const w = await whoSent(req, b.human); let text = b.text || '', images = (b.images || []).slice(0, 8);
+          const w = req.fromHub ? viaHub(b.via) : await whoSent(req, b.human); let text = b.text || '', images = (b.images || []).slice(0, 8);
+          if (w.error) return json(res, { error: w.error }, 403);
           // Pins point at the picture on this squiggle's shared screen: the line and that picture go with the message.
           if (b.pins?.length) {
             const sc = liveScreen.get(id); if (sc?.kind !== 'image') return json(res, { error: 'pins need a picture on the shared screen' }, 400);
             let line; try { line = pinsLine(b.pins, sc.title); } catch (e) { return json(res, { error: e.message }, 400); }
             text = text.trim() ? `${text}\n${line}` : line; images = [sc.live ? `data:image/png;base64,${liveFeeds.get(id)?.png()?.toString('base64') || ''}` : sc.url, ...images].slice(0, 8); // the frame that was pinned
           }
-          send(id, text, w.from, { human: w.human, images: images.map(saveImage) });
+          const names = req.fromHub && Array.isArray(b.names) ? b.names : [];
+          send(id, text, w.from, { human: w.human, images: images.map((x, i) => saveImage(x, names[i])), via: w.via });
           if (w.from === 'owner' && chatLists.touch(w.human || 'owner', s.lead ? 'lead' : `dm:${id}`).changed) chatListsChanged(); // a 1:1 message opens the DM in Chat
           relayMentions(id, b.text || '', w.from, w.human); return json(res, 'ok');
         }
-        case 'wake': { const w = await whoSent(req); return json(res, wake(id, b.why || 'asked', askerOf(w.from, w.human, id))); }
+        case 'wake': { const w = req.fromHub ? viaHub(b.via) : await whoSent(req); if (w.error) return json(res, { error: w.error }, 403); return json(res, wake(id, b.why || 'asked', askerOf(w.from, w.human, id))); }
         case 'stop': stop(id); return json(res, 'ok');
         case 'clear': return json(res, clearChat(id));
         case 'screen': {

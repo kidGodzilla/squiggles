@@ -47,7 +47,7 @@ export function parseWhois(out) {
 // The board and chat calls a joined host sends to its hub, and the only routes where the hub takes a machine key.
 export const hubRoute = (method, p) => (method === 'GET' && p === '/api/board') || (method === 'POST' && (p === '/api/tasks' || p === '/api/goals')) || p.startsWith('/api/chat/');
 // What only this Mac or its hub may do on a joined host: wake, message or stop a squiggle, file or run an ask.
-export const hostOnly = (method, p) => method === 'POST' && (p === '/api/asks' || /^\/api\/squiggles\/[^/]+\/(send|wake|stop)$/.test(p));
+export const hostOnly = (method, p) => method === 'POST' && (p === '/api/asks' || /^\/api\/squiggles\/[^/]+\/(send|wake|stop|clear)$/.test(p));
 // The squiggle a host says is calling: a plain id or nothing.
 export const forwardedSquiggle = (h) => { const s = String(h || ''); return !s ? '' : /^[a-z0-9][a-z0-9-]{0,39}$/.test(s) ? s : null; };
 
@@ -92,14 +92,16 @@ export function createMachines({ hubFile, hostFile, now = Date.now, fetchFn = gl
     if (pending.exp <= now()) { pending = null; return { error: 'code expired', code: 410 }; }
     let name; try { name = checkName(them.name); } catch (e) { return { error: e.message, code: 400 }; }
     if (caller.error) return { error: caller.error, code: 403 };
+    let dns = ''; // the host's tailnet name: the only place the hub sends its wakes
     if (!caller.local) {
       let w; try { w = await whois(caller.ip); } catch { return { error: "can't tell which device this is (tailscale whois failed)", code: 403 }; }
       if (w.tags.length) return { error: `tagged devices can't join (${w.tags.join(', ')})`, code: 403 };
+      dns = w.dns || '';
     }
     if (load().some((m) => m.name === name)) return { error: `${name} is already a machine here`, code: 409 };
     spent.push(pending.key); pending = null;
     const k = newKey();
-    write(hubFile, [...load(), { name, hash: hashOf(k), joined: iso() }]);
+    write(hubFile, [...load(), { name, hash: hashOf(k), joined: iso(), ...(dns ? { dns } : caller.local ? { local: true } : {}) }]);
     return { name, key: k };
   }
 
@@ -152,12 +154,38 @@ export function createMachines({ hubFile, hostFile, now = Date.now, fetchFn = gl
     return { status: r.status, body: out };
   }
   // Host -> hub status: this Mac's squiggles, safe fields only, so the hub's Room and Chat can show them.
-  const pushState = (squiggles) => forward('POST', '/api/machine/state', { squiggles: squiggles.map(safeState) });
+  // url: where the hub reaches this Mac's room, for wakes and messages. events: { id: [event] } the hub said it lacks.
+  const pushState = (squiggles, url = '', events = null) => forward('POST', '/api/machine/state', { squiggles: squiggles.map(safeState), ...(url && { url }), ...(events && { events }) });
 
   // ----- hub: what joined Macs last reported. Memory only; a report older than STATE_TTL is gone. -----
-  const reports = new Map(); // machine -> { at, squiggles }
-  // -> { changed: [squiggle] } | { error }. isOurs(id): a squiggle living on this hub, which a host can't claim.
-  function report(machine, list, isOurs = () => false) {
+  const reports = new Map(); // machine -> { at, squiggles, url }
+  // A host squiggle's recent events, as its host pushed them: the hub's chat and Room read these. Memory only.
+  // Private-channel events never cross: the host leaves them out and the hub drops any that come.
+  const mirror = new Map(); // id -> [event]
+  function takeEvents(id, evs) {
+    if (!mirror.has(id)) mirror.set(id, []);
+    if (!Array.isArray(evs)) return [];
+    const have = mirror.get(id) || [], last = have.at(-1)?.ts || 0, same = new Set(have.filter((e) => e.ts === last).map((e) => JSON.stringify(e)));
+    const add = [];
+    for (const e of evs.slice(-MIRROR_KEEP)) {
+      if (!e || typeof e !== 'object' || Array.isArray(e) || typeof e.ts !== 'number' || typeof e.k !== 'string' || e.k === 'screen' || e.priv || e.ts < last) continue;
+      const j = JSON.stringify(e); if (j.length > EVENT_MAX || (e.ts === last && same.has(j))) continue;
+      add.push(e);
+    }
+    if (add.length) mirror.set(id, have.concat(add).slice(-MIRROR_KEEP));
+    return add;
+  }
+  const eventsOf = (id) => mirror.get(id) || null;
+  // The URL a host says it answers on, kept only if it's that host: its tailnet name from the join, or this Mac when it joined from here.
+  function hostUrl(machine, u) {
+    const m = load().find((x) => x.name === machine); if (!m || !u) return '';
+    let x; try { x = new URL(String(u)); } catch { return ''; }
+    if (!/^https?:$/.test(x.protocol) || x.username || x.password) return '';
+    const h = x.hostname.toLowerCase();
+    return (m.dns ? h === m.dns : m.local && ['127.0.0.1', 'localhost', '[::1]'].includes(h)) ? x.origin : '';
+  }
+  // -> { added, have, changed, gone } | { error }. isOurs(id): a squiggle living on this hub, which a host can't claim.
+  function report(machine, list, isOurs = () => false, url = '', events = null) {
     if (!Array.isArray(list) || list.length > 200) return { error: 'squiggles: a list of at most 200' };
     const taken = new Set([...reports].filter(([m]) => m !== machine).flatMap(([, r]) => r.squiggles.map((x) => x.id)));
     const out = [], seen = new Set();
@@ -166,19 +194,37 @@ export function createMachines({ hubFile, hostFile, now = Date.now, fetchFn = gl
       seen.add(id); out.push({ ...safeState(s0), id, host: machine });
     }
     const before = new Map((reports.get(machine)?.squiggles || []).map((x) => [x.id, x]));
-    reports.set(machine, { at: now(), squiggles: out });
-    return { changed: out.filter((x) => { const b = before.get(x.id); return !b || b.status !== x.status || b.note !== x.note; }), gone: [...before.keys()].filter((id) => !seen.has(id)) };
+    reports.set(machine, { at: now(), squiggles: out, url: hostUrl(machine, url) });
+    for (const id of before.keys()) if (!seen.has(id)) mirror.delete(id);
+    const added = [], have = {};
+    for (const x of out) {
+      for (const e of takeEvents(x.id, events && typeof events === 'object' ? events[x.id] : null)) added.push([x.id, e]);
+      have[x.id] = mirror.get(x.id)?.at(-1)?.ts || 0;
+    }
+    return { added, have, changed: out.filter((x) => { const b = before.get(x.id); return !b || b.status !== x.status || b.note !== x.note; }), gone: [...before.keys()].filter((id) => !seen.has(id)) };
   }
   // Every live host squiggle, each with its host's name. A removed Mac's report goes with it.
   function remote() {
     const live = new Set(list().map((m) => m.name)), t = now();
-    for (const [m, r] of reports) if (!live.has(m) || t - r.at > STATE_TTL) reports.delete(m);
+    for (const [m, r] of reports) if (!live.has(m) || t - r.at > STATE_TTL) { for (const x of r.squiggles) mirror.delete(x.id); reports.delete(m); }
     return [...reports.values()].flatMap((r) => r.squiggles);
   }
   const hostOf = (id) => remote().find((x) => x.id === id)?.host || '';
-  return { list, invited, code, cancel, remove, who, redeem, hub, hubKey, leave, join, forward, fromHub, pushState, report, remote, hostOf };
+  // Hub -> host: wake, message, stop or clear a squiggle living on a joined Mac. The host lets it in by the hub's tailnet
+  // identity (fromHub); b.via names who sent it here. -> { status, body }
+  async function toHost(id, action, b) {
+    const m = hostOf(id), url = m && reports.get(m)?.url;
+    if (!m) return { status: 404, body: { error: 'no such squiggle' } };
+    if (!url) return { status: 503, body: { error: `${m} hasn't said where to reach it: turn on Share the room there` } };
+    const r = await fetchFn(`${url}/api/squiggles/${id}/${action}`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(b.images ? 120000 : 15000), headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })
+      .catch((e) => ({ err: `Can't reach ${m}: ${e.cause?.code || e.message}` }));
+    if (r.err) return { status: 502, body: { error: r.err } };
+    return { status: r.status, body: await r.json().catch(() => ({ error: `${m} sent no JSON (${r.status})` })) };
+  }
+  return { list, invited, code, cancel, remove, who, redeem, hub, hubKey, leave, join, forward, fromHub, pushState, report, remote, hostOf, toHost, eventsOf };
 }
 export const STATE_TTL = 2 * 60 * 1000;
+export const MIRROR_KEEP = 400, EVENT_MAX = 16 * 1024; // a host squiggle's events the hub keeps, and the biggest one it takes
 // What a host may tell the hub about one squiggle: no session, cwd, charter or costs.
 const STATE_KEYS = { name: 40, role: 120, status: 20, note: 2000, model: 60, look: 40, lookSeed: 40, lastWake: 40, lastEnd: 40 };
 export function safeState(s = {}) {
