@@ -48,6 +48,8 @@ process.stdin.on('data', (d) => {
     };
     const go = path.join(home, 'go-' + id);
     const held = () => { try { fs.unlinkSync(go); reply(); } catch { setTimeout(held, 50); } };
+    // 'early' says something at once, before the held reply, so a test can tell the start of a turn from its end.
+    if (l.includes('early')) out({ type: 'assistant', message: { id: 'e' + k, content: [{ type: 'text', text: 'Started on ' + heard }], usage: {} } });
     if (l.includes('slow')) held(); else reply();
   }
 });
@@ -228,4 +230,18 @@ test("a person's message to a squiggle busy with an open turn is read at once, a
   await until(async () => (await history('bob', 'ann')).includes('did secret-ajoin'), () => log.slice(-800)); await settled('bob');
   assert.doesNotMatch(await history('bob', 'owner'), /secret-ajoin/, "the owner doesn't read Ann's words or their answer");
   assert.doesNotMatch(await team('owner'), /secret-ajoin/);
+});
+
+test("after Ann joins an open turn, the owner still reads what that turn said before she came, and nothing after", async () => {
+  await settled('bob');
+  await api('/api/squiggles/bob/send', { text: 'slow early open-wakeb', from: 'harness' }); await until(() => inbox('bob').includes('open-wakeb'), 'the open turn');
+  await until(async () => (await history('bob', 'owner')).includes('Started on open-wakeb'), 'the owner reads the start of the open turn');
+  await say('bob', 'secret-bjoin', 'ann');
+  await until(() => inbox('bob').includes('secret-bjoin'), 'read while the turn runs');
+  go('bob');
+  await until(async () => (await history('bob', 'ann')).includes('did secret-bjoin'), () => log.slice(-800)); await settled('bob');
+  const j = await history('bob', 'owner');
+  assert.match(j, /Started on open-wakeb/, 'what the turn said before Ann joined stays readable');
+  assert.doesNotMatch(j, /secret-bjoin/, "Ann's words and their answer stay hers");
+  assert.doesNotMatch(await team('owner'), /secret-bjoin/);
 });
