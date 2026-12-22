@@ -32,11 +32,15 @@ export function createAudience(rooms) {
 
 // Which private channels a line of the claude CLI belongs to. A helper agent can outlive the turn that started it, so its lines
 // (parent_tool_use_id) keep that turn's channels, plus the running turn's. turn(): the running turn's channels.
+const ended = (ev) => ev.type === 'system' && (ev.subtype === 'task_notification' || (ev.subtype === 'task_updated' && /^(completed|failed|killed|stopped)$/.test(ev.patch?.status || '')));
 export function createHelpers(turn) {
   const by = new Map(); // tool use id -> channels
+  const run = new Map(); // background task id -> tool use id
   function of(ev) {
-    // A tool's result back in the turn holds what its helper knew.
-    const back = ev.type === 'user' ? list(ev.message?.content).flatMap((c) => (c.type === 'tool_result' ? list(by.get(c.tool_use_id)) : [])) : [];
+    // A tool's result back in the turn holds what its helper knew, and so does a background helper's end.
+    const back = ev.type === 'user' ? list(ev.message?.content).flatMap((c) => (c.type === 'tool_result' ? list(by.get(c.tool_use_id)) : []))
+      : ended(ev) ? list(by.get(ev.tool_use_id || run.get(ev.task_id))) : [];
+    if (ev.subtype === 'task_started' && ev.task_id && ev.tool_use_id) run.set(ev.task_id, ev.tool_use_id);
     const priv = union(turn(), by.get(ev.parent_tool_use_id || (ev.subtype === 'task_started' && ev.tool_use_id)), back);
     if (ev.type === 'assistant') for (const c of list(ev.message?.content)) if (c.type === 'tool_use' && ['Agent', 'Task', 'SendMessage'].includes(c.name)) {
       // A message may go to any helper still running: from now on they all may hold these channels' words, and its answer may

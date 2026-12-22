@@ -68,3 +68,14 @@ test("an open turn's message to a private helper brings back that helper's chann
   assert.deepEqual(h.of({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'm', content: 'the secret plan' }] } }), ['ch:in'], 'its reply, back in the turn');
   assert.deepEqual(h.of({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'x', content: 'ls' }] } }), [], 'other results stay open');
 });
+
+// A background helper started open, then told private words, ends by task notification, not tool_result.
+test("a background helper's end brings back channels it was told later", () => {
+  let turn = []; const h = createHelpers(() => turn);
+  h.of({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'a', name: 'Agent', input: { run_in_background: true } }] } });
+  assert.deepEqual(h.of({ type: 'system', subtype: 'task_started', task_id: 't1', tool_use_id: 'a' }), [], 'started open');
+  turn = ['ch:in']; h.of({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'm', name: 'SendMessage', input: { to: 'a' } }] } }); turn = [];
+  assert.deepEqual(h.of({ type: 'system', subtype: 'task_notification', task_id: 't1', status: 'completed' }), ['ch:in'], 'its end, in a later open turn');
+  assert.deepEqual(h.of({ type: 'system', subtype: 'task_updated', task_id: 't1', patch: { status: 'completed' } }), ['ch:in'], 'the same end as a task update');
+  assert.deepEqual(h.of({ type: 'system', subtype: 'task_notification', task_id: 'b9', status: 'completed' }), [], 'an unknown run stays open');
+});

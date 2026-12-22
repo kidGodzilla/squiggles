@@ -133,6 +133,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 ### Security
 - When an open turn messages a helper that already holds a private channel's words, the helper's reply and the rest of that turn now stay private to that channel. They used to show to the whole room.
+- A background helper that was told a private channel's words keeps them private when it finishes, even if a later open turn hears the finish.
 - Passwords and keys that a command prints now show as `[hidden]` in the saved log, the live stream, the activity and status notes. Lines saved earlier are hidden when they're read, but the old log files are not rewritten, and a password in an unusual format can still get through.
 - `[hidden]` also covers passwords given to `sshpass -p`, `curl -u` and `redis-cli -a` (or `REDISCLI_AUTH`), key and token headers such as `X-Api-Key`, age secret keys, and made-up-looking values after the word password or token. Also `SSHPASS=` and `MYSQL_PWD=` mid-line, a `curl -u` password after a quoted header or address holding `;` or `|`, and a quoted password holding the other kind of quote.
 - In a private channel, a post that names someone outside it is refused, and nothing is saved or sent. It used to send them the channel's last 20 lines. Add them first, or take the @ off.
