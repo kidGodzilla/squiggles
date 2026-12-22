@@ -102,6 +102,11 @@ test('an @named squiggle gets that one line and the thread stays theirs', async 
   const e = (await get('/api/squiggles/apps/events', owner)).body.filter((x) => x.k === 'user').map((x) => x.text).join('\n');
   assert.doesNotMatch(e, /lunch|noon|menu/);
   assert.equal((await read('dm:ana', owner)).some((l) => l.startsWith('apps:')), false);
+  // Both people see that only Remy got it; a message naming nobody carries no such mark.
+  for (const c of [owner, ana]) {
+    const ms = (await get('/api/chat/read?ch=dm:' + (c === owner ? 'ana' : 'owner') + '&n=50', c)).body.messages;
+    assert.deepEqual(ms.filter((m) => m.asked).map((m) => [m.text, m.asked]), [['book a table @remy', ['apps']]]);
+  }
 });
 
 test('no session, a script or a squiggle holding the owner\'s cookie gets nothing', async () => {

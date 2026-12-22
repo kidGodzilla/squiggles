@@ -2218,7 +2218,7 @@ const server = http.createServer(async (req, res) => {
           if (r.ask) return json(res, { ask: r.ask, error: 'No one named. Send to Lead? (post again with toLead, or @name someone)' }, 409);
           if (isPersonDm(ch)) {
             const [me, other] = await peoplePair(ch, b.human);
-            chatPeople.post(me, other, text, { images: imgs });
+            chatPeople.post(me, other, text, { images: imgs, asked: r.to });
             for (const [a, z] of [[me, other], [other, me]]) chatLists.touch(a, `dm:${z}`);
             chatListsChanged();
             // An @named squiggle gets this one line and nothing else from the thread; only then do its pictures go to files/.

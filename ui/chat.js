@@ -410,10 +410,12 @@ function msgHtml(m, head, bar = true) {
   // The 1:1's words (sending.js), so a send reads the same in both views.
   const foot = m.state === 'failed' ? `<div class="cfail">${SEND_WORDS.failed} <button type="button" class="cretry" data-p="${m.pid}">Try again</button></div>` : m.state ? `<div class="cto">${SEND_WORDS[m.state]}${m.state === 'sent' && m.to ? ` to ${esc(m.to)}` : ''}</div>` : '';
   const time = timeHtml(t);
+  // A message between two people that @named squiggles: they got only this line and answer in their own chats.
+  const asked = (m.asked || []).filter((x) => S.sq[x]), ask = asked.length ? `<div class="casked">Only ${asked.map((x) => `<button type="button" class="clink" data-goch="${esc(x === leadId() ? 'lead' : `dm:${x}`)}">${esc(S.sq[x].name)}</button>`).join(asked.length > 2 ? ', ' : ' and ')} got this. ${asked.length > 1 ? 'Their answers are in their chats' : 'The answer is in its chat'}.</div>` : '';
   const from = m.ch && m.ch !== C.ch && C.ch?.startsWith('dm:') ? `<span class="cin">in ${esc(chName(m.ch))}</span>` : '';
   // A name or face opens the sender's profile in Detail; a settled line gets the hover bar.
   const who = sys ? '' : ` data-wk="${esc(m.from.kind)}" data-who="${esc(m.from.id)}"`, name = sys ? `<b>${esc(w.name)}</b>` : `<button type="button" class="cwho"${who}>${esc(w.name)}</button>`;
-  return `<div class="cm${head ? ' head' : ''}${sys ? ' sys' : ''}${state}"${m.pid ? ` data-p="${m.pid}"` : ''}${m.state ? '' : ` data-m="${t}"`}>${head ? `<span class="cav"${who}>${w.face}</span>` : `<span class="cav">${time}</span>`}<div class="cb"${rx}>${head ? `<div class="cmeta">${name}${time}${from}</div>` : ''}<div class="ctext">${text}</div>${imgs}${foot}</div>${bar && !m.state && !sys ? barHtml(!!rx) : ''}</div>`;
+  return `<div class="cm${head ? ' head' : ''}${sys ? ' sys' : ''}${state}"${m.pid ? ` data-p="${m.pid}"` : ''}${m.state ? '' : ` data-m="${t}"`}>${head ? `<span class="cav"${who}>${w.face}</span>` : `<span class="cav">${time}</span>`}<div class="cb"${rx}>${head ? `<div class="cmeta">${name}${time}${from}</div>` : ''}<div class="ctext">${text}</div>${imgs}${ask}${foot}</div>${bar && !m.state && !sys ? barHtml(!!rx) : ''}</div>`;
 }
 const skeleton = () => [0, 1, 2].map((i) => `<div class="cm head cskel"><span class="cav"></span><div class="cb"><i style="width:${[22, 30, 18][i]}%"></i><i style="width:${[78, 54, 66][i]}%"></i>${i === 1 ? '<i style="width:40%"></i>' : ''}</div></div>`).join('');
 const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -754,6 +756,7 @@ function chatBuild() {
     const hb = e.target.closest('.chov [data-h]'); if (hb) return barDo(hb);
     const wh = e.target.closest('[data-who]'); if (wh) return detShow({ kind: 'profile', who: { kind: wh.dataset.wk, id: wh.dataset.who } });
     const f = e.target.closest('.cmore'); if (f) { const box = f.nextElementSibling, open = box.hidden; box.hidden = !open; f.parentNode.classList.toggle('open', open); f.textContent = open ? (f.parentNode.dataset.t ? f.parentNode.dataset.t : 'Hide status lines') : f.parentNode.dataset.t || `Show ${box.children.length} status lines`; return; }
+    const go = e.target.closest('[data-goch]'); if (go) return chatOpen(go.dataset.goch);
     if (e.target.closest('[data-unlock]')) return unlockThread();
     const r = e.target.closest('.cretry'); if (r) { const p = csends.of(C.ch).find((x) => x.pid === r.dataset.p); if (p) csends.go(p); }
   };

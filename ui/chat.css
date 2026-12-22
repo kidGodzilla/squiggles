@@ -98,6 +98,8 @@
 .cm.pending .cb { opacity: .55 }
 .cm.failed .ctext { opacity: .7 }
 .cto { margin-top: 2px; font-size: 13px; color: var(--dim) }
+.casked { margin-top: 2px; font-size: 13px; color: var(--dim) }
+.casked .clink { font: inherit; color: var(--accent, inherit); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer }
 .cfail { margin-top: 2px; font-size: 13px; color: var(--red) }
 .cfail button { background: none; border: 0; padding: 0; color: var(--red); font-weight: 600; text-decoration: underline; cursor: pointer; min-height: 24px }
 

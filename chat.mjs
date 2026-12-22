@@ -72,7 +72,7 @@ export function message(ev, sqId) {
 // A row from a channel's own log (chat-rooms.mjs): a post, or a dim one-line system row.
 export function roomMessage(row, ch) {
   if (row.k === 'sys') return { ts: row.ts, room: ch, kind: 'system', from: { kind: 'harness', id: 'harness' }, text: row.text };
-  return { ts: row.ts, room: ch, kind: 'msg', from: row.from, text: row.text || '', ch, ...(row.imgs && { imgs: row.imgs }) };
+  return { ts: row.ts, room: ch, kind: 'msg', from: row.from, text: row.text || '', ch, ...(row.imgs && { imgs: row.imgs }), ...(row.asked && { asked: row.asked }) };
 }
 
 // Split a history into turns: a turn opens at a user event that arrives while idle and closes at its end line.

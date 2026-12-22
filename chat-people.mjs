@@ -29,11 +29,11 @@ export function createChatPeople(root) {
     if (a === b) throw new Error("you can't message yourself");
     return path.join(DIR, [a, b].map(encodeURIComponent).sort().join('+')); // + can't be in an encoded id
   };
-  function post(from, to, text, { images = [], now = Date.now() } = {}) {
+  function post(from, to, text, { images = [], asked = [], now = Date.now() } = {}) {
     const p = pair(from, to);
     let names = [];
     if (images.length) { mkdir(p); const at = createAttach(p, { write: (f, buf) => { const n = path.basename(f); fs.writeFileSync(stored(p, n), seal(buf, `${path.basename(p)}/${n}`), { mode: 0o600 }); } }); names = images.map((u) => at.save(u)); }
-    const row = { ts: now, k: 'post', from: { kind: 'human', id: from }, text, ...(names.length && { files: names }) };
+    const row = { ts: now, k: 'post', from: { kind: 'human', id: from }, text, ...(names.length && { files: names }), ...(asked.length && { asked }) }; // asked: the @named squiggles, who answer in their own chats
     fs.appendFileSync(`${p}.jsonl`, seal(JSON.stringify(row), path.basename(p)).toString('base64') + '\n', { mode: 0o600 });
     return row;
   }

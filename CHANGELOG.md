@@ -5,6 +5,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 ## 0.1.2 (unreleased)
 
 ### Added
+- A message between two people that @names squiggles shows a line under it: only they got it, linked to their chats, where the answers are.
 - Machines: another of your Macs can join this room with a one-time code (`machine code`, then `machine join` on the other Mac, or Settings › Sharing › Machines). The room keeps only a hash of each key; removing a machine revokes it; tagged tailnet devices are refused.
 - A joined Mac uses the hub's board and chat (its key opens only those), shows its squiggles in the hub's Room with "(on <Mac>)", and takes wakes, messages and asks only from itself or the hub.
 - From the hub you can wake, message, stop, clear and send pictures to a joined Mac's squiggle; its chat and history show on the hub. Private-channel lines stay on its Mac.
