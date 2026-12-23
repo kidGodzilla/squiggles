@@ -48,9 +48,11 @@ export const signedBy = (pid, need) => new Promise((ok) => execFile('/usr/bin/co
 // `lsof -Fn` lines → the first file named: for `-d txt` that's the running program.
 export const firstFile = (lsof) => lsof.split('\n').find((l) => l.startsWith('n'))?.slice(1) || '';
 // Is the process holding this socket a browser? Forged headers say so; this is what a detached child can't fake. Unknown is no.
+// The headless Chromes the server starts for shot: signed Chrome, but never the owner's page.
+export const shotChromes = new Set();
 export async function browserCaller(req) {
-  const pid = await peerPid(req);
-  if (!pid) return false;
+  const ch = await callerChain(req), [pid] = ch;
+  if (!pid || ch.some((p) => shotChromes.has(p))) return false;
   const need = browserSignature(firstFile(await run('lsof', ['-a', '-p', String(pid), '-d', 'txt', '-Fn'])));
   return !!need && signedBy(pid, need);
 }

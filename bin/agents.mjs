@@ -3,6 +3,7 @@
 import { loadConfig } from '../config.mjs';
 import { callWithUnlock } from './unlock.mjs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { macHelper } from '../mac-helper.mjs';
 const base = `http://127.0.0.1:${loadConfig().port}/api`;
 // --tried and --asked: what a squiggle says when it files an ask or a step of the owner's. Cut out of the arguments, so they may stand anywhere.
@@ -360,6 +361,13 @@ const cmds = {
   },
   // push <repo> [branch]: the server pushes one branch to the repo's GitHub origin, fast-forward only (push.mjs);
   // git push itself stays fenced. repo: a folder under home (squiggles, ~/app). Default branch: the checked-out one.
+  // shot <html file | url> <out.png> [width]: the server renders a full-page PNG into the files folder.
+  shot: async () => {
+    if (a.length < 2 || a.length > 3) throw new Error('usage: shot <html file | url> <out.png> [width]');
+    const src = /^https?:\/\//i.test(a[0]) ? a[0] : path.resolve(a[0]);
+    const r = await call('/shot', { src, out: a[1], ...(a[2] && { width: a[2] }) });
+    return `${r.path}  ${r.width}x${r.height}`;
+  },
   push: async () => {
     if (!a[0] || a.length > 2) throw new Error('usage: push <repo> [branch]');
     const r = await call('/push', { repo: a[0], ...(a[1] && { branch: a[1] }) });
@@ -720,6 +728,7 @@ if (!cmds[cmd]) {
     'meet merges',
     'merges [refresh]',
     'push <repo> [branch]',
+    'shot <html file | url> <out.png> [width]   (full page, scripts off, no local or tailnet hosts)',
     'worktrees [check]',
     'task worktree <id> [repo]',
     'task base <id> <branch>|auto',

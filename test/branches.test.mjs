@@ -14,6 +14,9 @@ function setup() {
   fs.mkdirSync(path.join(hub, 'r'), { recursive: true }); fs.mkdirSync(host);
   git(path.join(hub, 'r'), 'init', '-q', '-b', 'main'); commit(path.join(hub, 'r'), 'a', 'one');
   execFileSync('git', ['clone', '-q', path.join(hub, 'r'), path.join(host, 'r')]);
+  // A fetch starts a detached `git maintenance run --auto`; under load it is still writing in .git when the test's
+  // rmSync runs, which fails with ENOTEMPTY. These are throwaway repos: no maintenance.
+  for (const r of [path.join(hub, 'r'), path.join(host, 'r')]) git(r, 'config', 'maintenance.auto', 'false');
   const ask = (q) => bundleOf(host, q).then((x) => ({ status: x.code || 200, ...x }));
   return { root, hub, host, hr: path.join(hub, 'r'), cr: path.join(host, 'r'), ask };
 }

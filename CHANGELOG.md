@@ -5,6 +5,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 ## 0.1.2 (unreleased)
 
 ### Added
+- `shot <html file | url> <out.png> [width]`: the server renders a full-page PNG into the files folder, for squiggles whose sandbox can't start Chrome. HTML only from the files or research folders; scripts off; requests to this computer, the LAN or the tailnet fail; a shot's Chrome is never taken for the owner's browser.
 - A message between two people that @names squiggles shows a line under it: only they got it, linked to their chats, where the answers are.
 - Machines: another of your Macs can join this room with a one-time code (`machine code`, then `machine join` on the other Mac, or Settings › Sharing › Machines). The room keeps only a hash of each key; removing a machine revokes it; tagged tailnet devices are refused.
 - A joined Mac uses the hub's board and chat (its key opens only those), shows its squiggles in the hub's Room with "(on <Mac>)", and takes wakes, messages and asks only from itself or the hub.

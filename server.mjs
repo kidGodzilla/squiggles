@@ -43,6 +43,7 @@ import { createWaits, bgStarted, bgEnded, ownRuns, waitingOn } from './waits.mjs
 import { createWatches } from './watches.mjs';
 import { createAwake } from './awake.mjs';
 import { mimeFor } from './mime.mjs';
+import { shot, ShotRefused } from './shot.mjs';
 import { trustLevel, trustOf, trustRules, updateRefusal, createRefusal, squiggleSlug, quitRefusal, slotsRefusal, shareRefusal, unshareRefusal, fileRmRefusal, fileBy, charterDiff, charterEdit, charterStart } from './trust.mjs';
 import { KEYS, DEFAULT_SLOTS, slotKey, rankOf, limitOf, enqueue, drain, leave, checkSlots } from './slots.mjs';
 import { dropStale } from './stale.mjs';
@@ -2437,6 +2438,13 @@ const server = http.createServer(async (req, res) => {
         }
         return json(res, { error: 'op must be ask, pick, later or drop' }, 400);
       } catch (e) { return json(res, { error: e.message }, e.code || 400); }
+    }
+    // shot: a full-page PNG of an HTML file or URL, rendered here because a squiggle's sandbox can't start Chrome.
+    if (url.pathname === '/api/shot' && req.method === 'POST') {
+      const b = await body(req, res), by = (await callerSquiggle(req)) || ((() => { try { return pass.session(req, 'a screenshot'); } catch { return false; } })() ? 'owner' : '');
+      if (!by) return json(res, { error: 'a squiggle or an unlocked page only', unlock: true }, 403);
+      try { return json(res, { ...(await shot({ src: b.src, out: b.out, width: b.width, files: FILES, roots: [FILES, path.join(DATA, 'research')] })), by }); }
+      catch (e) { return json(res, { error: e.message }, e instanceof ShotRefused ? 400 : 500); }
     }
     if (url.pathname === '/api/files' && req.method === 'GET') return json(res, { files: files.list(url.searchParams.get('q') || '') });
     if (url.pathname === '/api/files' && req.method === 'POST') {
