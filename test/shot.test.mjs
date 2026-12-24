@@ -91,8 +91,11 @@ async function bait() {
 test('a shot reaches no local service: not as the URL, not from the page (img, fetch, form, WebSocket)', { skip: !fs.existsSync('/Applications/Google Chrome.app') && 'no Chrome' }, async (t) => {
   const b = await bait(); t.after(b.close);
   const base = `http://127.0.0.1:${b.port}`;
-  await assert.rejects(shot({ src: `${base}/room`, out: 'u.png', files, roots: [files] }), /could not load/);
-  await assert.rejects(shot({ src: `http://localhost:${b.port}/room`, out: 'u.png', files, roots: [files] }), /could not load/);
+  for (const src of [`${base}/room`, `http://localhost:${b.port}/room`]) {
+    const e = await shot({ src, out: 'u.png', files, roots: [files] }).then(() => null, (x) => x);
+    if (/Chrome quit|no picture/.test(e?.message)) return t.skip(e.message); // a sandbox where Chrome can't start
+    assert.match(e?.message || 'it loaded', /could not load/);
+  }
   fs.writeFileSync(path.join(files, 'mail', 'local.html'), `<!doctype html><style>body{margin:0}img{display:block}</style><img src="${base}/img"><img src="http://localhost:${b.port}/img2">
 <script>fetch('${base}/api/x',{method:'POST',mode:'no-cors',body:'{}'});try{new WebSocket('ws://127.0.0.1:${b.port}/ws')}catch(e){}navigator.sendBeacon('${base}/beacon','{}')</script>`);
   let r;
