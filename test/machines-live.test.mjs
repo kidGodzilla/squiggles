@@ -209,6 +209,8 @@ test("a host's review branch is fetched into the hub's repo and merges there; no
   const hr = path.join(hub.d, 'r'), cr = path.join(host.d, 'r');
   fs.mkdirSync(hr); git(hr, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(hr, 'a'), 'one'); git(hr, 'add', 'a'); git(hr, 'commit', '-qm', 'one');
   execFileSync('git', ['clone', '-q', hr, cr], { env });
+  // A fetch starts a detached `git maintenance run --auto` that can still be writing when after() removes the folder.
+  for (const r of [hr, cr]) git(r, 'config', 'maintenance.auto', 'false');
   const g = (await hub.page.post('/api/goals', { op: 'add', title: 'Gated repo goal', tier: 'now', repos: ['~/r'] })).body;
   assert.ok(g.id, JSON.stringify(g));
   assert.doesNotMatch(host.cli('task', 'add', 'Review from the host', g.id), /ERR/);
