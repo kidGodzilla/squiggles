@@ -1,3 +1,5 @@
+import { cursorStderr } from './cursor/stderr.mjs';
+
 // Squiggles: a room of squiggles. Each squiggle is a standing role with a charter and a journal,
 // run as a long-lived `claude -p` stream-json process. The lead is the only one the user talks to.
 import { dreamDue, dreamPrompt } from './dream.mjs';
@@ -685,7 +687,8 @@ function cursorTurn(s, prompt) {
   const proc = startCli(s, process.env.CURSOR_BIN || resolveBin('cursor-agent'), ['-p', '--output-format', 'stream-json', '--model', s.model, '--force', '--trust',
     '--workspace', home(s.cwd), ...(r.cursorSession ? ['--resume', r.cursorSession] : []), '--', prompt],
   { cwd: home(s.cwd), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } });
-  let lastText = '', ended = false, stopped = false, done = null, errText = '';
+  let lastText = '', ended = false, stopped = false, done = null;
+  const stderr = cursorStderr((text) => emit(s.id, { k: 'log', text }));
   const end = (text, err, subtype) => {
     if (ended) return; ended = true; r.proc = null; turnEnded(s, text, err, subtype);
     if (r.queue?.length) { const q = r.queue.splice(0); saveState(); send(s.id, q.join('\n\n'), 'harness', { replay: true, priv: r.priv }); }
@@ -722,13 +725,14 @@ function cursorTurn(s, prompt) {
       }
     }
   });
-  proc.stderr.on('data', (d) => { const t = String(d).trim(); if (t) { errText = (errText + '\n' + t).slice(-4000); emit(s.id, { k: 'log', text: maskCut(t, 2000) }); } });
-  proc.on('error', (e) => { errText = e.code === 'ENOENT' ? 'cursor-agent not found: install the Cursor CLI' : e.message; });
-  proc.on('exit', (code) => {
+  proc.stderr.setEncoding('utf8');
+  proc.stderr.on('data', stderr.push);
+  proc.on('error', (e) => stderr.push((e.code === 'ENOENT' ? 'cursor-agent not found: install the Cursor CLI' : e.message) + '\n'));
+  proc.on('close', (code) => {
+    const msg = stderr.summary(done?.result, code);
     if (stopped === 'cap') return end(lastText, true, 'error_max_turns');
     if (stopped) return end(lastText, true, 'interrupted');
     if (done && !done.is_error) return end(String(done.result || lastText).trim(), false);
-    const msg = [done?.result, errText.trim(), `exit ${code}`].filter(Boolean).map(String).join(': ');
     emit(s.id, { k: 'log', text: shortEv(msg) });
     end(msg, true, /429|rate limit|usage limit|quota|limit reached|out of usage/i.test(msg) ? 'provider_limit' : undefined);
   });
