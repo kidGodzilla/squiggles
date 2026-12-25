@@ -166,3 +166,15 @@ test('waitingOn: pending asks, open picks and waits ended this turn count as WAI
   assert.equal(waitingOn({ by: 'bo', since: iso, waits: [{ id: 'w1', by: 'bo', status: 'done', ended: 500 }] }), '');
   assert.equal(waitingOn({ by: 'bo', since: iso, waits: [{ id: 'w1', by: 'bo', status: 'dropped', ended: 1500 }] }), '');
 });
+
+test('Codex can wait for a task status but cannot register a detached job', () => {
+  const w = createWaits({ file: tmp() });
+  const ask = { by: 'fixture', provider: 'codex', what: 'check the build' };
+  for (const job of [{ pid: 42 }, { file: '/tmp/result' }, { file: '/tmp/result', host: 'worker' }]) {
+    assert.throws(() => w.add({ ...ask, ...job }), (error) =>
+      error.code === 403 && /foreground of the turn.*hand it to the lead/.test(error.message));
+  }
+  assert.equal(w.list().length, 0);
+  assert.equal(w.add({ ...ask, task: 't1', state: 'done' }).state, 'done');
+  assert.equal(w.add({ ...ask, provider: 'muse', pid: 42 }).pid, 42);
+});
