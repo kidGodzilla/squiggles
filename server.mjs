@@ -1,3 +1,4 @@
+import { worktreeRoots } from './codex/worktree-roots.mjs';
 // Squiggles: a room of squiggles. Each squiggle is a standing role with a charter and a journal,
 // run as a long-lived `claude -p` stream-json process. The lead is the only one the user talks to.
 import { dreamDue, dreamPrompt } from './dream.mjs';
@@ -507,20 +508,26 @@ function capacityRetry(s) {
   r.capAt = Date.now() + min * 60000;
   setTimeout(() => { if (!r.proc && r.status === 'waiting') send(s.id, 'The model was at capacity and your last turn stopped. Carry on where you left off.', 'harness'); }, min * 60000);
 }
+const serverSig = (s, roots) => JSON.stringify([s.cwd, s.model, [...roots].sort()]);
+function freshServer(s, sig) {
+  const r = R(s.id), cx = r.cx;
+  if (!cx || cx.sig === sig || r.proc) return cx;
+  r.cx = null; cx.on = null; cx.proc.kill('SIGTERM');
+  emit(s.id, { k: 'log', text: 'Codex launch settings changed; restarting its server' });
+  return null;
+}
 function codexServer(s) {
   const r = R(s.id);
-  if (r.cx && !r.cx.pi) return r.cx;
-  if (r.cx) { r.cx.on = null; r.cx.proc.kill('SIGTERM'); r.cx = null; } // the squiggle moved off pi
-  const roots = [sqDir(s.id)];
-  // workspace-write keeps .git read-only; the repo's git dir must be a writable root or the squiggle can't commit.
-  const askGit = () => timed(`git common-dir ${s.id}`, () => execFileSync('git', ['-C', home(s.cwd), 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).trim();
-  try { let dir; try { dir = gitDirs(home(s.cwd)).common; } catch { dir = askGit(); } roots.push(dir); } catch {}
+  const roots = [sqDir(s.id), ...timed(`git writable roots ${s.id}`, () =>
+    worktreeRoots(home(s.cwd), path.join(os.homedir(), 'wt')))];
+  const sig = serverSig(s, roots);
+  if (freshServer(s, sig)) return r.cx;
   // codex/guard.mjs as a PreToolUse hook: the workspace-write sandbox reads everywhere and has network.
   const proc = startCli(s, codexBin(), ['app-server', '-c', codexHook.hookConfig(), ...codexHook.toolsOff(), '-c', 'sandbox_mode="workspace-write"', '-c', 'approval_policy="never"',
     // The agents CLI talks to this server over HTTP; the journal lives in the squiggle's folder.
     '-c', 'sandbox_workspace_write.network_access=true', '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`],
   { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } });
-  const cx = r.cx = { proc, n: 0, wait: new Map(), on: null };
+  const cx = r.cx = { sig, proc, n: 0, wait: new Map(), on: null };
   cx.req = (method, params) => new Promise((res, rej) => { const id = ++cx.n; cx.wait.set(id, { res, rej }); proc.stdin.write(JSON.stringify({ id, method, params }) + '\n'); });
   let buf = '';
   proc.stdout.on('data', (chunk) => {
