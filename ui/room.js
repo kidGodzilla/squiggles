@@ -221,7 +221,7 @@ function paintTile(id) {
   if (id === leadId()) window.appCount?.('lead', n);
   paintSubs(id);
   const cw = document.getElementById('cw-' + id);
-  if (cw) cw.querySelector('.chead small').textContent = (s.paused ? 'Paused' : statusWord(s, st) || 'Here') + (s.note && st !== 'idle' ? ` · ${s.note}` : '') ;
+  if (cw) cw.querySelector('.chead small').textContent = (s.paused ? 'Paused' : (!quietWait(s, st) && statusWord(s, st)) || 'Here') + (s.note && st !== 'idle' && !quietWait(s, st) ? ` · ${s.note}` : '') ;
 }
 // Subagents (t4): a small tile per live Agent call, pinned to its squiggle's tile until it finishes.
 function paintSubs(id) {
@@ -476,9 +476,9 @@ const chatLine = (id, ev) => {
   }
   if (ev.k === 'user') {
     const from = wakeLabel(ev.from, ev.text), rep = reportLines(ev.text);
-    return { cls: 'm sys', rep, text: rep ? `${from}: ${rep.length}` : `${from}: ${ev.text.split('\n')[0].slice(0, 80)}` };
+    return { cls: 'm sys', rep, wk: ev.from === 'harness' ? wakeText(ev.text) : null, text: rep ? `${from}: ${rep.length}` : `${from}: ${ev.text.split('\n')[0].slice(0, 80)}` };
   }
-  if (ev.k === 'say') { const t = stripStatus(ev.text); if (HANDLED.test(t)) return { handled: true }; return t ? { cls: 'm lead', html: (ev.by ? `<b class="by">${esc(S.sq[ev.by]?.name || ev.by)}</b>` : '') + mentionHtml(md(t)) + `<span class="when">${when(ev.ts)}</span>` } : null; }
+  if (ev.k === 'say') { const t = stripStatus(ev.text); if (HANDLED.test(t) || (!t && s?.lead)) return { handled: true }; return t ? { cls: 'm lead', own: true, plain: t.split('\n')[0].slice(0, 160), html: (ev.by ? `<b class="by">${esc(S.sq[ev.by]?.name || ev.by)}</b>` : '') + mentionHtml(md(t)) + `<span class="when">${when(ev.ts)}</span>` } : null; }
   if (ev.k === 'end' && endShown(s?.lead, ev.status, ev.note)) return { cls: 'm sys', text: `${endWord(ev.status, ev.proactive, STATUS_WORD)}: ${ev.note}` };
   return null;
 };
@@ -499,9 +499,11 @@ function chatEvent(id, ev, live) {
   const line = chatLine(id, ev); if (!line) return;
   if (live && line.cls === 'm you') sends.echoed(id, ev.text); // someone else's same words aren't this copy
   line.ts = +new Date(ev.ts || Date.now());
+  const hist = S.hist[id] = S.hist[id] || [];
+  if (ev.k === 'user') hist.since = ev.from === 'harness' ? line.ts : null;
   if (line.handled) return foldHandled(id, line.ts);
   // A report the lead answered in words joins the fold above it; the answer stands alone below.
-  if (line.cls === 'm lead' && S.hist[id]?.[S.hist[id].length - 1]?.rep) foldHandled(id, line.ts);
+  if (line.cls === 'm lead' && foldFirst(hist)) foldHandled(id, line.ts);
   if (S.meeting?.attendees.includes(id)) queueThread();
   (S.hist[id] = S.hist[id] || []).push(line); if (S.hist[id].length > 300) S.hist[id].shift();
   const cw = document.getElementById('cw-' + id);
