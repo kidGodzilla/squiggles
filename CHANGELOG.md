@@ -323,6 +323,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- Remote file and PID waits from every runtime require an exact `user@host` listed in the server’s `AGENTS_WAIT_HOSTS` setting.
 - Chat and 1:1 fold background-turn updates together and hide routine waiting lines, while keeping replies to people visible.
 - The command guard accepts quoted find patterns and literal Git wording while still refusing real uploads.
 - Codex squiggles: a wait on a local file or PID is refused with advice, since Codex's detached jobs stop with the command. Waits on another Mac or server work for hosts listed in `AGENTS_WAIT_HOSTS` when the room starts (exact `user@host`, comma separated, empty by default).
@@ -441,6 +442,9 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - Review scrolls as one page, so a tall card can't hide the branches. A long path no longer clips cards on a phone.
 - A fresh install shows Settings > Sharing, Peers included: with no sharing set up it says which `config.json` key turns it on.
 - Peers: Invite a peer enables as soon as Share the room is on, without a refresh; a slow save no longer unticks the box or closes the code.
+
+### Breaking
+- Rooms that use remote waits (`--host`) from Claude, Pi, Cursor or Muse squiggles must list each exact `user@host` in `AGENTS_WAIT_HOSTS` before the room starts, comma separated. Without it new remote waits are refused and existing ones stop being checked.
 
 ### Migrations
 - Codex squiggles: run `node ~/squiggles/bin/codex-trust-guard.mjs` once, so Codex trusts the room's hook. Until then their turns are refused.

@@ -55,14 +55,12 @@ export function probe(w, { exec = execFile, taskStatus } = {}) {
 
 export function createWaits({ file, now = () => Date.now(), waitHosts = process.env.AGENTS_WAIT_HOSTS ?? '' }) {
   const allowedHosts = new Set(waitHosts.split(',').map((host) => host.trim()).filter((host) => host.includes('@') && HOST.test(host)));
+  const hostRefusal = 'Ask the lead to allow this exact user@host for remote waits.';
   const load = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { n: 0, waits: [] }; } };
   const save = (s) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(s, null, 1)); };
   function add({ by, what, file: f, pid, host, every, max, task, state, provider }) {
     if (!by) throw err('only a squiggle files a wait', 403);
-    if (provider === 'codex' && (f != null || pid != null)) {
-      if (!host) throw err(CODEX_WAIT_ADVICE, 403);
-      if (!allowedHosts.has(host)) throw err('Ask the lead to allow this exact user@host for Codex waits.', 403);
-    }
+    if (provider === 'codex' && !host && (f != null || pid != null)) throw err(CODEX_WAIT_ADVICE, 403);
     what = String(what || '').trim().slice(0, 200);
     if (!what) throw err('wait add "<what>" --file <path> | --pid <pid> [--host <user@host>] [--every 2m] [--for 4h] [--task <id>]');
     if (state != null && !task) throw err('--until <status> needs --task <id>');
@@ -70,8 +68,9 @@ export function createWaits({ file, now = () => Date.now(), waitHosts = process.
     if ([f, pid, state].filter((x) => x != null && x !== '').length !== 1) throw err('one of --file <path>, --pid <pid> or --task <id> --until <status>');
     if (pid != null && !/^\d{1,9}$/.test(String(pid))) throw err('--pid: a number');
     if (f && (!PATH.test(String(f)) || String(f).length > 300)) throw err('--file: a plain path (letters, digits, / . _ - ~)');
-    if (host && !HOST.test(String(host))) throw err('--host: user@host or host');
+    if (host && !HOST.test(String(host))) throw err('--host: user@host');
     if (host && f && !String(f).startsWith('/')) throw err('--file on a host: an absolute path');
+    if (host && !allowedHosts.has(host)) throw err(hostRefusal, 403);
     const ev = dur(every, state ? 30000 : 2 * MIN), mx = dur(max, state ? 3 * 24 * HOUR : 4 * HOUR);
     if (ev < 30000 || ev > HOUR) throw err('--every: between 30s and 1h');
     if (mx < MIN || mx > (state ? 7 * 24 : 24) * HOUR) throw err(`--for: between 1m and ${state ? '7d' : '24h'}`);
@@ -97,7 +96,9 @@ export function createWaits({ file, now = () => Date.now(), waitHosts = process.
     const due = load().waits.filter((w) => w.status === 'waiting' && now() >= w.next && !skip(w.by));
     const ended = [];
     for (const w0 of due) {
-      const r = await probe(w0, { exec, taskStatus }).catch((e) => ({ fail: e.message }));
+      const r = w0.host && !allowedHosts.has(w0.host)
+        ? { fail: hostRefusal }
+        : await probe(w0, { exec, taskStatus }).catch((e) => ({ fail: e.message }));
       const s = load(), w = s.waits.find((x) => x.id === w0.id); if (!w || w.status !== 'waiting') continue;
       w.checked = now(); w.next = now() + w.every;
       if (r.done) Object.assign(w, { status: 'done', result: r.result, ended: now() });
