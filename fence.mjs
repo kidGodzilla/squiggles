@@ -688,6 +688,45 @@ export function wholePatterns(raw, read) {
   }
   return cuts.length ? swap(raw, cuts) : raw;
 }
+// A whole quoted find predicate is interpreted by find, never expanded into shell operands.
+function findPatterns(raw, read) {
+  const cuts = [];
+  for (const { words, depth } of read?.cmds || []) {
+    let start = 0;
+    while (SEARCH_LEAD.test(words[start]?.text)) start++;
+    if (depth || words[start]?.text !== 'find') continue;
+    for (let i = start + 2; i < words.length; i++) {
+      const w = words[i];
+      if (/^-(?:exec|execdir|ok|okdir)$/.test(w.text)) break;
+      if (/^-i?(?:name|path|wholename)$/.test(words[i - 1].text) && /^(?:'[^']*'|"[^"$`\\]*")$/.test(w.text)) cuts.push([w.at, w.end, w.text.replace(/[*?\[\]{}]/g, 'X')]);
+    }
+  }
+  return cuts.length ? swap(raw, cuts) : raw;
+}
+
+function literalGitText(raw) {
+  const cmd = raw.trim();
+  const doc = /^cat[ \t]+<<'([A-Za-z_]\w*)'[ \t]*\n([\s\S]*)$/.exec(cmd);
+  if (doc) {
+    const lines = doc[2].split('\n');
+    if (lines.indexOf(doc[1]) === lines.length - 1) return 'cat';
+  }
+  if (/^echo[ \t]+'[^']*'$/.test(cmd)) return 'echo TEXT';
+  const expression = /^node[ \t]+-p[ \t]+'([^']*)'$/.exec(cmd);
+  if (expression) {
+    try { if (Array.isArray(JSON.parse(expression[1]))) return 'node -p []'; } catch {}
+  }
+  const parts = cmd.match(/(?:'[^']*'|"[^"$`\\]*"|[^'";&|\n])+|&&|;|\n/g);
+  if (!parts || parts.join('') !== cmd || parts.length % 2 === 0) return raw;
+  const checked = [];
+  for (const [i, part] of parts.entries()) {
+    const line = part.trim();
+    if (i % 2 ? /^(?:&&|;|\n)$/.test(part) : /^git[ \t]+(?:add|status)(?:[ \t]+[\w./-]+)*$/.test(line)) checked.push(part);
+    else if (!(i % 2) && /^git[ \t]+commit[ \t]+-m[ \t]+(?:'[^']*'|"[^"$`\\]*")$/.test(line)) checked.push('git commit -m TEXT');
+    else return raw;
+  }
+  return checked.join('');
+}
 // What a search with a whole pattern reads: every word but the pattern, and the current folder too unless one after the pattern is
 // plainly a folder (not a flag, a flag's value, a redirect or a comment).
 function patternOps(args) {
@@ -745,11 +784,14 @@ export function commandReason(cmd, cwd = process.cwd(), home = os.homedir()) {
   if (String(cmd).length > MAX_COMMAND) return REASONS.long;
   if (bigBrace(cmd)) return REASONS.word;
   const raw = cmd, read = readShell(raw);
-  if (fencedCommand(withoutDocs(raw, read), cwd, home)) return REASONS.dirs;
+  const paths = findPatterns(raw, read), pathRead = paths === raw ? read : readShell(paths);
+  if (fencedCommand(withoutDocs(paths, pathRead), cwd, home)) return REASONS.dirs;
   cmd = unquote(cmd);
   if (mentionsSsh(cmd, home) || (startsHome(cmd, cwd, home) && /(^|[\s=;&|(`])\.ssh\b/i.test(cmd)) || relReason(cmd, cwd, home) === REASONS.ssh) return REASONS.ssh;
   const dirs = cdDirs(cmd, cwd, home);
-  return (treeReason(cmd, cwd, home) && treeReason(unquote(wholePatterns(raw, read)), cwd, home)) || (uploads(raw, dirs, read) ? REASONS.push : '') || ownedWrite(cmd) || hookSkipReason(raw, dirs);
+  const checked = literalGitText(raw);
+  return (treeReason(cmd, cwd, home) && treeReason(unquote(wholePatterns(paths, pathRead)), cwd, home))
+    || (uploads(checked, dirs, checked === raw ? read : readShell(checked)) ? REASONS.push : '') || ownedWrite(cmd) || hookSkipReason(checked, dirs);
 }
 
 // Private data (config privateDirs, privateTools, privateRemote): folders, tools and remote machines only Claude squiggles may
