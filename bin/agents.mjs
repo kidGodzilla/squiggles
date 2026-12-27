@@ -510,6 +510,11 @@ const cmds = {
   // room radio <on|off|fip|fipjazz|...> | room volume <0-1> | room voices on|off | room typing on|off | room reactions on|off | room chatter quiet|normal|lively | room theme flat|clean | room characters <generator> | room view chat [#team|#lead|#<goal>|@<id>] | room view room|lead|meeting|team|calendar|goals|tasks|merge|review|files|settings | room view files <name> (preview) | room view apps | room view blocked|rethink | room keys | room view keys|jump | room fold|unfold active|hold|next|done|areas | room view 1on1 <id> | room view calendar week|month | room view settings [room|characters|squiggles|people|sharing|defaults|security] | room chat <id> ["<draft>"] | room lock
   // room passcode set <code>|clear|status|local on|off: optional lock-screen passcode. Once set, changing it asks for the current one.
   room: async () => {
+    if (a[0] === 'autowake') {
+      if (a.length === 1) return `autowake ${(await call('/room')).autowake === 'on' ? 'on' : 'off'}`;
+      if (a.length !== 2 || !['on', 'off'].includes(a[1])) throw new Error('room autowake [on|off]');
+      return call('/room', { action: 'autowake', value: a[1] });
+    }
     if (a[0] === 'passcode') {
       const op = a[1] || 'status', b = op === 'set' ? { op, code: a[2] } : op === 'local' ? { op, on: a[2] === 'on' } : { op };
       if (op === 'set' && !a[2]) throw new Error('room passcode set <code>');
@@ -610,6 +615,7 @@ if (!cmds[cmd]) {
     'remove <id>',
     'emojis [query]',
     'room radio|volume|voices|typing|chatter|theme|characters|view|chat <value>',
+    'room autowake [on|off]',
     'room reactions on|off',
     'react <chat> <emoji> [words from the message]',
     'room passcode set <code>|clear|status|local on|off',
