@@ -37,6 +37,7 @@ import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
 import { BEAT_TEXT, autoWakeEnabled, beatDue, keepGoing, nextText } from './next.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
 import { HOME_FENCE } from './fence.mjs';
+import { codexSandboxArgs, hasProfiles, lockedPaths, profileProblem, secretPaths, squiggleLocks, threadSandbox } from './sandbox.mjs';
 import { sender, personRefusal, personOpRefusal, goneRefusal, PERSON_CODE_OPS, personCodeRefusal, shipBy, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, machinesRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
 import { createUploads } from './uploads.mjs';
 import { MAIN, createPush, jsonlLog, Refused as PushRefused } from './push.mjs';
@@ -505,13 +506,26 @@ const shortEv = (s) => (typeof s === 'string' ? maskCut(s, 6000) : '');
 // The ChatGPT app bundles a newer Codex CLI than ~/.local/bin; older CLIs reject current models on ChatGPT sign-in.
 const CODEX_APP_BIN = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
 const codexBin = () => process.env.CODEX_BIN || (fs.existsSync(CODEX_APP_BIN) ? CODEX_APP_BIN : resolveBin('codex'));
+// `codex --version`, once per binary: permission profiles (the OS key fence) need 0.180+.
+const codexVersions = new Map();
+const codexVersion = (bin) => {
+  // A failed read isn't cached and refuses the turn: run without knowing the version, a 0.180 Codex would get no key fence.
+  if (!codexVersions.has(bin)) {
+    let v = '';
+    try { v = execFileSync(bin, ['--version'], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch (e) { if (e.code === 'ENOENT') throw new Error(`could not start: spawn ${bin} ENOENT`); throw new Error(`Can't read the Codex version from ${bin} (${e.message.split('\n')[0]}), so the turn is refused`); }
+    if (!/\d+\.\d+\.\d+/.test(v)) throw new Error(`Codex at ${bin} printed no version ("${v.slice(0, 80)}"), so the turn is refused`);
+    codexVersions.set(bin, v);
+  }
+  return codexVersions.get(bin);
+};
 // "Selected model is at capacity" is transient: wait, then resume the thread (3, 6, 12 minutes); a fourth failure is an error.
 function capacityRetry(s) {
   const r = R(s.id), n = r.capTries = (r.capTries || 0) + 1, min = 3 * 2 ** (n - 1);
   r.capAt = Date.now() + min * 60000;
   setTimeout(() => { if (!r.proc && r.status === 'waiting') send(s.id, 'The model was at capacity and your last turn stopped. Carry on where you left off.', 'harness'); }, min * 60000);
 }
-const serverSig = (s, roots) => JSON.stringify([s.cwd, s.model, [...roots].sort()]);
+// The deny list is in it: a settings change, or a new file matching a pattern, restarts the server with the new list.
+const serverSig = (s, roots, secrets = [], locked = [], others = []) => JSON.stringify([s.cwd, s.model, [...roots].sort(), [...secrets].sort(), [...locked].sort(), others]);
 function freshServer(s, sig) {
   const r = R(s.id), cx = r.cx;
   if (!cx || cx.sig === sig || r.proc) return cx;
@@ -523,14 +537,17 @@ function codexServer(s) {
   const r = R(s.id);
   const roots = [sqDir(s.id), ...timed(`git writable roots ${s.id}`, () =>
     worktreeRoots(home(s.cwd), WT))];
-  const sig = serverSig(s, roots);
+  const bin = codexBin(), ver = codexVersion(bin), secrets = secretPaths(), locked = lockedPaths(), others = squiggleLocks(DATA); // throw on an unreadable version, settings file or squiggles folder
+  const sig = serverSig(s, roots, secrets, locked, others);
   if (freshServer(s, sig)) return r.cx;
-  // codex/guard.mjs as a PreToolUse hook: the workspace-write sandbox reads everywhere and has network.
-  const proc = startCli(s, codexBin(), ['app-server', '-c', codexHook.hookConfig(), ...codexHook.toolsOff(), '-c', 'sandbox_mode="workspace-write"', '-c', 'approval_policy="never"',
-    // The agents CLI talks to this server over HTTP; the journal lives in the squiggle's folder.
-    '-c', 'sandbox_workspace_write.network_access=true', '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`],
+  // codex/guard.mjs as a PreToolUse hook: the sandbox reads everywhere and has network (the agents CLI talks to
+  // this server over HTTP; the journal lives in the squiggle's folder). On Codex 0.180+ it also refuses the room's
+  // key files, Claude's Read deny list and the home fence at OS level, and keeps the room's code and data, Claude's
+  // and Codex's settings, and the Edit/Write deny list read-only.
+  if (!hasProfiles(ver)) emit(s.id, { k: 'log', text: `Codex ${ver} has no permission profiles: key files are fenced by the hook only. Codex 0.180+ adds the OS fence.` });
+  const proc = startCli(s, bin, ['app-server', '-c', codexHook.hookConfig(), ...codexHook.toolsOff(), '-c', 'approval_policy="never"', ...codexSandboxArgs(ver, home(s.cwd), roots, DATA, secrets, locked, ROOT, others)],
   { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } });
-  const cx = r.cx = { sig, proc, n: 0, wait: new Map(), on: null };
+  const cx = r.cx = { sig, ver, proc, n: 0, wait: new Map(), on: null };
   cx.req = (method, params) => new Promise((res, rej) => { const id = ++cx.n; cx.wait.set(id, { res, rej }); proc.stdin.write(JSON.stringify({ id, method, params }) + '\n'); });
   let buf = '';
   proc.stdout.on('data', (chunk) => {
@@ -549,7 +566,8 @@ function codexServer(s) {
     for (const w of cx.wait.values()) w.rej(new Error('codex app-server exited'));
     cx.on?.('exit', {});
   });
-  cx.ready = cx.req('initialize', { clientInfo: { name: 'squiggles', version: '1' } })
+  // experimentalApi: thread/start and thread/resume take a named profile and report the active one.
+  cx.ready = cx.req('initialize', { clientInfo: { name: 'squiggles', version: '1' }, ...(hasProfiles(ver) ? { capabilities: { experimentalApi: true } } : {}) })
     .then(() => proc.stdin.write(JSON.stringify({ method: 'initialized' }) + '\n'));
   // Codex skips an untrusted hook without a word, so turns are refused until it's trusted (fails closed if hooks/list fails).
   // Checked every turn: another install trusting its own session-flag hook under the same key replaces ours.
@@ -557,7 +575,9 @@ function codexServer(s) {
   return cx;
 }
 async function codexTurn(s, prompt, images = []) {
-  const r = R(s.id), cx = codexServer(s), cap = s.maxTurns ?? 40;
+  const r = R(s.id), cap = s.maxTurns ?? 40;
+  let cx;
+  try { cx = codexServer(s); } catch (e) { emit(s.id, { k: 'log', text: shortEv(e.message) }); r.proc = null; return turnEnded(s, e.message, true); }
   const recovery = retryState(r, r.priv);
   prompt = turnStarts(recovery, prompt, { retry: prompt === RETRY_TEXT });
   const sameAudience = () => recovery === retryState(r, r.priv);
@@ -610,10 +630,13 @@ async function codexTurn(s, prompt, images = []) {
     if (!(await cx.guard())) { const why = `Codex guard is not trusted, so this turn is refused: ${USER} runs node ~/squiggles/bin/codex-trust-guard.mjs once`; emit(s.id, { k: 'log', text: why }); return end(why, true); }
     if (!r.cxThread || r.cxThread !== cx) {
       // First turn on this server: resume the saved thread, or start one with the squiggle's instructions leading the prompt.
-      const thread = r.codexThread || s.resume, opts = { cwd: home(s.cwd), model: s.model, sandbox: 'workspace-write', approvalPolicy: 'never' };
+      const thread = r.codexThread || s.resume, opts = { cwd: home(s.cwd), model: s.model, approvalPolicy: 'never', ...threadSandbox(cx.ver) };
       // excludeTurns: hydrating a long thread's full history takes minutes and gigabytes.
       const res = thread ? await cx.req('thread/resume', { threadId: thread, excludeTurns: true, ...opts }) : await cx.req('thread/start', opts);
-      r.codexThread = res.thread.id; r.cxThread = cx; saveState();
+      r.codexThread = res.thread.id; saveState();
+      const why = profileProblem(cx.ver, res);
+      if (why) { emit(s.id, { k: 'log', text: why }); return end(why, true); }
+      r.cxThread = cx;
     }
     const instructions = systemPrompt(s);
     const signature = crypto.createHash('sha256').update(instructions).digest('hex');
