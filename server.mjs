@@ -37,7 +37,7 @@ import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
 import { BEAT_TEXT, autoWakeEnabled, beatDue, keepGoing, nextText } from './next.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
 import { HOME_FENCE } from './fence.mjs';
-import { codexSandboxArgs, hasProfiles, lockedPaths, profileProblem, secretPaths, threadSandbox } from './sandbox.mjs';
+import { codexSandboxArgs, hasProfiles, lockedPaths, profileProblem, secretPaths, squiggleLocks, threadSandbox } from './sandbox.mjs';
 import { sender, personRefusal, personOpRefusal, goneRefusal, PERSON_CODE_OPS, personCodeRefusal, shipBy, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, machinesRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
 import { createUploads } from './uploads.mjs';
 import { MAIN, createPush, jsonlLog, Refused as PushRefused } from './push.mjs';
@@ -525,7 +525,7 @@ function capacityRetry(s) {
   setTimeout(() => { if (!r.proc && r.status === 'waiting') send(s.id, 'The model was at capacity and your last turn stopped. Carry on where you left off.', 'harness'); }, min * 60000);
 }
 // The deny list is in it: a settings change, or a new file matching a pattern, restarts the server with the new list.
-const serverSig = (s, roots, secrets = [], locked = []) => JSON.stringify([s.cwd, s.model, [...roots].sort(), [...secrets].sort(), [...locked].sort()]);
+const serverSig = (s, roots, secrets = [], locked = [], others = []) => JSON.stringify([s.cwd, s.model, [...roots].sort(), [...secrets].sort(), [...locked].sort(), others]);
 function freshServer(s, sig) {
   const r = R(s.id), cx = r.cx;
   if (!cx || cx.sig === sig || r.proc) return cx;
@@ -537,15 +537,15 @@ function codexServer(s) {
   const r = R(s.id);
   const roots = [sqDir(s.id), ...timed(`git writable roots ${s.id}`, () =>
     worktreeRoots(home(s.cwd), WT))];
-  const bin = codexBin(), ver = codexVersion(bin), secrets = secretPaths(), locked = lockedPaths(); // throw on an unreadable version or settings file
-  const sig = serverSig(s, roots, secrets, locked);
+  const bin = codexBin(), ver = codexVersion(bin), secrets = secretPaths(), locked = lockedPaths(), others = squiggleLocks(DATA); // throw on an unreadable version, settings file or squiggles folder
+  const sig = serverSig(s, roots, secrets, locked, others);
   if (freshServer(s, sig)) return r.cx;
   // codex/guard.mjs as a PreToolUse hook: the sandbox reads everywhere and has network (the agents CLI talks to
   // this server over HTTP; the journal lives in the squiggle's folder). On Codex 0.180+ it also refuses the room's
   // key files, Claude's Read deny list and the home fence at OS level, and keeps the room's code and data, Claude's
   // and Codex's settings, and the Edit/Write deny list read-only.
   if (!hasProfiles(ver)) emit(s.id, { k: 'log', text: `Codex ${ver} has no permission profiles: key files are fenced by the hook only. Codex 0.180+ adds the OS fence.` });
-  const proc = startCli(s, bin, ['app-server', '-c', codexHook.hookConfig(), ...codexHook.toolsOff(), '-c', 'approval_policy="never"', ...codexSandboxArgs(ver, home(s.cwd), roots, DATA, secrets, locked, ROOT)],
+  const proc = startCli(s, bin, ['app-server', '-c', codexHook.hookConfig(), ...codexHook.toolsOff(), '-c', 'approval_policy="never"', ...codexSandboxArgs(ver, home(s.cwd), roots, DATA, secrets, locked, ROOT, others)],
   { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } });
   const cx = r.cx = { sig, ver, proc, n: 0, wait: new Map(), on: null };
   cx.req = (method, params) => new Promise((res, rej) => { const id = ++cx.n; cx.wait.set(id, { res, rej }); proc.stdin.write(JSON.stringify({ id, method, params }) + '\n'); });

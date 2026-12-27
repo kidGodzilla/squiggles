@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { codexProfile, codexSandboxArgs, denied, hasProfiles, lockedPaths, secretPaths } from '../sandbox.mjs';
+import { codexProfile, codexSandboxArgs, denied, hasProfiles, lockedPaths, secretPaths, squiggleLocks } from '../sandbox.mjs';
 import { KEY_FILES } from '../fence.mjs';
 
 const table = (args) => {
@@ -92,7 +92,32 @@ test('a squiggle cannot rewrite its own squiggle.json or settings.json', () => {
 test("a squiggle working above the squiggles folder cannot rewrite another squiggle's squiggle.json or settings.json", () => {
   const list = (d) => { assert.equal(d, '/d/squiggles'); return ['me', 'other']; };
   for (const cwd of ['/d/squiggles', '/d', '/h']) {
-    const t = table(codexProfile(cwd, ['/d/squiggles/me'], '/d', [], [], '', list));
+    const t = table(codexProfile(cwd, ['/d/squiggles/me'], '/d', [], [], '', squiggleLocks('/d', list)));
     for (const id of ['me', 'other']) for (const f of ['squiggle.json', 'settings.json']) assert.equal(t[`/d/squiggles/${id}/${f}`], 'read', `${cwd}: ${id}/${f}`);
   }
+  const now = codexSandboxArgs('codex-cli 0.180.0', '/d', [], '/d', [], [], '', squiggleLocks('/d', list));
+  assert.equal(table(now)['/d/squiggles/other/settings.json'], 'read', 'the server passes them through');
+});
+
+test('only a missing squiggles folder means no locks; a squiggle added later changes them', () => {
+  const err = (code) => () => { throw Object.assign(new Error(code), { code }); };
+  assert.deepEqual(squiggleLocks('/d', err('ENOENT')), []);
+  assert.throws(() => squiggleLocks('/d', err('EACCES')), /Can't list \/d\/squiggles/);
+  // The server's signature holds this list, so a new squiggle restarts Codex with its files locked.
+  assert.notDeepEqual(squiggleLocks('/d', () => ['me']), squiggleLocks('/d', () => ['me', 'new']));
+});
+
+test('a deny list that is not a list of rules refuses the turn', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'deny-'));
+  const file = path.join(home, 's.json');
+  for (const deny of ['Read(~/secret/**)', { a: 'Read(~/secret/**)' }, ['Read(~/secret/**)', 1]]) {
+    fs.writeFileSync(file, JSON.stringify({ permissions: { deny } }));
+    assert.throws(() => secretPaths(home, file, undefined, []), /isn't a list of rules/, JSON.stringify(deny));
+    assert.throws(() => lockedPaths(home, file, undefined, []), /isn't a list of rules/, JSON.stringify(deny));
+  }
+  for (const s of [{}, { permissions: {} }, { permissions: { deny: null } }]) {
+    fs.writeFileSync(file, JSON.stringify(s));
+    assert.deepEqual(secretPaths(home, file, undefined, []), [], JSON.stringify(s));
+  }
+  fs.rmSync(home, { recursive: true });
 });

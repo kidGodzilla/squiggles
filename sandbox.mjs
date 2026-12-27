@@ -15,9 +15,12 @@ export const denied = (data) => KEY_FILES.map((f) => path.join(data, f));
 const esc = (s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
 function denyRules(file) {
   // No settings file: no deny list. One that can't be read or parsed throws, so the turn is refused, not run
-  // without the list.
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')).permissions?.deny || []; } catch (e) { if (e.code !== 'ENOENT') throw new Error(`Can't read the deny list in ${file}: ${e.message}`); }
-  return [];
+  // without the list; so does a deny list that isn't a list of rules.
+  let deny;
+  try { deny = JSON.parse(fs.readFileSync(file, 'utf8')).permissions?.deny; } catch (e) { if (e.code === 'ENOENT') return []; throw new Error(`Can't read the deny list in ${file}: ${e.message}`); }
+  if (deny == null) return [];
+  if (!Array.isArray(deny) || deny.some((r) => typeof r !== 'string')) throw new Error(`The deny list in ${file} isn't a list of rules`);
+  return deny;
 }
 function rulePaths(rules, kinds, home, list, keep = new Set()) {
   const out = new Set();
@@ -64,26 +67,32 @@ export const hasProfiles = (version = '') => { const m = /(\d+)\.(\d+)\.\d+/.exe
 // The room's code stays writable for a squiggle working in it.
 export const PROFILE = 'squiggle';
 const OWN_FILES = ['squiggle.json', 'settings.json'];
-export function codexProfile(cwd, roots, data, deny = [], locked = [], code = '', list = (d) => fs.readdirSync(d)) {
+// Every squiggle's own config files. Only a missing squiggles folder means none; any other listing error throws,
+// so the turn is refused rather than run with them writable. The server keeps this in its signature, so a new
+// squiggle restarts Codex with its files locked.
+export function squiggleLocks(data, list = (d) => fs.readdirSync(d)) {
+  const sq = path.join(data, 'squiggles');
+  let ids;
+  try { ids = list(sq); } catch (e) { if (e.code === 'ENOENT') return []; throw new Error(`Can't list ${sq}: ${e.message}`); }
+  return ids.flatMap((x) => OWN_FILES.map((f) => path.join(sq, x, f))).sort();
+}
+export function codexProfile(cwd, roots, data, deny = [], locked = [], code = '', others = squiggleLocks(data)) {
   const fs = { ':root': 'read', ':tmpdir': 'write', '/private/tmp': 'write', [cwd]: 'write' };
   const inside = (a, b) => a === b || a.startsWith(b + path.sep);
   for (const p of [...locked, data, ...(code && !inside(cwd, code) ? [code] : [])]) fs[p] = 'read';
   for (const p of [path.join(data, 'files'), path.join(data, 'research'), ...roots]) fs[p] = 'write';
   // Its own folder is writable, but every squiggle's squiggle.json and settings.json (its own included) grant mode,
   // model, cwd and tools, so they stay read-only, also for a cwd above them in the data folder.
-  const sq = path.join(data, 'squiggles');
-  let ids = [];
-  try { ids = list(sq); } catch { /* no squiggles folder yet */ }
-  const dirs = [...ids.map((x) => path.join(sq, x)), ...[cwd, ...roots].filter((r) => inside(r, data))];
-  for (const d of dirs) for (const f of OWN_FILES) fs[path.join(d, f)] = 'read';
+  for (const p of others) fs[p] = 'read';
+  for (const d of [cwd, ...roots].filter((r) => inside(r, data))) for (const f of OWN_FILES) fs[path.join(d, f)] = 'read';
   for (const d of [...denied(data), ...deny]) fs[d] = 'deny';
   const table = `{${Object.entries(fs).map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`).join(',')}}`;
   return ['-c', `permissions.${PROFILE}.filesystem=${table}`, '-c', `permissions.${PROFILE}.network.enabled=true`, '-c', `default_permissions="${PROFILE}"`];
 }
 
 // The sandbox part of `codex app-server`'s arguments: a profile when this Codex has them, else workspace-write.
-export const codexSandboxArgs = (version, cwd, roots, data, deny = [], locked = [], code = '') => hasProfiles(version)
-  ? codexProfile(cwd, roots, data, deny, locked, code)
+export const codexSandboxArgs = (version, cwd, roots, data, deny = [], locked = [], code = '', others = []) => hasProfiles(version)
+  ? codexProfile(cwd, roots, data, deny, locked, code, others)
   : ['-c', 'sandbox_mode="workspace-write"', '-c', 'sandbox_workspace_write.network_access=true', '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`];
 
 // thread/start and thread/resume name the profile: a resumed thread otherwise gets the permissions saved with it.
