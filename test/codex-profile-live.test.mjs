@@ -1,6 +1,7 @@
 // End to end with a stub Codex 0.180 app-server: every thread runs under the squiggle permission profile.
 // The stub copies Codex: a resumed thread keeps its saved permissions unless thread/resume names a profile.
-// A thread Codex won't move to the profile, or a deny list that can't be read, refuses the turn.
+// A thread Codex won't move to the profile, a deny list or Codex version that can't be read, refuses the turn.
+// Fence settings, the room's code and data stay read-only even for a squiggle working in home.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -27,7 +28,7 @@ const port = () => new Promise((res) => { const s = net.createServer().listen(0,
 
 const stub = `#!/usr/bin/env node
 const fs = require('fs'), path = require('path');
-if (process.argv[2] === '--version') { console.log('codex-cli 0.180.0'); process.exit(0); }
+if (process.argv[2] === '--version') { if (fs.existsSync(${JSON.stringify(path.join(room, 'no-version'))})) process.exit(1); console.log('codex-cli 0.180.0'); process.exit(0); }
 const log = (o) => fs.appendFileSync(path.join(${JSON.stringify(LOG)}, process.env.AGENTS_ID + '.jsonl'), JSON.stringify(o) + '\\n');
 log({ args: process.argv.slice(2) });
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
@@ -69,7 +70,7 @@ async function turn(id) {
 before(async () => {
   for (const d of [HOME, LOG, path.join(DATA, 'runs'), path.dirname(SETTINGS)]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ codex: true }));
-  for (const [id, extra] of [['boss', { lead: true }], ['old', { resume: 'saved-thread' }], ['stale', { resume: 'stale' }], ['fresh', {}]]) {
+  for (const [id, extra] of [['boss', { lead: true }], ['old', { resume: 'saved-thread' }], ['stale', { resume: 'stale' }], ['fresh', {}], ['nover', {}], ['home', {}]]) {
     const d = path.join(DATA, 'squiggles', id); fs.mkdirSync(d, { recursive: true });
     fs.writeFileSync(path.join(d, 'squiggle.json'), JSON.stringify({ name: id, role: 'Test', cwd: '~', every: 0, paused: true, permissionMode: 'auto', model: 'gpt-6.1-sol', ...extra }));
     fs.writeFileSync(path.join(d, 'charter.md'), 'Test fixture.\n'); fs.writeFileSync(path.join(d, 'journal.md'), '');
@@ -84,6 +85,25 @@ after(async () => {
   if (server && server.exitCode === null) { server.kill(); await new Promise((r) => { server.on('exit', r); setTimeout(r, 3000); }); }
   await sleep(500);
   fs.rmSync(room, { recursive: true, force: true });
+});
+
+test('an unreadable Codex version refuses the turn and is not remembered', async () => {
+  fs.writeFileSync(path.join(room, 'no-version'), '');
+  await turn('nover');
+  assert.ok(events('nover').some((e) => e.k === 'log' && /Can't read the Codex version/.test(e.text)), JSON.stringify(events('nover').slice(-4)));
+  assert.ok(!calls('nover').some((x) => x.args), 'no server without a version');
+  fs.rmSync(path.join(room, 'no-version'));
+  await turn('nover');
+  assert.ok(calls('nover').some((x) => x.method === 'turn/start'), 'runs once the version reads');
+});
+
+test('a squiggle working in home cannot rewrite its fence, the room code or the room data', async () => {
+  await turn('home');
+  const args = calls('home').find((x) => x.args).args.join(' ');
+  const mode = (p) => (args.match(new RegExp(`${JSON.stringify(p).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}="(\\w+)"`)) || [])[1];
+  assert.equal(mode(HOME), 'write');
+  for (const p of [path.join(HOME, '.codex'), path.join(HOME, '.claude', 'settings.json'), path.join(HOME, '.claude', 'hooks'), DATA, SRC]) assert.equal(mode(p), 'read', p);
+  for (const p of [path.join(DATA, 'squiggles', 'home'), path.join(DATA, 'files')]) assert.equal(mode(p), 'write', p);
 });
 
 test('a resumed thread is moved onto the profile, and the turn runs', async () => {
@@ -107,11 +127,12 @@ test('a deny list change restarts the server; a broken settings file refuses the
   await turn('fresh');
   assert.equal(calls('fresh').filter((x) => x.args).length, 1);
   fs.mkdirSync(path.join(HOME, '.aws'));
-  fs.writeFileSync(SETTINGS, JSON.stringify({ permissions: { deny: ['Read(~/.aws/**)'] } }));
+  fs.writeFileSync(SETTINGS, JSON.stringify({ permissions: { deny: ['Read(~/.aws/**)', 'Edit(~/.gitconfig)'] } }));
   await turn('fresh');
   const starts = calls('fresh').filter((x) => x.args);
   assert.equal(starts.length, 2, 'restarted with the new list');
   assert.ok(starts[1].args.some((a) => a.includes(`${JSON.stringify(path.join(HOME, '.aws'))}="deny"`)), starts[1].args.join(' '));
+  assert.ok(starts[1].args.some((a) => a.includes(`${JSON.stringify(path.join(HOME, '.gitconfig'))}="read"`)), 'an Edit deny is read-only');
   fs.writeFileSync(SETTINGS, '{ not json');
   await turn('fresh');
   assert.ok(events('fresh').some((e) => e.k === 'log' && /Can't read the deny list/.test(e.text)), JSON.stringify(events('fresh').slice(-4)));

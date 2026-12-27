@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { codexProfile, codexSandboxArgs, denied, hasProfiles, secretPaths } from '../sandbox.mjs';
+import { codexProfile, codexSandboxArgs, denied, hasProfiles, lockedPaths, secretPaths } from '../sandbox.mjs';
 import { KEY_FILES } from '../fence.mjs';
 
 const table = (args) => {
@@ -60,4 +60,22 @@ test('Codex before 0.180 keeps workspace-write; 0.180+ gets the profile', () => 
   const now = codexSandboxArgs('codex-cli 0.180.0', '/w/repo', ['/w/sq'], '/w/data', ['/h/.aws']);
   assert.ok(!now.some((a) => a.includes('sandbox_mode')));
   assert.equal(table(now)['/h/.aws'], 'deny');
+});
+
+test('Edit and Write denies, and the fence settings, are read-only paths', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'locked-'));
+  const file = path.join(home, 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({ permissions: { deny: ['Edit(~/.gitconfig)', 'Write(~/bin/**)', 'Read(~/.aws/**)', 'Bash(rm *)'] } }));
+  const got = lockedPaths(home, file, () => [], []);
+  for (const p of ['.gitconfig', 'bin', '.claude/settings.json', '.claude/settings.local.json', '.claude/hooks', '.codex']) assert.ok(got.includes(path.join(home, p)), p);
+  assert.ok(!got.includes(path.join(home, '.aws')), 'Read denies stay in secretPaths');
+  fs.rmSync(home, { recursive: true });
+});
+
+test('the profile keeps room code and data read-only, own folder and drop folders writable', () => {
+  const t = table(codexProfile('/h', ['/d/squiggles/me'], '/d', ['/h/.aws'], ['/h/.codex'], '/h/room'));
+  for (const p of ['/h/.codex', '/d', '/h/room']) assert.equal(t[p], 'read', p);
+  for (const p of ['/h', '/d/squiggles/me', '/d/files', '/d/research']) assert.equal(t[p], 'write', p);
+  assert.equal(t['/h/.aws'], 'deny');
+  assert.equal(table(codexProfile('/h/room/sub', [], '/d', [], [], '/h/room'))['/h/room'], undefined, 'a squiggle working in the room code can edit it');
 });

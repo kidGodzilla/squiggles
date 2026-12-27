@@ -8,33 +8,33 @@ import { KEY_FILES, HOME_FENCE } from './fence.mjs';
 // Unreadable to the squiggle's commands: the room link key files in the data dir.
 export const denied = (data) => KEY_FILES.map((f) => path.join(data, f));
 
-// Claude's Read deny list (~/.claude/settings.json) as home paths. "~/x/**" is ~/x; "//**/x" is its copy under
-// home; literal paths go in whether or not they exist; a * in the last part is matched against that folder
-// ("*.pem" finds home's .pem files only). Globs that can't be one path (".env" anywhere, a * mid-path) stay with
-// the text fence. KEEP is what tools still need to read: gh's login, the keychains git and gh ask for
-// credentials, npm's config. `more` adds the room fence's own folders (Downloads, Desktop, Documents, .ssh).
-const KEEP = new Set(['.config/gh/hosts.yml', 'Library/Keychains', '.npmrc']);
+// Claude's deny list (~/.claude/settings.json) as home paths. "~/x/**" is ~/x; "//**/x" is its copy under home;
+// literal paths go in whether or not they exist; a * in the last part is matched against that folder ("*.pem"
+// finds home's .pem files only). Globs that can't be one path (".env" anywhere, a * mid-path) stay with the text
+// fence. `more` adds the room fence's own folders (Downloads, Desktop, Documents, .ssh).
 const esc = (s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
-export function secretPaths(home = os.homedir(), file = path.join(home, '.claude', 'settings.json'), list = (d) => fs.readdirSync(d), more = HOME_FENCE) {
+function denyRules(file) {
   // No settings file: no deny list. One that can't be read or parsed throws, so the turn is refused, not run
   // without the list.
-  let deny = [];
-  try { deny = JSON.parse(fs.readFileSync(file, 'utf8')).permissions?.deny || []; } catch (e) { if (e.code !== 'ENOENT') throw new Error(`Can't read the deny list in ${file}: ${e.message}`); }
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')).permissions?.deny || []; } catch (e) { if (e.code !== 'ENOENT') throw new Error(`Can't read the deny list in ${file}: ${e.message}`); }
+  return [];
+}
+function rulePaths(rules, kinds, home, list, keep = new Set()) {
   const out = new Set();
-  for (const rule of [...deny, ...more]) {
-    const m = /^Read\((.+)\)$/.exec(rule);
-    if (!m) continue;
-    let rel = m[1];
+  for (const rule of rules) {
+    const m = /^(\w+)\((.+)\)$/.exec(rule);
+    if (!m || !kinds.includes(m[1])) continue;
+    let rel = m[2];
     if (rel.startsWith('~/')) rel = rel.slice(2);
     else if (rel.startsWith('//**/')) rel = rel.slice(5);
     else continue;
     rel = rel.replace(/\/\*\*$/, '');
-    if (KEEP.has(rel)) continue;
+    if (keep.has(rel)) continue;
     const parts = rel.split('/'), last = parts.pop();
     if (!last || parts.some((x) => x.includes('*')) || last.includes('**')) continue;
     const dir = path.join(home, ...parts);
     // Literal paths go in even when node can't see them: macOS privacy protection hides some folders from node
-    // while a Codex command may still reach them, and Codex accepts "deny" on a missing path (blocks creating it).
+    // while a Codex command may still reach them, and Codex accepts a rule on a missing path (blocks creating it).
     if (!last.includes('*')) { out.add(path.join(dir, last)); continue; }
     const re = new RegExp(`^${last.split('*').map(esc).join('.*')}$`);
     let names = [];
@@ -43,24 +43,39 @@ export function secretPaths(home = os.homedir(), file = path.join(home, '.claude
   }
   return [...out];
 }
+// Read denies: unreadable. KEEP is what tools still need to read: gh's login, the keychains git and gh ask for
+// credentials, npm's config. So a Codex squiggle can read the gh token, as a Claude one can through gh.
+const KEEP = new Set(['.config/gh/hosts.yml', 'Library/Keychains', '.npmrc']);
+export const secretPaths = (home = os.homedir(), file = path.join(home, '.claude', 'settings.json'), list = (d) => fs.readdirSync(d), more = HOME_FENCE) =>
+  rulePaths([...denyRules(file), ...more], ['Read'], home, list, KEEP);
+// Edit and Write denies: read-only, plus what a squiggle could rewrite to loosen its own fence next turn: Claude's
+// settings and hooks, Codex's config and hooks.
+const LOCKED = ['.claude/settings.json', '.claude/settings.local.json', '.claude/hooks', '.codex'];
+export const lockedPaths = (home = os.homedir(), file = path.join(home, '.claude', 'settings.json'), list = (d) => fs.readdirSync(d), more = HOME_FENCE) =>
+  [...new Set([...rulePaths([...denyRules(file), ...more], ['Edit', 'Write'], home, list), ...LOCKED.map((p) => path.join(home, p))])];
 
 // Permission profiles arrived in Codex 0.180; older Codex keeps sandbox_mode="workspace-write" and the hook alone.
 export const hasProfiles = (version = '') => { const m = /(\d+)\.(\d+)\.\d+/.exec(version); return !!m && (+m[1] > 0 || +m[2] >= 180); };
 
 // A permission profile replaces sandbox_mode="workspace-write". Same reach as before (read everywhere, write the
-// workspace, writable roots and temp, network on) plus "deny" on the denied paths.
+// workspace, writable roots and temp, network on), plus: "deny" on the denied paths; "read" on the locked paths,
+// the room's code and its data folder, except the drop folders a squiggle writes to (files, research) and its
+// own folder (in roots). The most specific path wins, and a read-only folder can't be renamed out of the way.
+// The room's code stays writable for a squiggle working in it.
 export const PROFILE = 'squiggle';
-export function codexProfile(cwd, roots, data, extra = []) {
+export function codexProfile(cwd, roots, data, deny = [], locked = [], code = '') {
   const fs = { ':root': 'read', ':tmpdir': 'write', '/private/tmp': 'write', [cwd]: 'write' };
-  for (const r of roots) fs[r] = 'write';
-  for (const d of [...denied(data), ...extra]) fs[d] = 'deny';
+  const inside = (a, b) => a === b || a.startsWith(b + path.sep);
+  for (const p of [...locked, data, ...(code && !inside(cwd, code) ? [code] : [])]) fs[p] = 'read';
+  for (const p of [path.join(data, 'files'), path.join(data, 'research'), ...roots]) fs[p] = 'write';
+  for (const d of [...denied(data), ...deny]) fs[d] = 'deny';
   const table = `{${Object.entries(fs).map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`).join(',')}}`;
   return ['-c', `permissions.${PROFILE}.filesystem=${table}`, '-c', `permissions.${PROFILE}.network.enabled=true`, '-c', `default_permissions="${PROFILE}"`];
 }
 
 // The sandbox part of `codex app-server`'s arguments: a profile when this Codex has them, else workspace-write.
-export const codexSandboxArgs = (version, cwd, roots, data, extra = []) => hasProfiles(version)
-  ? codexProfile(cwd, roots, data, extra)
+export const codexSandboxArgs = (version, cwd, roots, data, deny = [], locked = [], code = '') => hasProfiles(version)
+  ? codexProfile(cwd, roots, data, deny, locked, code)
   : ['-c', 'sandbox_mode="workspace-write"', '-c', 'sandbox_workspace_write.network_access=true', '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`];
 
 // thread/start and thread/resume name the profile: a resumed thread otherwise gets the permissions saved with it.
