@@ -186,7 +186,23 @@ test('Codex can wait for a task status or remote job but cannot register a local
   }
   const closed = createWaits({ file: tmp(), waitHosts: '' });
   assert.throws(() => closed.add({ ...ask, pid: 42, host: 'ops@worker', waitHosts: 'ops@worker' }), denied);
-  assert.equal(closed.add({ ...ask, provider: 'muse', pid: 42, host: 'guest@worker' }).host, 'guest@worker');
+  assert.throws(() => closed.add({ ...ask, provider: 'muse', pid: 42, host: 'guest@worker' }), denied);
+});
+
+test('the allowlist covers all runtimes and is checked again before a persisted probe', async () => {
+  const file = tmp();
+  let time = 0;
+  const store = (waitHosts) => createWaits({ file, waitHosts, now: () => time });
+  const allow = store('ops@worker');
+  const ask = { by: 'fixture', what: 'remote check', pid: 42 };
+  for (const provider of ['claude', 'muse', 'pi', 'cursor', undefined]) {
+    assert.throws(() => allow.add({ ...ask, provider, host: 'guest@worker' }), /Ask the lead/);
+  }
+  const entry = allow.add({ ...ask, provider: 'claude', host: 'ops@worker' });
+  time += 30000;
+  const revoked = store('');
+  await revoked.tick({ exec: () => assert.fail('must not contact an unlisted host') });
+  assert.match(revoked.get(entry.id).lastFail, /Ask the lead/);
 });
 test('Codex hosted file waits persist as existence-only and never publish returned content', async () => {
   const file = tmp(), waitHosts = 'ops@worker';

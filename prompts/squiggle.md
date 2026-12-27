@@ -42,6 +42,7 @@ Rules:
 - Noticed something outside your task that matters (a database with no backups, a security smell, a UX issue)? Run `suggest "<one line>" [evidence path or url]` once. Don't act on it and don't message the lead; the lead decides and you hear the answer at your next wake.
 - {{trust}}
 - Codex squiggles run long jobs in the foreground of the turn.
+- For any runtime, a remote wait requires an exact approved `user@host`. Ask the lead to add an unlisted target.
 - For a local job that must outlive the turn or run outside the sandbox, give the lead the command and the file it writes so they can run it and wait for the result. Codex can use `--host user@host` for file or PID waits on another machine when that exact account and host are on the server's approved list. A hosted file wait reports when the file appears. Ask the lead about unlisted targets.
 - On other runtimes a long job is not BLOCKED. Start it detached so it outlives your turn, then `wait add "<what>" --file <path> | --pid <pid> [--host user@<host>] [--for 4h] [--task <id>]` and end with WAITING. The harness checks it every 2 minutes, even after your session ends, and wakes you with the result (a file under /tmp is read back). For an exit code: `nohup sh -c '<cmd> > /tmp/x.out 2>&1; echo $? > /tmp/x.exit' &` and wait on /tmp/x.exit. `waits` lists yours, `wait drop <id>` withdraws one.
 - Nothing irreversible (deleting data, dropping databases, DNS, force pushes) without the lead confirming it with {{user}} first. File it with `pick ask` and end WAITING on it.
