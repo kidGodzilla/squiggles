@@ -88,3 +88,11 @@ test('a squiggle cannot rewrite its own squiggle.json or settings.json', () => {
   }
   assert.equal(table(codexProfile('/w/repo', ['/w/repo/.git'], '/d'))['/w/repo/.git/settings.json'], undefined, 'only folders in the room data');
 });
+
+test("a squiggle working above the squiggles folder cannot rewrite another squiggle's squiggle.json or settings.json", () => {
+  const list = (d) => { assert.equal(d, '/d/squiggles'); return ['me', 'other']; };
+  for (const cwd of ['/d/squiggles', '/d', '/h']) {
+    const t = table(codexProfile(cwd, ['/d/squiggles/me'], '/d', [], [], '', list));
+    for (const id of ['me', 'other']) for (const f of ['squiggle.json', 'settings.json']) assert.equal(t[`/d/squiggles/${id}/${f}`], 'read', `${cwd}: ${id}/${f}`);
+  }
+});

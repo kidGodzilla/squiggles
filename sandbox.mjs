@@ -64,13 +64,18 @@ export const hasProfiles = (version = '') => { const m = /(\d+)\.(\d+)\.\d+/.exe
 // The room's code stays writable for a squiggle working in it.
 export const PROFILE = 'squiggle';
 const OWN_FILES = ['squiggle.json', 'settings.json'];
-export function codexProfile(cwd, roots, data, deny = [], locked = [], code = '') {
+export function codexProfile(cwd, roots, data, deny = [], locked = [], code = '', list = (d) => fs.readdirSync(d)) {
   const fs = { ':root': 'read', ':tmpdir': 'write', '/private/tmp': 'write', [cwd]: 'write' };
   const inside = (a, b) => a === b || a.startsWith(b + path.sep);
   for (const p of [...locked, data, ...(code && !inside(cwd, code) ? [code] : [])]) fs[p] = 'read';
   for (const p of [path.join(data, 'files'), path.join(data, 'research'), ...roots]) fs[p] = 'write';
-  // Its own folder is writable, but its squiggle.json and settings.json grant its mode, model, cwd and tools.
-  for (const r of [cwd, ...roots]) if (inside(r, data)) for (const f of OWN_FILES) fs[path.join(r, f)] = 'read';
+  // Its own folder is writable, but every squiggle's squiggle.json and settings.json (its own included) grant mode,
+  // model, cwd and tools, so they stay read-only, also for a cwd above them in the data folder.
+  const sq = path.join(data, 'squiggles');
+  let ids = [];
+  try { ids = list(sq); } catch { /* no squiggles folder yet */ }
+  const dirs = [...ids.map((x) => path.join(sq, x)), ...[cwd, ...roots].filter((r) => inside(r, data))];
+  for (const d of dirs) for (const f of OWN_FILES) fs[path.join(d, f)] = 'read';
   for (const d of [...denied(data), ...deny]) fs[d] = 'deny';
   const table = `{${Object.entries(fs).map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`).join(',')}}`;
   return ['-c', `permissions.${PROFILE}.filesystem=${table}`, '-c', `permissions.${PROFILE}.network.enabled=true`, '-c', `default_permissions="${PROFILE}"`];
