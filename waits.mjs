@@ -11,7 +11,7 @@ import { mask } from './asks.mjs';
 
 const MIN = 6e4, HOUR = 36e5;
 const STATES = ['todo', 'doing', 'waiting', 'blocked', 'review', 'done'];
-const CODEX_WAIT_ADVICE = 'Codex squiggles run long jobs in the foreground of the turn. If a job must outlive the turn or run outside the sandbox, hand it to the lead to run and wait for.';
+const CODEX_WAIT_ADVICE = 'Codex squiggles run long jobs in the foreground of the turn. If a job must outlive the turn or run outside the sandbox, give the lead the command and the file it writes so they can run it and wait for the result.';
 const MAX_OPEN = 5, MAX_FAILS = 10, SHOW = 2048;
 // A host reached through a relay (such as a VPN mesh) can take over 10s to answer the first connect after idle, and a session can stall
 // after connecting: 25s to connect, keepalives drop a stall after 15s, inside the 45s the check gets.
@@ -58,7 +58,7 @@ export function createWaits({ file, now = () => Date.now() }) {
   const save = (s) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(s, null, 1)); };
   function add({ by, what, file: f, pid, host, every, max, task, state, provider }) {
     if (!by) throw err('only a squiggle files a wait', 403);
-    if (provider === 'codex' && (f != null || pid != null)) throw err(CODEX_WAIT_ADVICE, 403);
+    if (provider === 'codex' && !host && (f != null || pid != null)) throw err(CODEX_WAIT_ADVICE, 403);
     what = String(what || '').trim().slice(0, 200);
     if (!what) throw err('wait add "<what>" --file <path> | --pid <pid> [--host <user@host>] [--every 2m] [--for 4h] [--task <id>]');
     if (state != null && !task) throw err('--until <status> needs --task <id>');
