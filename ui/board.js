@@ -624,7 +624,7 @@ function renderUsage() { // again on each Team render: on a cold load the number
   const paid = u.squiggles.filter((s) => s.share > 0), top = paid[0]?.share || 1, free = u.squiggles.filter((s) => !s.share);
   const sq = (s) => { const made = s.share - s.nothingShare, some = s.nothingShare >= 5e-4, tip = `${ownerName(s.id)}: ${wk(s.share)} of Claude use over ${s.turns} turns, ${wk(s.nothingShare)} produced nothing, ${s.reread ?? 0} read per 1 written`;
     return `<div class="ugq" title="${esc(tip)}"><span>${esc(ownerName(s.id))}</span><span class="ugst"><i style="width:${made / top * 100}%"></i>${some ? `<em style="width:${s.nothingShare / top * 100}%"></em>` : ''}</span><b>${wk(s.share)}</b><small>${some ? `${wk(s.nothingShare)} nothing` : ''}</small></div>`; };
-  const t = u.turns, html = `${(u.providers || []).map((p) => `<p class="ugp">${esc(p.text)}</p>`).join('')}<p class="ugp">${!live ? 'No limit reading this week yet.' : `The week is ${pc(through)} through.${pace == null ? '' : pace >= 1 ? ' At this pace the limit runs out before it resets.' : ` At this pace it ends near ${pc(pace)}.`}`}</p>
+  const t = u.turns, html = `${(B.usageProviders || []).map((p) => `<p class="ugp">${esc(p.text)}</p>`).join('')}<p class="ugp">${!live ? 'No limit reading this week yet.' : `The week is ${pc(through)} through.${pace == null ? '' : pace >= 1 ? ' At this pace the limit runs out before it resets.' : ` At this pace it ends near ${pc(pace)}.`}`}</p>
     <div class="ugts">${tile('Used so far', used(w), `${used(prev)} last week`)}${tile('Finished', n(w.finished), `${n(prev?.finished ?? 0)} last week`)}${tile('Merged', n(w.merged), `${n(prev?.merged ?? 0)} last week`)}${tile('Per merged task', wk(w.perMerged), `${wk(prev?.perMerged)} last week`)}</div>
     <h4>Last ${weeks.length} limit weeks</h4>
     <div class="ugw"><table><thead><tr><th>Week</th><th class="ugl">Limit used</th><th class="ugh">Finished</th><th>Merged</th><th>Per merged</th></tr></thead><tbody>${weeks.slice().reverse().map(row).join('')}</tbody></table></div>
@@ -640,7 +640,14 @@ function renderUsage() { // again on each Team render: on a cold load the number
 async function loadUsage() {
   renderUsage();
   if (Date.now() - B.usageAt < 6e4) return; B.usageAt = Date.now();
-  B.usage = await api('/usage?days=7').catch(() => null) || B.usage; renderUsage();
+  await Promise.all([
+    api('/usage?days=7&providers=0').then((usage) => {
+      if (usage?.weeks) { B.usage = usage; renderUsage(); }
+    }).catch(() => {}),
+    api('/usage/providers').then((providers) => {
+      if (Array.isArray(providers)) { B.usageProviders = providers; renderUsage(); }
+    }).catch(() => {}),
+  ]);
 }
 const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}k`);
 const spend = (c) => (c.cost ? `$${c.today.toFixed(2)} today, $${c.cost.toFixed(2)} in 7 days` : `${tokens(c.in + c.out)} tokens in 7 days`);

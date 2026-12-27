@@ -2177,12 +2177,11 @@ const server = http.createServer(async (req, res) => {
     // The user's load: reads every chat log, so one minute's cache per day count.
     if (url.pathname === '/api/load') { const n = Math.max(1, Math.min(90, +url.searchParams.get('days') || 7)), c = loadCache[n];
       return json(res, c && Date.now() - c.at < 60e3 ? c.v : (loadCache[n] = { at: Date.now(), v: ownerLoad({ root: DATA, days: n }) }).v); }
+    if (url.pathname === '/api/usage/providers') return json(res, await providerReadings());
     if (url.pathname === '/api/usage') { const n = Math.max(1, Math.min(28, +url.searchParams.get('days') || 7)), c = usageCache[n];
-      const [usage, providers] = await Promise.all([
-        c && Date.now() - c.at < 60e3 ? c.v : (usageCache[n] = { at: Date.now(), v: usageReport({ root: DATA, days: n }) }).v,
-        providerReadings(),
-      ]);
-      return json(res, { ...usage, providers }); }
+      const usage = c && Date.now() - c.at < 60e3 ? c.v : (usageCache[n] = { at: Date.now(), v: usageReport({ root: DATA, days: n }) }).v;
+      if (url.searchParams.get('providers') === '0') return json(res, usage);
+      return json(res, { ...usage, providers: await providerReadings() }); }
     if (url.pathname === '/api/cost') return json(res, ledger.summary(Math.max(1, Math.min(90, +url.searchParams.get('days') || 1))));
     if (url.pathname === '/api/quit' && req.method === 'POST') { // the lead or the unlocked page; `by` from the process tree, not the body
       const b = await body(req, res), c = await callerSquiggle(req), passcode = !!roomCfg().passcode?.hash, owner = () => { try { return pass.session(req); } catch { return false; } };

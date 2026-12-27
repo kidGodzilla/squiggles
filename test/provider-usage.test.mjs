@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { codexUsage, museUsage, googleUsage, collectProviderUsage } from '../provider-usage.mjs';
 
 test('Codex identifies windows by duration and converts reset seconds', () => {
@@ -72,12 +73,41 @@ test('collectors use only quota commands and return sanitized readings and failu
     ] } } }));
   `);
   const rows = await collectProviderUsage({ codex, muse, google });
+  const beforeReset = await collectProviderUsage({ codex, muse, google }, () => 1699999999999);
+  assert.equal(beforeReset[0].text, 'Codex: 5-hour 40% used, resets 2023-11-14 22:13 UTC · Weekly no reading');
   assert.deepEqual(rows.map((r) => r.text), [
-    'Codex: 5-hour 40% used, resets 2023-11-14 22:13 UTC · Weekly no reading',
+    'Codex: 5-hour 40% used, reset unknown · Weekly no reading',
     'Muse: signed out',
     'Google: 5-hour no reading · Weekly 50% used, reset unknown',
   ]);
   assert.doesNotMatch(JSON.stringify(rows), /fixture-account/);
   const failed = await collectProviderUsage({ codex: dir + '/missing', muse, google });
   assert.equal(failed[0].text, 'Codex: unavailable');
+});
+
+test('Team renders local usage while provider readings are pending', async () => {
+  const source = fs.readFileSync(new URL('../ui/board.js', import.meta.url), 'utf8');
+  const loadUsage = /^async function loadUsage\(\) \{[\s\S]*?^}$/m.exec(source)[0];
+  const providers = Promise.withResolvers();
+  const painted = Promise.withResolvers();
+  const B = { usageAt: 0 };
+  const local = { weeks: [{}] };
+  const rows = [{ text: 'Codex: 5-hour 40% used, reset unknown' }];
+  const load = vm.runInNewContext(loadUsage + '\nloadUsage()', {
+    B,
+    api: (url) => {
+      if (url === '/usage?days=7&providers=0') return Promise.resolve(local);
+      assert.equal(url, '/usage/providers');
+      return providers.promise;
+    },
+    renderUsage: () => { if (B.usage) painted.resolve(); },
+  });
+  // Await only the local continuation. Awaiting load here would also wait for providers.
+  await Promise.resolve();
+  assert.equal(B.usage, local);
+  await painted.promise;
+  assert.equal(B.usageProviders, undefined);
+  providers.resolve(rows);
+  await load;
+  assert.equal(B.usageProviders, rows);
 });
