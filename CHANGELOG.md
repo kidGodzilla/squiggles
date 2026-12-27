@@ -323,6 +323,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- Meeting times reject impossible calendar dates (such as `2026-02-30`) and out-of-range 12-hour times (`0am`, `0pm`, `13pm`) instead of silently rolling them over.
 - Remote file and PID waits from every runtime require an exact `user@host` listed in the server’s `AGENTS_WAIT_HOSTS` setting.
 - Chat and 1:1 fold background-turn updates together and hide routine waiting lines, while keeping replies to people visible.
 - The command guard accepts quoted find patterns and literal Git wording while still refusing real uploads.

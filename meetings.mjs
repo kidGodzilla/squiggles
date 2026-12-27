@@ -14,12 +14,17 @@ export function parseWhen(text, now = new Date()) {
   const t = /(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(s);
   if (!t) throw new Error(`no time in "${text}": use e.g. "2026-10-15 09:00", "tomorrow 9:00" or "mon 14:30"`);
   let h = Number(t[1]); const m = Number(t[2] || 0);
+  if (t[3] && (h < 1 || h > 12)) throw new Error(`bad time in "${text}"`);
   if (t[3] === 'pm' && h < 12) h += 12; if (t[3] === 'am' && h === 12) h = 0;
   if (h > 23 || m > 59) throw new Error(`bad time in "${text}"`);
   const day = s.slice(0, t.index).trim().replace(/[t,]$/, '').trim();
   const d = new Date(now); d.setHours(h, m, 0, 0);
   const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
-  if (iso) d.setFullYear(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+  if (iso) {
+    const y = Number(iso[1]), mo = Number(iso[2]), da = Number(iso[3]);
+    d.setFullYear(y, mo - 1, da);
+    if (d.getFullYear() !== y || d.getMonth() !== mo - 1 || d.getDate() !== da) throw new Error(`bad date in "${text}"`);
+  }
   else if (day === 'tomorrow') d.setDate(d.getDate() + 1);
   else if (day && day !== 'today') {
     const w = DAYS.indexOf(day.slice(0, 3)); if (w < 0) throw new Error(`unknown day "${day}"`);
