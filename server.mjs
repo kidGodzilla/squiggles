@@ -728,8 +728,8 @@ function cursorTurn(s, prompt) {
   proc.stderr.setEncoding('utf8');
   proc.stderr.on('data', stderr.push);
   proc.on('error', (e) => stderr.push((e.code === 'ENOENT' ? 'cursor-agent not found: install the Cursor CLI' : e.message) + '\n'));
-  afterCursorExit(proc, (code) => {
-    const msg = stderr.summary(done?.result, code);
+  afterCursorExit(proc, (code, forced) => {
+    const msg = stderr.summary(done?.result, code, forced);
     if (stopped === 'cap') return end(lastText, true, 'error_max_turns');
     if (stopped) return end(lastText, true, 'interrupted');
     if (done && !done.is_error) return end(String(done.result || lastText).trim(), false);

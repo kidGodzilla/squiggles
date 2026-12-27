@@ -4,22 +4,23 @@ import { maskText } from '../secrets.mjs';
 export function afterCursorExit(proc, done, drainMs = 1500) {
   let timer, finished = false;
   const exit = (code) => {
-    timer = setTimeout(() => {
-      proc.stdout?.destroy();
-      proc.stderr?.destroy();
-      finish(code);
-    }, drainMs);
+    timer = setTimeout(() => finish(code, true), drainMs);
   };
-  function finish(code) {
+  const close = (code) => finish(code, false);
+  function finish(code, forced) {
     if (finished) return;
     finished = true;
     clearTimeout(timer);
     proc.removeListener('exit', exit);
-    proc.removeListener('close', finish);
-    done(code);
+    proc.removeListener('close', close);
+    if (forced) {
+      proc.stdout?.destroy();
+      proc.stderr?.destroy();
+    }
+    done(code, forced);
   }
   proc.once('exit', exit);
-  proc.once('close', finish);
+  proc.once('close', close);
 }
 
 const maxRecord = 64 * 1024;
@@ -50,8 +51,9 @@ export function cursorStderr(onRecord) {
       from = newline + 1;
     }
   }
-  function summary(result, code) {
-    record();
+  function summary(result, code, forced = false) {
+    if (forced) { pending = ''; oversized = false; }
+    else record();
     return [result == null ? '' : maskText(String(result)), tail.trim(), `exit ${code}`].filter(Boolean).join(': ');
   }
   return { push, summary };

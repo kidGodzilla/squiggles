@@ -2,18 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { afterCursorExit } from '../cursor/stderr.mjs';
+import { afterCursorExit, cursorStderr } from '../cursor/stderr.mjs';
 
 test('Cursor finishes after a bounded drain even when inherited pipes stay open', async () => {
   const proc = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
   const result = new EventEmitter();
-  let stderr = '', calls = 0;
-  proc.stderr.on('data', (chunk) => { stderr += chunk; });
-  afterCursorExit(proc, (code) => { calls++; result.emit('done', code, stderr); }, 20);
+  let calls = 0;
+  const records = [], stderr = cursorStderr((line) => records.push(line));
+  proc.stderr.setEncoding('utf8').on('data', stderr.push);
+  afterCursorExit(proc, (code, forced) => {
+    calls++;
+    result.emit('done', stderr.summary(null, code, forced));
+  }, 20);
   const done = once(result, 'done');
   proc.emit('exit', 7);
-  proc.stderr.write('last error record');
-  assert.deepEqual(await done, [7, 'last error record']);
+  proc.stderr.write('password=FixturePassword\n');
+  proc.stderr.write('incomplete record');
+  assert.deepEqual(await done, ['password=[hidden]: exit 7']);
+  assert.deepEqual(records, ['password=[hidden]']);
   assert.ok(proc.stdout.destroyed && proc.stderr.destroyed);
   proc.emit('close', 7);
   assert.equal(calls, 1);
