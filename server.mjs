@@ -383,10 +383,17 @@ const launchSig = (s) => JSON.stringify([!!s.chrome, modelFor(s), s.permissionMo
 const BUILDS = path.join(ROOT, 'bin', 'builds');
 const buildEnv = () => ({ PATH: `${BUILDS}:${process.env.PATH}`, AGENTS_BUILDS: BUILDS, GRADLE_OPTS: [process.env.GRADLE_OPTS, '-Dorg.gradle.workers.max=2'].filter(Boolean).join(' ') });
 // Also guards the spawn: a missing CLI fails that squiggle's turn, not the server.
-// `jail` runs the whole CLI under sandbox-exec, denied the room's key files and Claude's Read deny list; `own` is its
-// own login. A deny list that can't be read throws, so the turn is refused rather than run unjailed.
+// `jail` runs the whole CLI under sandbox-exec, denied the room's key files and Claude's Read deny list (`extra`,
+// read now unless given); `own` is its own login. A deny list that can't be read throws, so the turn is refused
+// rather than run unjailed. bin/jail comes first on its PATH: macOS won't nest sandboxes, so its swift and
+// xcodebuild skip their own package sandbox.
+const JAIL_BIN = path.join(ROOT, 'bin', 'jail');
 const startCli = (s, bin, args, opts, jail) => {
-  if (jail) [bin, args] = sandboxed(bin, args, DATA, { extra: secretPaths(), own: jail.own || [], cwd: opts?.cwd });
+  if (jail) {
+    const env = opts.env = { ...(opts.env || process.env) };
+    env.PATH = `${JAIL_BIN}:${env.PATH || ''}`;
+    [bin, args] = sandboxed(bin, args, DATA, { extra: jail.extra ?? secretPaths(), own: jail.own || [], cwd: opts.cwd, PATH: env.PATH });
+  }
   const proc = spawn(...(s.lead ? [bin, args] : lowBin(bin, args)), opts);
   guardSpawn(proc, (text) => emit(s.id, { k: 'log', text }));
   if (!s.lead && proc.pid) try { os.setPriority(proc.pid, 10); } catch {}
@@ -663,18 +670,20 @@ async function codexTurn(s, prompt, images = []) {
 // Pi: one `pi --mode rpc` per squiggle, kept between turns, on the session saved as r.piSession.
 // The harness only passes args: keys and providers are pi's own setup (config.piExtensions loads extra ones, e.g. a provider).
 const piKind = (n) => ({ bash: 'cmd', read: 'read', edit: 'edit', write: 'write', grep: 'search', find: 'search', ls: 'search' })[n] || 'tool';
+// The jail is fixed when pi starts, so the deny list is read every turn (an unreadable one throws: the turn is
+// refused) and a change restarts pi, as a new model does.
 function piServer(s) {
-  const r = R(s.id);
-  if (r.cx?.pi && r.cx.model === s.model) return r.cx;
-  if (r.cx) { r.cx.on = null; r.cx.proc.kill('SIGTERM'); r.cx = null; } // another provider, or a new model: start over
+  const r = R(s.id), extra = secretPaths(), sig = JSON.stringify([s.model, [...extra].sort()]);
+  if (r.cx?.pi && r.cx.sig === sig) return r.cx;
+  if (r.cx) { r.cx.on = null; r.cx.proc.kill('SIGTERM'); r.cx = null; } // another provider, a new model or deny list: start over
   if (!r.piSession) { r.piSession = crypto.randomUUID(); saveState(); }
   const ext = (Array.isArray(CONFIG.piExtensions) ? CONFIG.piExtensions : []).map((e) => home(String(e)));
   // --no-extensions: discovered extensions could wrap every tool; pi/guard.ts fences Downloads, Desktop and Documents like claude's --disallowedTools.
   const proc = startCli(s, process.env.PI_BIN || resolveBin('pi'), ['--mode', 'rpc', '--no-approve', '--model', s.model, '--models', s.model, '--session-id', r.piSession,
     '--no-extensions', ...ext.flatMap((e) => ['-e', e]), '-e', path.join(ROOT, 'pi', 'guard.ts'),
     '--no-skills', '--no-prompt-templates', '--no-mcp', '--append-system-prompt', systemPrompt(s)],
-  { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, SQUIGGLES_HOME: DATA } }, { own: [path.join(os.homedir(), '.pi', 'agent', 'auth.json')] });
-  const cx = r.cx = { pi: true, model: s.model, proc, on: null, cmd: (m) => proc.stdin.write(JSON.stringify(m) + '\n') };
+  { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, SQUIGGLES_HOME: DATA } }, { extra, own: [path.join(os.homedir(), '.pi', 'agent', 'auth.json')] });
+  const cx = r.cx = { pi: true, sig, model: s.model, proc, on: null, cmd: (m) => proc.stdin.write(JSON.stringify(m) + '\n') };
   let buf = '';
   proc.stdout.on('data', (chunk) => {
     buf += chunk; let i;

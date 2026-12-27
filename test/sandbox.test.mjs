@@ -141,6 +141,17 @@ test('a sandboxed CLI is refused the key files and extra paths, keeps its own lo
     assert.match(run('mkdir gone && echo z > gone/y', { extra: [path.join(t, 'gone')] }), /not permitted/);
     assert.ok(run('cat sec/auth.json', { extra: [sec] }).startsWith('refused'));
     assert.equal(run(`cat ${own}`, { extra: [own], own: [own] }), 'A');
+    // Renaming a parent of a denied path doesn't move it out from under its rule; the data folder too. Files
+    // inside those parents still write, rename and delete.
+    fs.mkdirSync(path.join(t, 'conf', 'secret'), { recursive: true }); fs.writeFileSync(path.join(t, 'conf', 'secret', 'x'), 'S');
+    const deep = { extra: [path.join(t, 'conf', 'secret')] };
+    assert.match(run('mv conf conf2 && cat conf2/secret/x', deep), /not permitted/);
+    assert.match(run('mv data data2 && cat data2/*', deep), /not permitted/);
+    assert.match(run(`mv ${t} ${t}-2 && cat ${t}-2/conf/secret/x`, deep), /not permitted/);
+    assert.equal(run('echo a > conf/f && mv conf/f conf/g && rm conf/g && echo a > data/n && rm data/n && echo ok', deep), 'ok');
+    // `own` is compared resolved, and never lifts a room key file.
+    assert.equal(run(`cat ${own}`, { extra: [own], own: [own.replace(fs.realpathSync(t), t.replace(/^\/private/, ''))] }), 'A');
+    assert.match(run(`cat data/${KEY_FILES[0]}`, { own: [path.join(data, KEY_FILES[0])] }), /Operation not permitted/);
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });
 
@@ -156,5 +167,34 @@ test('a missing CLI runs bare so spawn reports it; relative and PATH-found CLIs 
   try {
     const own = sandboxed('./cli', ['-c', 'x'], '/w/data', { cwd: d });
     assert.equal(own[0], '/usr/bin/sandbox-exec'); assert.equal(own[1][2], path.join(d, 'cli'));
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("a CLI is looked up on the child's PATH; a path that can't be resolved for any reason but a missing one refuses the turn", async () => {
+  const { sandboxed, real } = await import('../sandbox.mjs');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sbpath-')); fs.copyFileSync('/bin/sh', path.join(d, 'only-here')); fs.chmodSync(path.join(d, 'only-here'), 0o755);
+  try {
+    assert.deepEqual(sandboxed('only-here', [], '/w/data', { PATH: '/usr/bin' }), ['only-here', []]);
+    const j = sandboxed('only-here', [], '/w/data', { PATH: `/usr/bin:${d}` });
+    assert.equal(j[0], '/usr/bin/sandbox-exec'); assert.equal(j[1][2], path.join(d, 'only-here'));
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  const err = (code) => () => { throw Object.assign(new Error(code), { code }); };
+  assert.equal(real('/a/b', (p) => { if (p === '/a') return '/r/a'; throw Object.assign(new Error('x'), { code: 'ENOENT' }); }), '/r/a/b');
+  assert.throws(() => real('/a/b', err('EACCES')), /Can't resolve/);
+  assert.throws(() => real('/a/b', err('ELOOP')), /Can't resolve/);
+});
+
+test("jailed squiggles' swift and xcodebuild skip their own package sandbox; other swift calls pass through", async () => {
+  const { execFileSync } = await import('node:child_process');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sbswift-'));
+  for (const n of ['swift', 'xcodebuild']) fs.writeFileSync(path.join(d, n), `#!/bin/sh\necho ${n} "$@"\n`, { mode: 0o755 });
+  const jail = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', 'bin', 'jail');
+  const run = (n, ...a) => execFileSync(path.join(jail, n), a, { env: { PATH: `${jail}:${d}:/usr/bin:/bin` }, encoding: 'utf8' }).trim();
+  try {
+    assert.equal(run('swift', 'build', '-c', 'release'), 'swift build --disable-sandbox -c release');
+    assert.equal(run('swift', 'test'), 'swift test --disable-sandbox');
+    assert.equal(run('swift', 'package', 'resolve'), 'swift package --disable-sandbox resolve');
+    assert.equal(run('swift', '--version'), 'swift --version');
+    assert.equal(run('xcodebuild', 'build'), 'xcodebuild -IDEPackageSupportDisableManifestSandbox=YES -IDEPackageSupportDisablePluginExecutionSandbox=YES build');
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });

@@ -106,21 +106,36 @@ export const profileProblem = (version, res) => {
 
 // Pi and Cursor have no permission profile the room can set, so the whole CLI runs under sandbox-exec, denied the
 // same paths. Seatbelt matches real paths (/tmp is /private/tmp), so each path is resolved through its nearest
-// existing parent.
-const real = (p) => { let d = p, rest = []; for (;;) { try { return path.join(fs.realpathSync(d), ...rest); } catch { const up = path.dirname(d); if (up === d) return p; rest.unshift(path.basename(d)); d = up; } } };
+// existing parent; any error but a missing path throws, so the turn is refused.
+export const real = (p, realpath = fs.realpathSync) => {
+  let d = p; const rest = [];
+  for (;;) {
+    try { return path.join(realpath(d), ...rest); } catch (e) {
+      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') throw new Error(`Can't resolve ${d}: ${e.message}`);
+      const up = path.dirname(d); if (up === d) return p; rest.unshift(path.basename(d)); d = up;
+    }
+  }
+};
 const sbq = (s) => `"${s.replace(/[\\"]/g, '\\$&')}"`;
+// Rules match on path, so renaming a parent would move a denied path out from under its rule: every parent of a
+// denied path (the room's data folder included) can't be renamed or removed. Files inside them still can.
 export function seatbelt(paths) {
-  const all = [...new Set(paths.map(real))].sort();
-  return `(version 1)(allow default)(deny file-read* file-write* ${all.map((p) => `(subpath ${sbq(p)})`).join(' ')})`;
+  const all = [...new Set(paths.map((p) => real(p)))].sort();
+  const up = new Set();
+  for (const p of all) for (let d = path.dirname(p); !up.has(d); d = path.dirname(d)) { up.add(d); if (d === path.dirname(d)) break; }
+  return `(version 1)(allow default)(deny file-read* file-write* ${all.map((p) => `(subpath ${sbq(p)})`).join(' ')})`
+    + (up.size ? `(deny file-write-unlink ${[...up].sort().map((d) => `(literal ${sbq(d)})`).join(' ')})` : '');
 }
-// Denied: the room's key files in `data` and `extra`, except `own` (the CLI's own login, which it must read).
-// A relative path (against the spawn's cwd) or a name found on PATH is jailed too. Only a CLI that can't start
-// runs bare, so spawn fails with ENOENT and the turn says it could not start; nothing runs unjailed.
-export function sandboxed(bin, args, data, { extra = [], own = [], cwd = process.cwd() } = {}, exec = '/usr/bin/sandbox-exec') {
+// Denied: the room's key files in `data` and `extra`, except `own` (the CLI's own login, which it must read; never
+// a room key file). Paths are compared resolved. A relative path (against the spawn's cwd) or a name found on the
+// child's PATH is jailed too. Only a CLI that can't start runs bare, so spawn fails with ENOENT and the turn says
+// it could not start; nothing runs unjailed.
+export function sandboxed(bin, args, data, { extra = [], own = [], cwd = process.cwd(), PATH = process.env.PATH } = {}, exec = '/usr/bin/sandbox-exec') {
   const exe = (f) => { try { return fs.statSync(f).isFile() && (fs.accessSync(f, fs.constants.X_OK), true); } catch { return false; } };
-  const full = bin.includes('/') ? path.resolve(cwd, bin) : (process.env.PATH || '').split(':').filter(Boolean).map((d) => path.join(d, bin)).find(exe);
+  const full = bin.includes('/') ? path.resolve(cwd, bin) : (PATH || '').split(':').filter(Boolean).map((d) => path.join(d, bin)).find(exe);
   if (!full || !exe(full)) return [bin, args];
-  const skip = new Set(own);
-  const paths = [...denied(data), ...extra].filter((p) => !skip.has(p));
+  const skip = new Set(own.map((p) => real(p)));
+  const keys = denied(data).map((p) => real(p));
+  const paths = [...keys, ...extra.map((p) => real(p)).filter((p) => !skip.has(p))];
   return [exec, ['-p', seatbelt(paths), full, ...args]];
 }
