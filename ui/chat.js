@@ -331,7 +331,7 @@ function paintHead() {
   else {
     const sid = id === 'lead' ? leadId() : id.slice(3), s = S.sq[sid];
     // The 1:1 header's words: Paused, status word or Here, then the note while not idle.
-    if (s) { const st = s.status || 'idle'; sub = (s.paused ? 'Paused' : statusWord(s, st) || 'Here') + (s.note && st !== 'idle' ? ` · ${s.note}` : ''); short = sub.length > 40 ? (s.paused ? 'Paused' : statusWord(s, st) || 'Here') : ''; btn = id === 'lead' ? 'Open office' : 'Open 1:1'; }
+    if (s) { const st = s.status || 'idle'; sub = (s.paused ? 'Paused' : (!quietWait(s, st) && statusWord(s, st)) || 'Here') + (s.note && st !== 'idle' && !quietWait(s, st) ? ` · ${s.note}` : ''); short = sub.length > 40 ? (s.paused ? 'Paused' : statusWord(s, st) || 'Here') : ''; btn = id === 'lead' ? 'Open office' : 'Open 1:1'; }
     else sub = 'Person';
   }
   $('#csub').innerHTML = short ? `<span class="sw">${esc(sub)}</span><span class="sn">${esc(short)}</span>` : esc(sub); $('#copen').hidden = !btn; $('#copen').textContent = btn;
@@ -347,13 +347,14 @@ function agentShape(msgs, sid) {
     if (m.kind === 'status') { if (endShown(lead, m.status, m.text)) h.push({ ...m, word: endWord(m.status, m.proactive, STATUS) }); continue; }
     if (m.kind === 'msg' && m.from.kind === 'squiggle' && m.from.id === sid && !m.wake && !m.state) {
       const t = stripStatus(m.text);
-      if (HANDLED.test(t)) { foldStep(h, ts); continue; }
+      if (!m.imgs?.length && (HANDLED.test(t) || (!t && lead))) { foldStep(h, ts); continue; }
       if (!t && !m.imgs?.length) continue;
-      if (h[h.length - 1]?.rep) foldStep(h, ts); // a report answered in words joins the fold; the answer stands below
-      h.push({ ...m, text: t }); continue;
+      if (foldFirst(h)) foldStep(h, ts); // a report answered in words joins the fold; the answer stands below
+      h.push({ ...m, text: t, own: !m.imgs?.length, plain: t.split('\n')[0].slice(0, 160), ts }); continue;
     }
     const rep = m.kind === 'msg' && m.from.kind === 'harness' && reportLines(m.text);
-    h.push(rep ? { ...m, rep, ts } : m.wake ? { ...m, wakeRow: true } : m); // "From the lead", "Mentioned": a wake row, as in the 1:1
+    if (m.kind === 'msg') h.since = m.from.kind === 'harness' ? ts : null;
+    h.push(m.kind === 'msg' && m.from.kind === 'harness' ? { ...m, rep, wk: wakeText(m.text), ts } : m.wake ? { ...m, wakeRow: true } : m); // "From the lead", "Mentioned": a wake row, as in the 1:1
   }
   return h;
 }
@@ -383,7 +384,7 @@ function streamHtml(msgs) {
 const isWake = (m) => m.kind === 'msg' && (m.from.kind === 'harness' || !!m.wakeRow);
 const quiet = (m) => isWake(m) || (m.kind === 'status' && ['done', 'idle'].includes(m.status));
 const timeHtml = (t) => `<time datetime="${new Date(t).toISOString()}" title="${fullDate(t)}">${hm(t)}</time>`;
-// "N reports handled": opens to the reports it answered, as in the 1:1.
+// "N updates handled": opens to the reports it answered, as in the 1:1.
 function foldHtml(f) {
   const li = ({ r, ts }) => { const x = reportItem(r); return `<div class="cst"><span class="cstn">${x.name ? `<b>${esc(x.name)}</b> ` : ''}${esc(x.text)} ${timeHtml(ts)}</span></div>`; };
   const title = foldTitle(f.fold.length);

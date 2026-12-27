@@ -10,10 +10,11 @@ export const reportHoldMs = (userAt, now = Date.now(), sentAt = 0) => {
 };
 // A held 'Team reports' turn replayed after a restart goes back into the inbox, so it waits like any other batch.
 export const REPORTS_HEAD = 'Team reports:\n';
-const tail = (user) => `\n\nHandle what you can. Tell ${user} only what needs them, in one short message.`;
+const oldTail = (user) => `\n\nHandle what you can. Tell ${user} only what needs them, in one short message.`;
+const tail = (user) => `\n\nHandle what you can. Reply only "Handled." unless ${user} must act or decide; then one short message.`;
 const awayTail = (user) => `\n\n${user[0].toUpperCase()}${user.slice(1)} is away and reads one digest when they're back. Handle what you can. Reply only "Handled." unless something needs them; then one short message.`;
 export const reportsText = (lines, user = 'the user', isAway = false) => `${REPORTS_HEAD}${lines.join('\n')}${(isAway ? awayTail : tail)(user)}`;
 export const reportLines = (text, user = 'the user') => {
-  const s = String(text), t = [tail(user), awayTail(user)].find((x) => s.endsWith(x));
+  const s = String(text), t = [tail(user), awayTail(user), oldTail(user)].find((x) => s.endsWith(x));
   return s.startsWith(REPORTS_HEAD) && t ? [s.slice(REPORTS_HEAD.length, -t.length)] : null;
 };
