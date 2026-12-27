@@ -129,7 +129,7 @@ test('a sandboxed CLI is refused the key files and extra paths, keeps its own lo
   const t = fs.mkdtempSync(path.join(os.tmpdir(), 'sbcli-')), data = path.join(t, 'data'), sec = path.join(t, 'sec'), own = path.join(sec, 'auth.json');
   fs.mkdirSync(data); fs.mkdirSync(sec);
   fs.writeFileSync(path.join(data, KEY_FILES[0]), 'K'); fs.writeFileSync(path.join(sec, 'x'), 'S'); fs.writeFileSync(own, 'A');
-  const run = (cmd, opt) => { const [b, a] = sandboxed('/bin/sh', ['-c', cmd], data, opt); try { return execFileSync(b, a, { cwd: t, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { return `refused ${e.stderr}`; } };
+  const run = (cmd, opt) => { const [b, a] = sandboxed('/bin/sh', ['-c', cmd], data, { home: t, ...opt }); try { return execFileSync(b, a, { cwd: t, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { return `refused ${e.stderr}`; } };
   try {
     assert.equal(run('echo hi > w && cat w'), 'hi');
     assert.match(run(`cat data/${KEY_FILES[0]}`), /Operation not permitted/);
@@ -159,6 +159,21 @@ test('a sandboxed CLI is refused the key files and extra paths, keeps its own lo
     fs.rmSync(login); fs.mkdirSync(path.join(t, 'ldir')); fs.symlinkSync(sec, path.join(t, 'ldir', 'in'));
     assert.match(run(`cat ${t}/ldir/in/x`, { extra: [sec], own: [path.join(t, 'ldir', 'in', 'x')] }), /Operation not permitted/);
     assert.match(run(`cat data/${KEY_FILES[0]}`, { own: [path.join(data, KEY_FILES[0])] }), /Operation not permitted/);
+    // The folder holding the login can't be moved aside, and one already swapped for a link to another CLI's
+    // folder lifts nothing; neither does a login outside the home folder or one with a second hard link.
+    const pi = path.join(t, 'pi', 'agent'), cx = path.join(t, 'cx'), mine = path.join(pi, 'auth.json');
+    fs.mkdirSync(pi, { recursive: true }); fs.mkdirSync(cx); fs.writeFileSync(mine, 'P'); fs.writeFileSync(path.join(cx, 'auth.json'), 'C');
+    const lo = { extra: [mine, path.join(cx, 'auth.json')], own: [mine] };
+    assert.equal(run(`cat ${mine}`, lo), 'P');
+    assert.match(run(`mv ${pi} ${t}/pi/old`, lo), /not permitted/);
+    assert.match(run(`mv ${t}/pi ${t}/pi2`, lo), /not permitted/);
+    fs.renameSync(pi, path.join(t, 'pi', 'old')); fs.symlinkSync(cx, pi);
+    assert.match(run(`cat ${mine}`, lo), /Operation not permitted/);
+    assert.match(run(`cat ${cx}/auth.json`, lo), /Operation not permitted/);
+    fs.rmSync(pi); fs.renameSync(path.join(t, 'pi', 'old'), pi);
+    assert.match(run(`cat ${mine}`, { ...lo, home: cx }), /Operation not permitted/);
+    fs.linkSync(mine, path.join(t, 'pi', 'h'));
+    assert.match(run(`cat ${mine}`, lo), /Operation not permitted/);
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });
 
@@ -185,7 +200,18 @@ test("a sandboxed CLI can't write the locked paths, the room's code and data, or
     assert.match(run(`mv ${conf} ${t}/c2`), /not permitted/);
     assert.match(run(`mv ${me} ${t}/m2`), /not permitted/);
     assert.match(run(`mv ${hooks} ${t}/h2`), /not permitted/);
-    assert.match(run(`ln ${path.join(other, cfg)} ${work}/h && echo x > ${work}/h`), /not permitted/);
+    assert.match(run(`ln ${path.join(other, cfg)} ${work}/h`), /not permitted/);
+    // A writable folder (files, its own folder) can't be removed or swapped; one already swapped for a link to a
+    // locked file or into a locked folder doesn't unlock it.
+    assert.match(run(`rm -rf ${data}/files`), /not permitted/);
+    assert.match(run(`mv ${data}/files ${data}/files2`), /not permitted/);
+    assert.match(run(`mv ${me} ${sq}/me2`), /not permitted/);
+    fs.rmSync(path.join(data, 'files'), { recursive: true }); fs.symlinkSync(path.join(conf, 'settings.json'), path.join(data, 'files'));
+    assert.match(run(`echo x > ${conf}/settings.json`), /not permitted/);
+    fs.rmSync(path.join(data, 'files')); fs.symlinkSync(hooks, path.join(data, 'files'));
+    assert.match(run(`echo x > ${hooks}/x`), /not permitted/);
+    assert.match(run(`echo x > ${data}/files/x`), /not permitted/);
+    fs.rmSync(path.join(data, 'files')); fs.mkdirSync(path.join(data, 'files'));
     assert.equal(fs.readFileSync(path.join(other, cfg), 'utf8'), '{}');
     assert.equal(fs.readFileSync(path.join(conf, 'settings.json'), 'utf8'), '{}');
     // Still writable: its own folder, the drop folders, its cwd, and the room's code when it works there.
