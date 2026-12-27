@@ -8,6 +8,13 @@ const pad = (n) => String(n).padStart(2, '0');
 export const local = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const dateOf = (s) => String(s).slice(0, 10);
 
+// Validate calendar dates independently of local clock changes.
+function validDate(y, m, d) {
+  const date = new Date(0);
+  date.setUTCFullYear(y, m - 1, d);
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}
+
 // "2026-10-15 09:00", "2026-10-15T9:30", "today 15:00", "tomorrow 9am", "mon 9:00" (next Monday, today if still ahead).
 export function parseWhen(text, now = new Date()) {
   const s = String(text || '').trim().toLowerCase();
@@ -21,9 +28,9 @@ export function parseWhen(text, now = new Date()) {
   const d = new Date(now); d.setHours(h, m, 0, 0);
   const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
   if (iso) {
-    const y = Number(iso[1]), mo = Number(iso[2]), da = Number(iso[3]);
-    d.setFullYear(y, mo - 1, da);
-    if (d.getFullYear() !== y || d.getMonth() !== mo - 1 || d.getDate() !== da) throw new Error(`bad date in "${text}"`);
+    const [y, m, day] = iso.slice(1).map(Number);
+    if (!validDate(y, m, day)) throw new Error(`bad date in "${text}"`);
+    d.setFullYear(y, m - 1, day);
   }
   else if (day === 'tomorrow') d.setDate(d.getDate() + 1);
   else if (day && day !== 'today') {
@@ -33,7 +40,13 @@ export function parseWhen(text, now = new Date()) {
   return local(d);
 }
 
-const checkAt = (at) => { if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(at) || isNaN(new Date(at))) throw new Error(`at must be YYYY-MM-DDTHH:MM, got "${at}"`); return at; };
+function checkAt(at) {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(at);
+  if (!parts) throw new Error(`at must be YYYY-MM-DDTHH:MM, got "${at}"`);
+  const [y, m, d, h, minute] = parts.slice(1).map(Number);
+  if (!validDate(y, m, d) || h > 23 || minute > 59) throw new Error(`bad date or time in "${at}"`);
+  return at;
+}
 
 export function createMeetings(root, onChange, { isSquiggle = () => true } = {}) {
   const FILE = path.join(root, 'meetings.json');
