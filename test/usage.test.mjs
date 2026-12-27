@@ -45,6 +45,7 @@ test('usage reads limits, shares of use, weeks and turns that produced nothing',
   });
   const u = await usage({ root, days: 7, weeks: 2, now });
   assert.equal(u.limits.seven_day.used, 0.46); assert.equal(u.limits.seven_day.resetsAt, reset);
+  assert.ok(report({ ...u, providers: [{ text: 'Codex: Weekly 50% used' }] }).includes('Codex: Weekly 50% used'));
   assert.deepEqual(Object.keys(u.limits), ['seven_day']); assert.doesNotMatch([report(u), ...u.text.lines, u.text.summary].join('\n'), /5-hour|\$/); // weekly only, no dollars
   assert.deepEqual(u.turns, { count: 5, nothing: { turns: 2, share: 0.1333 }, journal: { turns: 1, share: 0.2667 } }); // of $15; nothing: ann's $2 and bob, who isn't on Claude; precheck skipped
   const ann = u.squiggles[0]; assert.deepEqual([ann.id, ann.share, ann.turns, ann.nothing, ann.nothingShare, ann.reread], ['ann', 1, 4, 1, 0.1333, 100]);
