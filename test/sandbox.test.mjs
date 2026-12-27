@@ -148,16 +148,57 @@ test('a sandboxed CLI is refused the key files and extra paths, keeps its own lo
     assert.match(run('mv conf conf2 && cat conf2/secret/x', deep), /not permitted/);
     assert.match(run('mv data data2 && cat data2/*', deep), /not permitted/);
     assert.match(run(`mv ${t} ${t}-2 && cat ${t}-2/conf/secret/x`, deep), /not permitted/);
-    assert.equal(run('echo a > conf/f && mv conf/f conf/g && rm conf/g && echo a > data/n && rm data/n && echo ok', deep), 'ok');
+    fs.mkdirSync(path.join(data, 'files'));
+    assert.equal(run('echo a > conf/f && mv conf/f conf/g && rm conf/g && echo a > data/files/n && rm data/files/n && echo ok', deep), 'ok');
     // `own` is compared resolved, and never lifts a room key file.
     assert.equal(run(`cat ${own}`, { extra: [own], own: [own.replace(fs.realpathSync(t), t.replace(/^\/private/, ''))] }), 'A');
+    // A login swapped for a link to another denied file stays denied, and so does the file.
+    const login = path.join(t, 'login.json'); fs.symlinkSync(path.join(sec, 'x'), login);
+    assert.match(run(`cat ${login}`, { extra: [login, path.join(sec, 'x')], own: [login] }), /Operation not permitted/);
+    assert.match(run(`cat ${sec}/x`, { extra: [login, path.join(sec, 'x')], own: [login] }), /Operation not permitted/);
+    fs.rmSync(login); fs.mkdirSync(path.join(t, 'ldir')); fs.symlinkSync(sec, path.join(t, 'ldir', 'in'));
+    assert.match(run(`cat ${t}/ldir/in/x`, { extra: [sec], own: [path.join(t, 'ldir', 'in', 'x')] }), /Operation not permitted/);
     assert.match(run(`cat data/${KEY_FILES[0]}`, { own: [path.join(data, KEY_FILES[0])] }), /Operation not permitted/);
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });
 
-test('a missing CLI runs bare so spawn reports it; relative and PATH-found CLIs are jailed', async () => {
+// The same read-only paths as a Codex squiggle: a jailed CLI can't loosen its own jail or plant code that runs
+// unjailed.
+test("a sandboxed CLI can't write the locked paths, the room's code and data, or any squiggle's config", async () => {
+  const { sandboxed, squiggleLocks } = await import('../sandbox.mjs');
+  const { execFileSync } = await import('node:child_process');
+  const t = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sblock-')));
+  const conf = path.join(t, 'conf'), hooks = path.join(conf, 'hooks'), code = path.join(t, 'code'), data = path.join(t, 'data'), work = path.join(t, 'work');
+  const sq = path.join(data, 'squiggles'), me = path.join(sq, 'me'), other = path.join(sq, 'other'), cfg = 'squiggle' + '.json';
+  for (const d of [hooks, code, me, other, path.join(data, 'files'), work]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(conf, 'settings.json'), '{}'); fs.writeFileSync(path.join(code, 'server.mjs'), 'S');
+  for (const d of [me, other]) { fs.writeFileSync(path.join(d, cfg), '{}'); fs.writeFileSync(path.join(d, 'settings.json'), '{}'); }
+  fs.writeFileSync(path.join(me, 'journal.md'), '');
+  const opt = (cwd) => ({ locked: [path.join(conf, 'settings.json'), hooks], code, others: squiggleLocks(data), roots: [me], cwd });
+  const run = (cmd, cwd = work) => { const [b, a] = sandboxed('/bin/sh', ['-c', cmd], data, opt(cwd)); try { return execFileSync(b, a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { return `refused ${e.stderr}`; } };
+  try {
+    for (const f of [path.join(conf, 'settings.json'), path.join(hooks, 'x'), path.join(code, 'server.mjs'), path.join(other, cfg), path.join(me, cfg), path.join(me, 'settings.json'), path.join(data, 'x')]) {
+      assert.match(run(`echo x > ${f}`), /not permitted/, f);
+      assert.match(run(`rm -f ${f} && echo x > ${f}`), /not permitted/, f);
+    }
+    // Moving a locked path, or a parent of one, out of the way is refused; so is a hard link to write through.
+    assert.match(run(`mv ${conf} ${t}/c2`), /not permitted/);
+    assert.match(run(`mv ${me} ${t}/m2`), /not permitted/);
+    assert.match(run(`mv ${hooks} ${t}/h2`), /not permitted/);
+    assert.match(run(`ln ${path.join(other, cfg)} ${work}/h && echo x > ${work}/h`), /not permitted/);
+    assert.equal(fs.readFileSync(path.join(other, cfg), 'utf8'), '{}');
+    assert.equal(fs.readFileSync(path.join(conf, 'settings.json'), 'utf8'), '{}');
+    // Still writable: its own folder, the drop folders, its cwd, and the room's code when it works there.
+    assert.equal(run(`echo j >> ${me}/journal.md && echo f > ${data}/files/f && echo w > w && echo ok`), 'ok');
+    assert.equal(run('echo y > server.mjs && echo ok', code), 'ok');
+    // A cwd above the config files leaves them locked.
+    assert.match(run(`echo x > squiggles/other/${cfg}`, data), /not permitted/);
+  } finally { fs.rmSync(t, { recursive: true, force: true }); }
+});
+
+test('a missing CLI refuses the turn; relative and PATH-found CLIs are jailed', async () => {
   const { sandboxed } = await import('../sandbox.mjs');
-  assert.deepEqual(sandboxed('/no/such/cli', ['-x'], '/w/data'), ['/no/such/cli', ['-x']]);
+  assert.throws(() => sandboxed('/no/such/cli', ['-x'], '/w/data'), (e) => e.code === 'ENOENT' && /not found/.test(e.message));
   assert.equal(sandboxed('/bin/sh', ['-c', 'x'], '/w/data')[0], '/usr/bin/sandbox-exec');
   const rel = sandboxed(path.relative(process.cwd(), '/bin/sh'), ['-c', 'x'], '/w/data');
   assert.equal(rel[0], '/usr/bin/sandbox-exec'); assert.equal(rel[1][2], '/bin/sh');
@@ -174,7 +215,9 @@ test("a CLI is looked up on the child's PATH; a path that can't be resolved for 
   const { sandboxed, real } = await import('../sandbox.mjs');
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sbpath-')); fs.copyFileSync('/bin/sh', path.join(d, 'only-here')); fs.chmodSync(path.join(d, 'only-here'), 0o755);
   try {
-    assert.deepEqual(sandboxed('only-here', [], '/w/data', { PATH: '/usr/bin' }), ['only-here', []]);
+    assert.throws(() => sandboxed('only-here', [], '/w/data', { PATH: '/usr/bin' }), /not found/);
+    // A relative PATH folder isn't searched: it would be looked up from the server's folder, not the squiggle's.
+    assert.throws(() => sandboxed('only-here', [], '/w/data', { PATH: path.relative(process.cwd(), d) }), /not found/);
     const j = sandboxed('only-here', [], '/w/data', { PATH: `/usr/bin:${d}` });
     assert.equal(j[0], '/usr/bin/sandbox-exec'); assert.equal(j[1][2], path.join(d, 'only-here'));
   } finally { fs.rmSync(d, { recursive: true, force: true }); }

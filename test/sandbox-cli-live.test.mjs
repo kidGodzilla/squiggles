@@ -1,5 +1,6 @@
 // End to end: Cursor and Pi squiggles' CLIs run under sandbox-exec. The stub CLI can't read the room's key file or a
-// path in Claude's Read deny list, but writes as usual; a running Pi takes a changed deny list on its next turn; a
+// path in Claude's Read deny list, nor write Claude's settings, the room's code or another squiggle's config, but
+// writes as usual; a running Pi takes a changed deny list on its next turn; a
 // deny list that can't be read refuses the turn.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,7 +25,10 @@ const port = () => new Promise((res) => { const s = net.createServer().listen(0,
 
 // The stub Cursor reports what it could read and write, then exits.
 const stub = `#!/bin/sh
-{ cat "${DATA}/${KEY_FILES[0]}"; echo "key=$?"; cat "${HOME}/secret/x"; echo "sec=$?"; echo w > "${OUT}/w"; echo "write=$?"; } > "${OUT}/probe" 2>&1
+{ cat "${DATA}/${KEY_FILES[0]}"; echo "key=$?"; cat "${HOME}/secret/x"; echo "sec=$?"; echo w > "${OUT}/w"; echo "write=$?";
+  echo x > "${HOME}/.claude/settings.json"; echo "settings=$?"; echo x > "${HOME}/.claude/hooks/x"; echo "hook=$?";
+  echo x > "${SRC}/.jail-probe"; echo "code=$?"; echo x > "${DATA}/squiggles/boss/squiggle.json"; echo "other=$?";
+  echo j >> "${DATA}/squiggles/cu/journal.md"; echo "journal=$?"; } > "${OUT}/probe" 2>&1
 `;
 
 // The stub Pi notes its pid, then answers each prompt with what it could read.
@@ -42,7 +46,7 @@ const up = () => fetch(`${base}/api/humans`).then((r) => r.ok).catch(() => false
 const settings = (body) => { fs.mkdirSync(path.join(HOME, '.claude'), { recursive: true }); fs.writeFileSync(path.join(HOME, '.claude', 'settings.json'), body); };
 
 before(async () => {
-  for (const d of [HOME, BIN, OUT, path.join(HOME, 'secret'), path.join(HOME, 'secret2'), path.join(DATA, 'runs')]) fs.mkdirSync(d, { recursive: true });
+  for (const d of [HOME, BIN, OUT, path.join(HOME, '.claude', 'hooks'), path.join(HOME, 'secret'), path.join(HOME, 'secret2'), path.join(DATA, 'runs')]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(DATA, KEY_FILES[0]), 'KEY'); fs.writeFileSync(path.join(HOME, 'secret', 'x'), 'SECRET'); fs.writeFileSync(path.join(HOME, 'secret2', 'x'), 'SECOND');
   settings(JSON.stringify({ permissions: { deny: ['Read(~/secret/**)'] } }));
   fs.writeFileSync(path.join(DATA, 'config.json'), JSON.stringify({ cursor: ['test-cursor-model'], pi: ['test-pi-model'] }));
@@ -69,6 +73,11 @@ test("a Cursor squiggle can't read the key file or a Read-denied path, and still
   const probe = await until(() => { try { const t = fs.readFileSync(path.join(OUT, 'probe'), 'utf8'); return /write=/.test(t) && t; } catch { return ''; } }, () => `probe: ${JSON.stringify(events('cu'))} ${log.slice(-600)}`);
   assert.doesNotMatch(probe, /KEY|SECRET/, probe);
   assert.match(probe, /key=1/); assert.match(probe, /sec=1/); assert.match(probe, /write=0/);
+  // Nor loosen its jail or plant code that runs unjailed: Claude's settings and hooks, the room's code and another
+  // squiggle's config are read-only; its own journal isn't.
+  for (const k of ['settings', 'hook', 'code', 'other']) assert.match(probe, new RegExp(`${k}=1`), probe);
+  assert.match(probe, /journal=0/);
+  assert.equal(fs.existsSync(path.join(SRC, '.jail-probe')), false);
   assert.match(probe, /Operation not permitted/);
   await until(() => events('cu').some((e) => e.k === 'end'), () => `turn ended: ${JSON.stringify(events('cu'))}`);
 });
