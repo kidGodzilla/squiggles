@@ -37,3 +37,8 @@ for (const [name, go] of [['Chat', shape], ['1:1', paint]]) {
     assert.deepEqual(go([['harness', WAIT], ['lead', 'Looking.'], ['owner', 'why?'], ['lead', 'Because.'], ['lead', 'Handled.\n\nWAITING: x']]).filter((x) => !x.startsWith('fold')), ['Looking.', 'why?', 'Because.']);
   });
 }
+test("only the lead's waiting line is hidden", () => {
+  const ctx = {}; vm.runInNewContext(`${line}; this.go = endShown;`, ctx);
+  assert.equal(ctx.go(true, 'waiting', 'a check'), false);
+  assert.equal(ctx.go(false, 'waiting', 'a check'), true);
+});

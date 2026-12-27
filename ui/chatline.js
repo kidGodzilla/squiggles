@@ -7,7 +7,7 @@ const reportLines = (t) => (isReports(t) ? String(t).split('\n').filter((l) => l
 // The label on a wake line: who woke the squiggle.
 const wakeLabel = (from, t) => (from === 'lead' ? 'From the lead' : from === 'mention' ? 'Mentioned' : from === 'terminal' ? 'From a terminal' : from === 'harness' ? (isReports(t) ? 'Team reports' : 'Woke up') : from);
 // End rows: the lead's never show; others' only when not idle and with a note. Proactive = done on a task it filed.
-const endShown = (lead, status, note) => !lead && status !== 'idle' && status !== 'waiting' && !!note;
+const endShown = (lead, status, note) => !lead && status !== 'idle' && !!note;
 // The lead's waits are its own business: its header says Here, not what it waits for.
 const quietWait = (s, st) => !!s.lead && st === 'waiting';
 const endWord = (status, proactive, words) => (status === 'done' && proactive?.length ? 'Proactive' : words?.[status]) || status;
