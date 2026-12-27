@@ -1,6 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { beatDue, keepGoing, nextTask, nextText } from '../next.mjs';
+import fs from 'node:fs';
+import { autoWakeEnabled, beatDue, keepGoing, nextTask, nextText } from '../next.mjs';
+import { roomRefusal } from '../gates.mjs';
+
+test('automatic wakes default off and share one protected room setting', () => {
+  for (const room of [{}, { autowake: 'off' }, { autowake: true }]) assert.equal(autoWakeEnabled(room), false);
+  assert.equal(autoWakeEnabled({ autowake: 'on' }), true);
+  assert.equal(roomRefusal({ action: 'autowake', caller: 'worker' }).status, 403);
+  assert.equal(roomRefusal({ action: 'autowake', caller: 'leader', lead: true }), null);
+  const read = (file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+  assert.match(read('server.mjs'), /if \(autoWakeEnabled\(cfg\)\) try \{ continueTasks\(all\)/);
+  assert.match(read('ui/settings.js'), /\['autowake', '#autowakeOn'/);
+  assert.match(read('ui/index.html'), /id="autowakeOn"/);
+  assert.match(read('bin/agents.mjs'), /action: 'autowake', value: a\[1\]/);
+});
+
+test('the first heartbeat waits an hour from boot or the first owner message and works while away', () => {
+  const bootAt = 1e12, sig = 'new';
+  assert.equal(beatDue({}, { sig, bootAt, now: bootAt + 30_000 }), false);
+  assert.equal(beatDue({}, { sig, bootAt, now: bootAt + 3600_000 }), true);
+  const firstUserAt = bootAt + 120_000;
+  assert.equal(beatDue({ firstUserAt }, { sig, bootAt, now: bootAt + 3600_000 }), false);
+  assert.equal(beatDue({ firstUserAt, userAt: firstUserAt }, { sig, bootAt, now: firstUserAt + 3600_000 }), true);
+});
 
 test('the lead wakes itself when the team sits idle: hourly while the board moves, else every 6 hours', () => {
   const H = 3600e3, t0 = Date.parse('2026-12-24T00:00:00Z'), r = { status: 'idle', lastEnd: new Date(t0).toISOString() }, at = (ms, more = {}, working = false, sig = 'a') => beatDue({ ...r, ...more }, { working, sig, now: t0 + ms });

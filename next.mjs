@@ -27,9 +27,10 @@ export const nextText = (t) => `next task: ${t.id} ${String(t.title).slice(0, 12
 // The lead's heartbeat. Only a report or the owner ever woke it, so an idle team stayed idle. When nobody is working it wakes
 // to find the next work: an hour after its last turn if the board moved since the last heartbeat, else every 6 hours.
 export const BEAT_MS = 3600e3, QUIET_BEAT_MS = 6 * 3600e3;
-export function beatDue(r, { working, sig, now = Date.now() }) {
+export const autoWakeEnabled = (room) => room?.autowake === 'on';
+export function beatDue(r, { working, sig, bootAt = 0, now = Date.now() }) {
   if (working || r.status === 'working' || r.retry) return false;
-  const last = Math.max(Date.parse(r.lastEnd || 0) || 0, Date.parse(r.lastWake || 0) || 0);
+  const last = Math.max(bootAt, r.firstUserAt || 0, Date.parse(r.lastEnd || '') || 0, Date.parse(r.lastWake || '') || 0);
   return now - last >= (r.beat === sig ? QUIET_BEAT_MS : BEAT_MS);
 }
 export const BEAT_TEXT = `Heartbeat: nobody is working and nobody asked. Find the most valuable next step yourself.

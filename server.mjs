@@ -34,7 +34,7 @@ import { stuckList, stuckBrief } from './stuck.mjs';
 import { createAttach, isImage } from './attach.mjs';
 import { reportHoldMs, reportsText, reportLines, away } from './focus.mjs';
 import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
-import { BEAT_TEXT, beatDue, keepGoing, nextText } from './next.mjs';
+import { BEAT_TEXT, autoWakeEnabled, beatDue, keepGoing, nextText } from './next.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
 import { HOME_FENCE } from './fence.mjs';
 import { sender, personRefusal, personOpRefusal, goneRefusal, PERSON_CODE_OPS, personCodeRefusal, shipBy, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, machinesRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
@@ -779,7 +779,10 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
   if (fresh && r.status !== 'working') { r.asked = []; charterAtStart(s); dirtySnapshot(id, home(s.cwd), DATA); } // checked again at turn end
   asker ||= askerOf(from, human, id);
   if (asker) (r.askedBy ||= {})[asker] = Date.now(); // outlives the turn, so a later turn can still file the ask
-  if (s.lead && from === 'owner' && fresh) r.userAt = Date.now(); // team reports hold while the user talks with the lead
+  if (s.lead && from === 'owner' && fresh) {
+    r.userAt = Date.now(); // team reports hold while the user talks with the lead
+    r.firstUserAt ??= r.userAt;
+  }
   if (asker && !(r.asked ||= []).includes(asker)) r.asked.push(asker);
   // A person who wrote this squiggle in its DM (or #lead) gets the DM back in their sidebar when the reply lands.
   if (fresh && from === 'owner' && (!ch || ch === 'dm:' + id || (s.lead && ch === 'lead')) && !(r.dmFrom ||= []).includes(human || 'owner')) r.dmFrom.push(human || 'owner');
@@ -1155,7 +1158,7 @@ function removeSquiggle(id) {
   return `${s.name} removed (archived in squiggles/.archive)`;
 }
 // POST /api/room broadcasts only these actions and fields, as strings: no forged events, nothing that breaks the page.
-const ROOM_FIELDS = { radio: [], volume: [], voices: [], chatter: [], theme: [], reactions: [], burn: [], uploads: [], characters: [], view: ['id'], fold: [], unfold: [], chat: ['text'], lock: [], reload: [] };
+const ROOM_FIELDS = { radio: [], volume: [], voices: [], chatter: [], theme: [], reactions: [], burn: [], uploads: [], autowake: [], characters: [], view: ['id'], fold: [], unfold: [], chat: ['text'], lock: [], reload: [] };
 const roomEvent = (raw) => {
   const action = raw?.action;
   if (action === 'react') return { error: 'reactions go through /api/react' };
@@ -1300,6 +1303,7 @@ function setSlots(b) {
 // ---------- scheduler: squiggles wake themselves on their cadence ----------
 // Paused while the session limit is hit. Staggered per provider: no two squiggles on the same provider start within 2 minutes of each other. Jittered: schedule.mjs.
 const dueAt = createSchedule();
+const bootAt = Date.now();
 function continueTasks(all) {
   if (restartPending || quitting) return;
   const tasks = board.view(), goals = board.goals();
@@ -1320,7 +1324,7 @@ function continueTasks(all) {
   const lead = all.find((s) => s.lead && !s.paused);
   if (!lead || busy(lead)) return;
   const r = R(lead.id), sig = crypto.createHash('sha256').update(JSON.stringify([goals, tasks])).digest('hex');
-  if (!beatDue(r, { sig, working: all.some((s) => s.id !== lead.id && !s.paused && busy(s)) })) return;
+  if (!beatDue(r, { sig, bootAt, working: all.some((s) => s.id !== lead.id && !s.paused && busy(s)) })) return;
   r.beat = sig;
   saveState();
   send(lead.id, BEAT_TEXT + leadStuck(), 'harness');
@@ -1337,7 +1341,8 @@ setInterval(() => {
     const retry = nextRetry(R(s.id));
     if (retry) send(s.id, RETRY_TEXT, 'harness', { priv: retry.readers });
   }
-  try { continueTasks(all); } catch (e) { console.error('task continuation', e.message); }
+  // Task continuation and heartbeat are event-driven, so cadence stagger and pre-check apply only to scheduled wakes.
+  if (autoWakeEnabled(cfg)) try { continueTasks(all); } catch (e) { console.error('task continuation', e.message); }
   for (const s of all) {
     if (s.lead || s.paused || !(s.every > 0 || s.wakes) || slotWaiting(s.id)) continue;
     const p = providerOf(s), r = R(s.id);
@@ -2173,7 +2178,7 @@ const server = http.createServer(async (req, res) => {
       if (no) return json(res, { error: no.error, ...(no.unlock && { unlock: true }) }, no.status);
       const b = roomEvent(raw);
       if (b.error) return json(res, { error: b.error }, 400);
-      if (b.action === 'burn' || b.action === 'uploads') { // burn: every frequent Claude squiggle back to back until off (burn.mjs). uploads: merges go up to GitHub (uploads.mjs)
+      if (['burn', 'uploads', 'autowake'].includes(b.action)) {
         const v = String(b.value || '').toLowerCase();
         if (!['on', 'off'].includes(v)) return json(res, { error: `${b.action} on|off` }, 400);
         setRoom(b.action, v === 'on' ? 'on' : null); b.value = v;
