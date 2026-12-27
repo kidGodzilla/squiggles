@@ -1,5 +1,7 @@
 // Squiggles: a room of squiggles. Each squiggle is a standing role with a charter and a journal,
 // run as a long-lived `claude -p` stream-json process. The lead is the only one the user talks to.
+import { worktreeRoots } from './codex/worktree-roots.mjs';
+import { authFailed, RETRY_TEXT, retryable, retryState, nextRetry, turnFails, turnStarts, turnWorks } from './retry.mjs';
 import { dreamDue, dreamPrompt } from './dream.mjs';
 import { ideasDue, ideasBrief } from './ideas.mjs';
 import { resolveBin, guardSpawn, lowBin } from './bins.mjs';
@@ -9,7 +11,6 @@ import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import crypto from 'node:crypto';
 import { slowSync, timed, takeHeld, countSpawns, otherClock } from './slow.mjs';
-import { gitDirs } from './gitrefs.mjs';
 import { snapshot as dirtySnapshot, installHook, noteWrite, bashStart, bashEnd } from './commit-guard.mjs';
 import zlib from 'node:zlib';
 import fs from 'node:fs';
@@ -17,7 +18,7 @@ import path from 'node:path';
 import os from 'node:os';
 import vm from 'node:vm';
 import { makeFeed, sendJson, zips } from './board-feed.mjs';
-import { createBoard, ownIdeas, plainAsk, ASK_WORDS, blockedReport, namesUser, realRepo } from './board.mjs';
+import { createBoard, ownIdeas, plainAsk, ASK_WORDS, blockedReport, namesUser, realRepo, WT } from './board.mjs';
 import { blockedAsk, blockedOn, forReview, REPEAT_MS, toldAlready } from './blocked.mjs';
 import { createReactions, findMessage, packNames } from './reactions.mjs';
 import { createFiles } from './files.mjs';
@@ -507,20 +508,26 @@ function capacityRetry(s) {
   r.capAt = Date.now() + min * 60000;
   setTimeout(() => { if (!r.proc && r.status === 'waiting') send(s.id, 'The model was at capacity and your last turn stopped. Carry on where you left off.', 'harness'); }, min * 60000);
 }
+const serverSig = (s, roots) => JSON.stringify([s.cwd, s.model, [...roots].sort()]);
+function freshServer(s, sig) {
+  const r = R(s.id), cx = r.cx;
+  if (!cx || cx.sig === sig || r.proc) return cx;
+  r.cx = null; cx.on = null; cx.proc.kill('SIGTERM');
+  emit(s.id, { k: 'log', text: 'Codex launch settings changed; restarting its server' });
+  return null;
+}
 function codexServer(s) {
   const r = R(s.id);
-  if (r.cx && !r.cx.pi) return r.cx;
-  if (r.cx) { r.cx.on = null; r.cx.proc.kill('SIGTERM'); r.cx = null; } // the squiggle moved off pi
-  const roots = [sqDir(s.id)];
-  // workspace-write keeps .git read-only; the repo's git dir must be a writable root or the squiggle can't commit.
-  const askGit = () => timed(`git common-dir ${s.id}`, () => execFileSync('git', ['-C', home(s.cwd), 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).trim();
-  try { let dir; try { dir = gitDirs(home(s.cwd)).common; } catch { dir = askGit(); } roots.push(dir); } catch {}
+  const roots = [sqDir(s.id), ...timed(`git writable roots ${s.id}`, () =>
+    worktreeRoots(home(s.cwd), WT))];
+  const sig = serverSig(s, roots);
+  if (freshServer(s, sig)) return r.cx;
   // codex/guard.mjs as a PreToolUse hook: the workspace-write sandbox reads everywhere and has network.
   const proc = startCli(s, codexBin(), ['app-server', '-c', codexHook.hookConfig(), ...codexHook.toolsOff(), '-c', 'sandbox_mode="workspace-write"', '-c', 'approval_policy="never"',
     // The agents CLI talks to this server over HTTP; the journal lives in the squiggle's folder.
     '-c', 'sandbox_workspace_write.network_access=true', '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`],
   { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } });
-  const cx = r.cx = { proc, n: 0, wait: new Map(), on: null };
+  const cx = r.cx = { sig, proc, n: 0, wait: new Map(), on: null };
   cx.req = (method, params) => new Promise((res, rej) => { const id = ++cx.n; cx.wait.set(id, { res, rej }); proc.stdin.write(JSON.stringify({ id, method, params }) + '\n'); });
   let buf = '';
   proc.stdout.on('data', (chunk) => {
@@ -548,15 +555,21 @@ function codexServer(s) {
 }
 async function codexTurn(s, prompt, images = []) {
   const r = R(s.id), cx = codexServer(s), cap = s.maxTurns ?? 40;
+  const recovery = retryState(r, r.priv);
+  prompt = turnStarts(recovery, prompt, { retry: prompt === RETRY_TEXT });
+  const sameAudience = () => recovery === retryState(r, r.priv);
   let lastText = '', ended = false, turnId = null, stopAsked = false;
   const end = (text, err, subtype) => {
-    if (ended) return; ended = true; cx.on = null; r.proc = null; turnEnded(s, text, err, subtype);
+    if (ended) return;
+    if (sameAudience() && retryable(subtype)) turnFails(recovery);
+    else if (!err) turnWorks(recovery);
+    ended = true; cx.on = null; r.proc = null; turnEnded(s, text, err, subtype);
     if (r.queue?.length) { const q = r.queue.splice(0); saveState(); send(s.id, q.join('\n\n'), 'harness', { replay: true, priv: r.priv }); }
   };
   // r.proc stands for the running turn: stop interrupts it, remove and shutdown end the server too.
   const interrupt = () => { if (r.codexThread && turnId) cx.req('turn/interrupt', { threadId: r.codexThread, turnId }).catch(() => {}); };
   // A stop before turn/start returns is held in stopAsked and sent once the turn id exists.
-  r.proc = { provider: 'codex', pid: cx.proc.pid, kill: () => { stopAsked = true; interrupt(); }, removeAllListeners() {}, steer: (text) => (turnId ? cx.req('turn/steer', { threadId: r.codexThread, expectedTurnId: turnId, input: [{ type: 'text', text }] }) : Promise.reject(new Error('no turn yet'))) };
+  r.proc = { provider: 'codex', pid: cx.proc.pid, kill: () => { stopAsked = true; interrupt(); }, removeAllListeners() {}, steer: (text) => (turnId ? cx.req('turn/steer', { threadId: r.codexThread, expectedTurnId: turnId, input: [{ type: 'text', text }] }).then(() => { if (!ended && sameAudience()) recovery.asking = (recovery.asking || []).concat(text); }) : Promise.reject(new Error('no turn yet'))) };
   cx.on = (method, p) => {
     const it = p.item || {};
     if (method === 'exit') { emit(s.id, { k: 'log', text: 'codex app-server exited mid-turn' }); return end('codex app-server exited mid-turn', true); }
@@ -568,6 +581,7 @@ async function codexTurn(s, prompt, images = []) {
       else if (it.type === 'plan') emit(s.id, { k: 'tool', tid: it.id, name: 'TodoWrite', kind: 'todo', items: [{ s: 'pending', c: shortEv(it.text) }] });
       else if (it.type === 'webSearch') emit(s.id, { k: 'tool', tid: it.id, name: 'WebSearch', kind: 'web', arg: shortEv(it.query) });
       else if (it.type === 'mcpToolCall') emit(s.id, { k: 'tool', tid: it.id, name: `${it.server}.${it.tool}`, kind: 'tool', arg: maskCut(JSON.stringify(it.arguments ?? ''), 300) });
+      if (it.type === 'contextCompaction') r.codexPrimed = null;
       if (!['reasoning', 'userMessage'].includes(it.type) && ++r.turns >= cap) { interrupt(); end(lastText, true, 'error_max_turns'); }
     } else if (method === 'thread/tokenUsage/updated') {
       const u = r.cxLast = p.tokenUsage?.last || {}; r.usage = { in: (r.usage?.in || 0) + (u.inputTokens || 0), out: (r.usage?.out || 0) + (u.outputTokens || 0) };
@@ -582,7 +596,8 @@ async function codexTurn(s, prompt, images = []) {
       if (t.status === 'interrupted') return end(lastText, true, 'interrupted');
       const msg = t.error?.message || 'codex failed';
       emit(s.id, { k: 'log', text: shortEv(msg) });
-      if (/usage limit|rate limit|quota/i.test(msg)) end(msg, true, 'provider_limit');
+      if (authFailed(msg)) end(msg, true, 'provider_auth');
+      else if (/usage limit|rate limit|quota/i.test(msg)) end(msg, true, 'provider_limit');
       else if (/at capacity/i.test(msg)) { if ((r.capTries || 0) < 3) { capacityRetry(s); end(msg, true, 'capacity'); } else { r.capTries = 0; end(msg, true); } }
       else end(msg, true);
     }
@@ -597,12 +612,14 @@ async function codexTurn(s, prompt, images = []) {
       const res = thread ? await cx.req('thread/resume', { threadId: thread, excludeTurns: true, ...opts }) : await cx.req('thread/start', opts);
       r.codexThread = res.thread.id; r.cxThread = cx; saveState();
     }
-    if (!r.codexPrimed) prompt = `${systemPrompt(s)}\n\n---\n\n${prompt}`;
+    const instructions = systemPrompt(s);
+    const signature = crypto.createHash('sha256').update(instructions).digest('hex');
+    if (r.codexPrimed !== signature) prompt = `${instructions}\n\n---\n\n${prompt}`;
     if (stopAsked) return end(lastText, true, 'interrupted');
-    r.codexPrimed = true;
     turnId = (await cx.req('turn/start', { threadId: r.codexThread, model: s.model, input: [{ type: 'text', text: prompt }, ...images.map((f) => ({ type: 'localImage', path: path.join(FILES, f) }))] })).turn.id;
+    r.codexPrimed = signature;
     if (ended || stopAsked) interrupt();
-  } catch (e) { emit(s.id, { k: 'log', text: shortEv(e.message) }); end(e.message, true); }
+  } catch (e) { emit(s.id, { k: 'log', text: shortEv(e.message) }); end(e.message, true, authFailed(e.message) ? 'provider_auth' : /usage limit|rate limit|quota/i.test(e.message) ? 'provider_limit' : undefined); }
 }
 // Pi: one `pi --mode rpc` per squiggle, kept between turns, on the session saved as r.piSession.
 // The harness only passes args: keys and providers are pi's own setup (config.piExtensions loads extra ones, e.g. a provider).
@@ -798,7 +815,14 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
     emit(id, { k: 'log', text: `${s.name || id} is mid-turn${st ? ` (${st.what}${mins ? `, ${mins} min` : ''})` : ''}; reads this after that step and answers first` });
     content += '\n\n(Sent while you were mid-turn: answer this first, in a few words, then carry on.)';
   };
-  if (providerOf(s)) {
+  const busy = r.status === 'working' && r.proc;
+  if (!busy && providerOf(s) && r.proc?.stdin) {
+    const previous = r.proc; r.proc = null; r.compacting = false; previous.kill('SIGTERM');
+  }
+  if (!busy && !providerOf(s) && r.cx) {
+    const previous = r.cx; r.cx = null; previous.on = null; previous.proc.kill('SIGTERM');
+  }
+  if (busy ? !r.proc.stdin : providerOf(s)) {
     if (!replay) emit(id, shown);
     if (r.proc) {
       midTurn();
@@ -1278,6 +1302,11 @@ setInterval(() => {
   for (const s of all) { const t = Date.parse(R(s.id).lastWake || 0) || 0; const p = providerOf(s); if (!(newest[p] > t)) newest[p] = t; }
   drainSlots(); // a raised cap, or a turn that ended without turnEnded (its process died)
   const started = new Set();
+  for (const s of all) {
+    if (s.paused || restartPending || slotWaiting(s.id) || providerOf(s) !== 'codex') continue;
+    const retry = nextRetry(R(s.id));
+    if (retry) send(s.id, RETRY_TEXT, 'harness', { priv: retry.readers });
+  }
   for (const s of all) {
     if (s.lead || s.paused || !(s.every > 0 || s.wakes) || slotWaiting(s.id)) continue;
     const p = providerOf(s), r = R(s.id);
