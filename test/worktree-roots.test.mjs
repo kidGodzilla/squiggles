@@ -5,6 +5,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { worktreeRoots } from '../codex/worktree-roots.mjs';
 
+test('Codex uses the same overridden worktree folder as the board', async () => {
+  const previous = process.env.AGENTS_WT;
+  const configured = path.join(os.tmpdir(), 'configured-worktrees');
+  process.env.AGENTS_WT = configured;
+  try {
+    const { WT } = await import('../board.mjs?worktree-override');
+    assert.equal(WT, configured);
+    const server = fs.readFileSync(new URL('../server.mjs', import.meta.url), 'utf8');
+    assert.match(server, /\bWT\s*\} from ['"]\.\/board\.mjs['"]/);
+    assert.match(server, /worktreeRoots\(home\(s\.cwd\), WT\)/);
+  } finally {
+    if (previous === undefined) delete process.env.AGENTS_WT;
+    else process.env.AGENTS_WT = previous;
+  }
+});
+
 test('selects only the registered linked checkout and admin directory for the same repo under wt', (t) => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'worktree-roots-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
