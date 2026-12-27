@@ -104,12 +104,15 @@ function readCodex(bin) {
   });
 }
 
-export async function collectProviderUsage({ codex, muse, google }) {
+export async function collectProviderUsage({ codex, muse, google }, now = Date.now) {
   const results = await Promise.all([readCodex(codex), cliReading(muse, museUsage), cliReading(google, googleUsage)]);
+  const at = now();
   const window = (name, reading) => {
     if (!reading) return `${name} no reading`;
-    const reset = reading.resetsAt ? new Date(reading.resetsAt).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'reset unknown';
-    return `${name} ${Math.round(reading.used * 100)}% used, ${reading.resetsAt ? 'resets ' : ''}${reset}`;
+    const reset = reading.resetsAt > at
+      ? 'resets ' + new Date(reading.resetsAt).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+      : 'reset unknown';
+    return `${name} ${Math.round(reading.used * 100)}% used, ${reset}`;
   };
   return results.map((reading, i) => {
     const name = ['Codex', 'Muse', 'Google'][i];

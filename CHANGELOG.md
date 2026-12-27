@@ -325,6 +325,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- Team usage loads before provider readings arrive. Expired subscription reset times show “reset unknown” in Team and the CLI.
 - Explicit meeting times reject impossible calendar dates while preserving valid wall-clock times across clock changes.
 - Meeting times reject impossible calendar dates (such as `2026-02-30`) and out-of-range 12-hour times (`0am`, `0pm`, `13pm`) instead of silently rolling them over.
 - Remote file and PID waits from every runtime require an exact `user@host` listed in the server’s `AGENTS_WAIT_HOSTS` setting.
