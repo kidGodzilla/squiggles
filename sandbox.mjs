@@ -63,11 +63,14 @@ export const hasProfiles = (version = '') => { const m = /(\d+)\.(\d+)\.\d+/.exe
 // own folder (in roots). The most specific path wins, and a read-only folder can't be renamed out of the way.
 // The room's code stays writable for a squiggle working in it.
 export const PROFILE = 'squiggle';
+const OWN_FILES = ['squiggle.json', 'settings.json'];
 export function codexProfile(cwd, roots, data, deny = [], locked = [], code = '') {
   const fs = { ':root': 'read', ':tmpdir': 'write', '/private/tmp': 'write', [cwd]: 'write' };
   const inside = (a, b) => a === b || a.startsWith(b + path.sep);
   for (const p of [...locked, data, ...(code && !inside(cwd, code) ? [code] : [])]) fs[p] = 'read';
   for (const p of [path.join(data, 'files'), path.join(data, 'research'), ...roots]) fs[p] = 'write';
+  // Its own folder is writable, but its squiggle.json and settings.json grant its mode, model, cwd and tools.
+  for (const r of [cwd, ...roots]) if (inside(r, data)) for (const f of OWN_FILES) fs[path.join(r, f)] = 'read';
   for (const d of [...denied(data), ...deny]) fs[d] = 'deny';
   const table = `{${Object.entries(fs).map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`).join(',')}}`;
   return ['-c', `permissions.${PROFILE}.filesystem=${table}`, '-c', `permissions.${PROFILE}.network.enabled=true`, '-c', `default_permissions="${PROFILE}"`];

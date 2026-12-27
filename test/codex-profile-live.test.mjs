@@ -104,6 +104,7 @@ test('a squiggle working in home cannot rewrite its fence, the room code or the 
   assert.equal(mode(HOME), 'write');
   for (const p of [path.join(HOME, '.codex'), path.join(HOME, '.claude', 'settings.json'), path.join(HOME, '.claude', 'hooks'), DATA, SRC]) assert.equal(mode(p), 'read', p);
   for (const p of [path.join(DATA, 'squiggles', 'home'), path.join(DATA, 'files')]) assert.equal(mode(p), 'write', p);
+  for (const f of ['squiggle.json', 'settings.json']) assert.equal(mode(path.join(DATA, 'squiggles', 'home', f)), 'read', f);
 });
 
 test('a resumed thread is moved onto the profile, and the turn runs', async () => {

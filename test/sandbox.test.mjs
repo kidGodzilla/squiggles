@@ -79,3 +79,12 @@ test('the profile keeps room code and data read-only, own folder and drop folder
   assert.equal(t['/h/.aws'], 'deny');
   assert.equal(table(codexProfile('/h/room/sub', [], '/d', [], [], '/h/room'))['/h/room'], undefined, 'a squiggle working in the room code can edit it');
 });
+
+test('a squiggle cannot rewrite its own squiggle.json or settings.json', () => {
+  for (const [cwd, roots] of [['/h', ['/d/squiggles/me']], ['/d/squiggles/me', []]]) {
+    const t = table(codexProfile(cwd, roots, '/d'));
+    for (const f of ['squiggle.json', 'settings.json']) assert.equal(t[`/d/squiggles/me/${f}`], 'read', `${cwd}: ${f}`);
+    assert.equal(t['/d/squiggles/me'] ?? t[cwd], 'write');
+  }
+  assert.equal(table(codexProfile('/w/repo', ['/w/repo/.git'], '/d'))['/w/repo/.git/settings.json'], undefined, 'only folders in the room data');
+});
