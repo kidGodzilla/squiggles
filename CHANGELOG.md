@@ -442,6 +442,9 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - A fresh install shows Settings > Sharing, Peers included: with no sharing set up it says which `config.json` key turns it on.
 - Peers: Invite a peer enables as soon as Share the room is on, without a refresh; a slow save no longer unticks the box or closes the code.
 
+### Breaking
+- Rooms that use remote waits (`--host`) from Claude, Pi, Cursor or Muse squiggles must list each exact `user@host` in `AGENTS_WAIT_HOSTS` before the room starts, comma separated. Without it new remote waits are refused and existing ones stop being checked.
+
 ### Migrations
 - Codex squiggles: run `node ~/squiggles/bin/codex-trust-guard.mjs` once, so Codex trusts the room's hook. Until then their turns are refused.
 

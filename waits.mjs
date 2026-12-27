@@ -68,7 +68,7 @@ export function createWaits({ file, now = () => Date.now(), waitHosts = process.
     if ([f, pid, state].filter((x) => x != null && x !== '').length !== 1) throw err('one of --file <path>, --pid <pid> or --task <id> --until <status>');
     if (pid != null && !/^\d{1,9}$/.test(String(pid))) throw err('--pid: a number');
     if (f && (!PATH.test(String(f)) || String(f).length > 300)) throw err('--file: a plain path (letters, digits, / . _ - ~)');
-    if (host && !HOST.test(String(host))) throw err('--host: user@host or host');
+    if (host && !HOST.test(String(host))) throw err('--host: user@host');
     if (host && f && !String(f).startsWith('/')) throw err('--file on a host: an absolute path');
     if (host && !allowedHosts.has(host)) throw err(hostRefusal, 403);
     const ev = dur(every, state ? 30000 : 2 * MIN), mx = dur(max, state ? 3 * 24 * HOUR : 4 * HOUR);
