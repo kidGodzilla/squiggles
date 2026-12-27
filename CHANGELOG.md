@@ -136,6 +136,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 - Review lists watches waiting for approval, with the command, folder, schedule and reason, plus Approve and Drop. They count on the Review tab, in a chat's waiting line and in `needs`.
 
 ### Security
+- Codex squiggles on Codex 0.180 or newer run under an OS permission profile: their commands can't read the room's link key files, the paths in Claude's Read deny list, or the fenced home folders (Downloads, Desktop, Documents, .ssh), even through a variable or an archive the command-text fence can't see. Older Codex keeps the previous sandbox and logs that the OS fence needs 0.180.
 - Voice's pinned packages move past known advisories (tar 8.1.8, semver 7.8.6); `npm audit` is clean, and a test keeps them from sliding back.
 - When an open turn messages a helper that already holds a private channel's words, the helper's reply and the rest of that turn now stay private to that channel. They used to show to the whole room.
 - A background helper that was told a private channel's words keeps them private when it finishes, even if a later open turn hears the finish.

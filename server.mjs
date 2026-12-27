@@ -37,6 +37,7 @@ import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
 import { BEAT_TEXT, autoWakeEnabled, beatDue, keepGoing, nextText } from './next.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
 import { HOME_FENCE } from './fence.mjs';
+import { codexSandboxArgs, hasProfiles, secretPaths } from './sandbox.mjs';
 import { sender, personRefusal, personOpRefusal, goneRefusal, PERSON_CODE_OPS, personCodeRefusal, shipBy, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, machinesRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
 import { createUploads } from './uploads.mjs';
 import { MAIN, createPush, jsonlLog, Refused as PushRefused } from './push.mjs';
@@ -505,6 +506,12 @@ const shortEv = (s) => (typeof s === 'string' ? maskCut(s, 6000) : '');
 // The ChatGPT app bundles a newer Codex CLI than ~/.local/bin; older CLIs reject current models on ChatGPT sign-in.
 const CODEX_APP_BIN = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
 const codexBin = () => process.env.CODEX_BIN || (fs.existsSync(CODEX_APP_BIN) ? CODEX_APP_BIN : resolveBin('codex'));
+// `codex --version`, once per binary: permission profiles (the OS key fence) need 0.180+.
+const codexVersions = new Map();
+const codexVersion = (bin) => {
+  if (!codexVersions.has(bin)) { let v = ''; try { v = execFileSync(bin, ['--version'], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {} codexVersions.set(bin, v); }
+  return codexVersions.get(bin);
+};
 // "Selected model is at capacity" is transient: wait, then resume the thread (3, 6, 12 minutes); a fourth failure is an error.
 function capacityRetry(s) {
   const r = R(s.id), n = r.capTries = (r.capTries || 0) + 1, min = 3 * 2 ** (n - 1);
@@ -525,10 +532,12 @@ function codexServer(s) {
     worktreeRoots(home(s.cwd), WT))];
   const sig = serverSig(s, roots);
   if (freshServer(s, sig)) return r.cx;
-  // codex/guard.mjs as a PreToolUse hook: the workspace-write sandbox reads everywhere and has network.
-  const proc = startCli(s, codexBin(), ['app-server', '-c', codexHook.hookConfig(), ...codexHook.toolsOff(), '-c', 'sandbox_mode="workspace-write"', '-c', 'approval_policy="never"',
-    // The agents CLI talks to this server over HTTP; the journal lives in the squiggle's folder.
-    '-c', 'sandbox_workspace_write.network_access=true', '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`],
+  // codex/guard.mjs as a PreToolUse hook: the sandbox reads everywhere and has network (the agents CLI talks to
+  // this server over HTTP; the journal lives in the squiggle's folder). On Codex 0.180+ it also refuses the room's
+  // key files, Claude's Read deny list and the home fence at OS level.
+  const bin = codexBin(), ver = codexVersion(bin);
+  if (!hasProfiles(ver)) emit(s.id, { k: 'log', text: `Codex ${ver || '(unknown version)'} has no permission profiles: key files are fenced by the hook only. Codex 0.180+ adds the OS fence.` });
+  const proc = startCli(s, bin, ['app-server', '-c', codexHook.hookConfig(), ...codexHook.toolsOff(), '-c', 'approval_policy="never"', ...codexSandboxArgs(ver, home(s.cwd), roots, DATA, secretPaths())],
   { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } });
   const cx = r.cx = { sig, proc, n: 0, wait: new Map(), on: null };
   cx.req = (method, params) => new Promise((res, rej) => { const id = ++cx.n; cx.wait.set(id, { res, rej }); proc.stdin.write(JSON.stringify({ id, method, params }) + '\n'); });
@@ -610,7 +619,7 @@ async function codexTurn(s, prompt, images = []) {
     if (!(await cx.guard())) { const why = `Codex guard is not trusted, so this turn is refused: ${USER} runs node ~/squiggles/bin/codex-trust-guard.mjs once`; emit(s.id, { k: 'log', text: why }); return end(why, true); }
     if (!r.cxThread || r.cxThread !== cx) {
       // First turn on this server: resume the saved thread, or start one with the squiggle's instructions leading the prompt.
-      const thread = r.codexThread || s.resume, opts = { cwd: home(s.cwd), model: s.model, sandbox: 'workspace-write', approvalPolicy: 'never' };
+      const thread = r.codexThread || s.resume, opts = { cwd: home(s.cwd), model: s.model, approvalPolicy: 'never', ...(hasProfiles(codexVersion(codexBin())) ? {} : { sandbox: 'workspace-write' }) };
       // excludeTurns: hydrating a long thread's full history takes minutes and gigabytes.
       const res = thread ? await cx.req('thread/resume', { threadId: thread, excludeTurns: true, ...opts }) : await cx.req('thread/start', opts);
       r.codexThread = res.thread.id; r.cxThread = cx; saveState();

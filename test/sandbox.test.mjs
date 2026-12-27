@@ -1,0 +1,63 @@
+// Codex squiggles run under a permission profile that denies the room's key files and the home's secrets at OS level.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { codexProfile, codexSandboxArgs, denied, hasProfiles, secretPaths } from '../sandbox.mjs';
+import { KEY_FILES } from '../fence.mjs';
+
+const table = (args) => {
+  const i = args.findIndex((a) => a.startsWith('permissions.squiggle.filesystem='));
+  const raw = args[i].slice('permissions.squiggle.filesystem='.length);
+  return Object.fromEntries([...raw.slice(1, -1).matchAll(/("(?:[^"\\]|\\.)*")="(\w+)"/g)].map((m) => [JSON.parse(m[1]), m[2]]));
+};
+
+test('codexProfile denies every key file, writes cwd and roots', () => {
+  const args = codexProfile('/w/repo', ['/w/sq', '/w/repo/.git'], '/w/data');
+  const t = table(args);
+  for (const f of KEY_FILES) assert.equal(t[path.join('/w/data', f)], 'none', f);
+  for (const w of ['/w/repo', '/w/sq', '/w/repo/.git', ':tmpdir']) assert.equal(t[w], 'write', w);
+  assert.equal(t[':root'], 'read');
+  assert.ok(args.includes('default_permissions="squiggle"'));
+  assert.ok(args.includes('permissions.squiggle.network.enabled=true'));
+  assert.equal(denied('/w/data').length, Object.values(t).filter((v) => v === 'none').length);
+});
+
+test('a key file named as a root stays denied', () => {
+  const key = path.join('/w/data', KEY_FILES[0]);
+  assert.equal(table(codexProfile('/w/repo', [key], '/w/data'))[key], 'none');
+});
+
+test('secretPaths maps Claude Read denies to home paths, keeps tool logins readable', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-'));
+  for (const d of ['.aws', 'srv/backups', 'Lib/App/Chrome', 'Lib/App/Chrome Beta', 'Lib/App/Other', '.config/gh', 'Library/Keychains']) fs.mkdirSync(path.join(home, d), { recursive: true });
+  for (const f of ['srv/config.json', 'srv/config.json.bak-1', 'a.pem', '.npmrc', '.config/gh/hosts.yml']) fs.writeFileSync(path.join(home, f), 'x');
+  const settings = path.join(home, 's.json');
+  fs.writeFileSync(settings, JSON.stringify({ permissions: { deny: [
+    'Read(//**/.aws/**)', 'Read(~/srv/backups/**)', 'Read(~/srv/config.json*)', 'Read(~/Lib/App/Chrome*/**)', 'Read(//**/*.pem)',
+    'Read(//**/.env)', 'Read(~/Downloads/**/*.md)', 'Read(~/.gone)', 'Edit(~/.aws/x)', 'Bash(cat *)',
+    'Read(//**/.npmrc)', 'Read(~/.config/gh/hosts.yml)', 'Read(~/Library/Keychains/**)', 'Read(//etc/x)',
+  ] } }));
+  const rel = (ps) => ps.map((p) => path.relative(home, p)).sort();
+  // Literal paths stay in when node can't see them (macOS hides some folders from node): .env and .gone don't exist here.
+  assert.deepEqual(rel(secretPaths(home, settings, undefined, [])), ['.aws', '.env', '.gone', 'Lib/App/Chrome', 'Lib/App/Chrome Beta', 'a.pem', 'srv/backups', 'srv/config.json', 'srv/config.json.bak-1']);
+  // The room fence's folders come by default, even with no settings file.
+  const bare = rel(secretPaths(home, path.join(home, 'missing.json')));
+  for (const d of ['Downloads', 'Desktop', 'Documents', '.ssh']) assert.ok(bare.includes(d), d);
+  assert.ok(!bare.includes('.aws'));
+  assert.equal(table(codexProfile('/w/repo', [], '/w/data', [path.join(home, '.aws')]))[path.join(home, '.aws')], 'none');
+});
+
+test('Codex before 0.180 keeps workspace-write; 0.180+ gets the profile', () => {
+  assert.equal(hasProfiles('codex-cli 0.171.0'), false);
+  assert.equal(hasProfiles(''), false);
+  assert.equal(hasProfiles('codex-cli 0.180.0-alpha.5.1'), true);
+  assert.equal(hasProfiles('codex-cli 1.2.0'), true);
+  const old = codexSandboxArgs('codex-cli 0.171.0', '/w/repo', ['/w/sq'], '/w/data');
+  assert.ok(old.includes('sandbox_mode="workspace-write"'));
+  assert.ok(old.includes('sandbox_workspace_write.writable_roots=["/w/sq"]'));
+  const now = codexSandboxArgs('codex-cli 0.180.0', '/w/repo', ['/w/sq'], '/w/data', ['/h/.aws']);
+  assert.ok(!now.some((a) => a.includes('sandbox_mode')));
+  assert.equal(table(now)['/h/.aws'], 'none');
+});
