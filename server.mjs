@@ -34,6 +34,7 @@ import { stuckList, stuckBrief } from './stuck.mjs';
 import { createAttach, isImage } from './attach.mjs';
 import { reportHoldMs, reportsText, reportLines, away } from './focus.mjs';
 import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
+import { BEAT_TEXT, beatDue, keepGoing, nextText } from './next.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
 import { HOME_FENCE } from './fence.mjs';
 import { sender, personRefusal, personOpRefusal, goneRefusal, PERSON_CODE_OPS, personCodeRefusal, shipBy, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, machinesRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
@@ -1299,6 +1300,31 @@ function setSlots(b) {
 // ---------- scheduler: squiggles wake themselves on their cadence ----------
 // Paused while the session limit is hit. Staggered per provider: no two squiggles on the same provider start within 2 minutes of each other. Jittered: schedule.mjs.
 const dueAt = createSchedule();
+function continueTasks(all) {
+  if (restartPending || quitting) return;
+  const tasks = board.view(), goals = board.goals();
+  const busy = (s) => {
+    const r = R(s.id);
+    return r.status === 'working' || r.queue?.length || r.retry || r.prechecking || slotWaiting(s.id);
+  };
+  for (const s of all) {
+    if (s.lead || s.paused || busy(s)) continue;
+    const r = R(s.id);
+    if (Date.now() - (Date.parse(r.lastEnd || 0) || 0) < 5000) continue;
+    const next = keepGoing(r, { id: s.id, status: r.endStatus, tasks, goals, sig: quietSigOf(s) });
+    if (!next) continue;
+    saveState();
+    if (next.start) wake(s.id, nextText(next.start));
+    else tellLead(s.id, 'STALLED', r.priv?.length ? PRIVATE_NOTE(s, r.priv) : `Ended twice without moving task ${next.stalled.id}. Re-brief, split or drop it.`);
+  }
+  const lead = all.find((s) => s.lead && !s.paused);
+  if (!lead || busy(lead)) return;
+  const r = R(lead.id), sig = crypto.createHash('sha256').update(JSON.stringify([goals, tasks])).digest('hex');
+  if (!beatDue(r, { sig, working: all.some((s) => s.id !== lead.id && !s.paused && busy(s)) })) return;
+  r.beat = sig;
+  saveState();
+  send(lead.id, BEAT_TEXT + leadStuck(), 'harness');
+}
 const TICK = Number(process.env.SQUIGGLES_SCHED_MS) || 30000; // tests only shorten it
 setInterval(() => {
   const all = listSquiggles(), cfg = roomCfg();
@@ -1311,6 +1337,7 @@ setInterval(() => {
     const retry = nextRetry(R(s.id));
     if (retry) send(s.id, RETRY_TEXT, 'harness', { priv: retry.readers });
   }
+  try { continueTasks(all); } catch (e) { console.error('task continuation', e.message); }
   for (const s of all) {
     if (s.lead || s.paused || !(s.every > 0 || s.wakes) || slotWaiting(s.id)) continue;
     const p = providerOf(s), r = R(s.id);
