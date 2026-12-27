@@ -1,7 +1,7 @@
-import { cursorStderr } from './cursor/stderr.mjs';
 
 // Squiggles: a room of squiggles. Each squiggle is a standing role with a charter and a journal,
 // run as a long-lived `claude -p` stream-json process. The lead is the only one the user talks to.
+import { afterCursorExit, cursorStderr } from './cursor/stderr.mjs';
 import { dreamDue, dreamPrompt } from './dream.mjs';
 import { ideasDue, ideasBrief } from './ideas.mjs';
 import { resolveBin, guardSpawn, lowBin } from './bins.mjs';
@@ -728,7 +728,7 @@ function cursorTurn(s, prompt) {
   proc.stderr.setEncoding('utf8');
   proc.stderr.on('data', stderr.push);
   proc.on('error', (e) => stderr.push((e.code === 'ENOENT' ? 'cursor-agent not found: install the Cursor CLI' : e.message) + '\n'));
-  proc.on('close', (code) => {
+  afterCursorExit(proc, (code) => {
     const msg = stderr.summary(done?.result, code);
     if (stopped === 'cap') return end(lastText, true, 'error_max_turns');
     if (stopped) return end(lastText, true, 'interrupted');
