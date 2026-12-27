@@ -571,7 +571,7 @@ async function codexTurn(s, prompt, images = []) {
   // r.proc stands for the running turn: stop interrupts it, remove and shutdown end the server too.
   const interrupt = () => { if (r.codexThread && turnId) cx.req('turn/interrupt', { threadId: r.codexThread, turnId }).catch(() => {}); };
   // A stop before turn/start returns is held in stopAsked and sent once the turn id exists.
-  r.proc = { pid: cx.proc.pid, kill: () => { stopAsked = true; interrupt(); }, removeAllListeners() {}, steer: (text) => (turnId ? cx.req('turn/steer', { threadId: r.codexThread, expectedTurnId: turnId, input: [{ type: 'text', text }] }).then(() => { if (!ended && sameAudience()) recovery.asking = (recovery.asking || []).concat(text); }) : Promise.reject(new Error('no turn yet'))) };
+  r.proc = { provider: 'codex', pid: cx.proc.pid, kill: () => { stopAsked = true; interrupt(); }, removeAllListeners() {}, steer: (text) => (turnId ? cx.req('turn/steer', { threadId: r.codexThread, expectedTurnId: turnId, input: [{ type: 'text', text }] }).then(() => { if (!ended && sameAudience()) recovery.asking = (recovery.asking || []).concat(text); }) : Promise.reject(new Error('no turn yet'))) };
   cx.on = (method, p) => {
     const it = p.item || {};
     if (method === 'exit') { emit(s.id, { k: 'log', text: 'codex app-server exited mid-turn' }); return end('codex app-server exited mid-turn', true); }
@@ -2416,7 +2416,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/waits' && req.method === 'POST') {
       const b = await body(req, res), who = await callerSquiggle(req);
       try {
-        if (b.op === 'add') { if (b.state && !board.view().some((t) => t.id === b.task)) return json(res, { error: `no task ${b.task}` }, 404); const w = waits.add({ ...b, by: who }); broadcast('*room', { k: 'room', action: 'waits' }); return json(res, w); }
+        if (b.op === 'add') { if (b.state && !board.view().some((t) => t.id === b.task)) return json(res, { error: `no task ${b.task}` }, 404); const squiggle = who && loadSquiggle(who); const provider = who && (R(who).proc?.provider || (squiggle && providerOf(squiggle))); const w = waits.add({ ...b, by: who, provider }); broadcast('*room', { k: 'room', action: 'waits' }); return json(res, w); }
         if (b.op === 'drop') {
           const boss = !who || !!loadSquiggle(who)?.lead; // the page is past the room gate already; a drop reaches nothing outside
           const w = waits.drop(String(b.id || ''), { by: who || 'owner', boss }); broadcast('*room', { k: 'room', action: 'waits' }); return json(res, w);

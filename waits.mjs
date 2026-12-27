@@ -11,6 +11,7 @@ import { mask } from './asks.mjs';
 
 const MIN = 6e4, HOUR = 36e5;
 const STATES = ['todo', 'doing', 'waiting', 'blocked', 'review', 'done'];
+const CODEX_WAIT_ADVICE = 'Codex squiggles run long jobs in the foreground of the turn. If a job must outlive the turn or run outside the sandbox, give the lead the command and the file it writes so they can run it and wait for the result.';
 const MAX_OPEN = 5, MAX_FAILS = 10, SHOW = 2048;
 // A host reached through a relay (such as a VPN mesh) can take over 10s to answer the first connect after idle, and a session can stall
 // after connecting: 25s to connect, keepalives drop a stall after 15s, inside the 45s the check gets.
@@ -44,19 +45,24 @@ export function probe(w, { exec = execFile, taskStatus } = {}) {
   const f = w.host ? w.file : home(w.file), q = `'${f}'`;
   // Only a file under /tmp is read back (a job's .exit or .out); anything else just reports that it appeared.
   // A plain file really in /tmp: no symlink (itself or a parent), no hard link to a file elsewhere.
-  const show = /^\/tmp\//.test(f) && !f.includes('..');
+  const show = !w.existenceOnly && /^\/tmp\//.test(f) && !f.includes('..');
   const read = `case "$(realpath ${q} 2>/dev/null)" in /tmp/*|/private/tmp/*) [ ! -L ${q} ] && [ -n "$(find ${q} -maxdepth 0 -type f -links 1 2>/dev/null)" ] && head -c ${SHOW} ${q};; esac`;
   return sh(`if [ -e ${q} ]; then echo present; ${show ? `${read}; ` : ''}else echo absent; fi`).then((r) => {
-    if (/^present\n?/.test(r.out)) { const body = r.out.replace(/^present\n?/, '').trim(); return { done: true, result: `${w.file}${where} appeared${body ? `:\n${mask(body)}` : ''}` }; }
+    if (/^present\n?/.test(r.out)) { const body = w.existenceOnly ? '' : r.out.replace(/^present\n?/, '').trim(); return { done: true, result: `${w.file}${where} appeared${body ? `:\n${mask(body)}` : ''}` }; }
     return /^absent/.test(r.out) ? { done: false } : { fail: (r.err || `exit ${r.code}`).trim().slice(0, 200) };
   });
 }
 
-export function createWaits({ file, now = () => Date.now() }) {
+export function createWaits({ file, now = () => Date.now(), waitHosts = process.env.AGENTS_WAIT_HOSTS ?? '' }) {
+  const allowedHosts = new Set(waitHosts.split(',').map((host) => host.trim()).filter((host) => host.includes('@') && HOST.test(host)));
   const load = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { n: 0, waits: [] }; } };
   const save = (s) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(s, null, 1)); };
-  function add({ by, what, file: f, pid, host, every, max, task, state }) {
+  function add({ by, what, file: f, pid, host, every, max, task, state, provider }) {
     if (!by) throw err('only a squiggle files a wait', 403);
+    if (provider === 'codex' && (f != null || pid != null)) {
+      if (!host) throw err(CODEX_WAIT_ADVICE, 403);
+      if (!allowedHosts.has(host)) throw err('Ask the lead to allow this exact user@host for Codex waits.', 403);
+    }
     what = String(what || '').trim().slice(0, 200);
     if (!what) throw err('wait add "<what>" --file <path> | --pid <pid> [--host <user@host>] [--every 2m] [--for 4h] [--task <id>]');
     if (state != null && !task) throw err('--until <status> needs --task <id>');
@@ -72,6 +78,7 @@ export function createWaits({ file, now = () => Date.now() }) {
     const s = load();
     if (s.waits.filter((w) => w.by === by && w.status === 'waiting').length >= MAX_OPEN) throw err(`${by} already has ${MAX_OPEN} open waits: drop one`, 429);
     const w = { id: `w${++s.n}`, by, what, ...(state ? { state } : f ? { file: String(f) } : { pid: Number(pid) }), ...(host && { host: String(host) }), every: ev,
+      ...(provider === 'codex' && host && f && { existenceOnly: true }),
       ...(task && { task: String(task).slice(0, 20) }), status: 'waiting', created: now(), until: now() + mx, next: now() + Math.min(ev, 30000), fails: 0 };
     s.waits.push(w); save(s); return w;
   }

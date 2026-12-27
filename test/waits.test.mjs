@@ -166,3 +166,35 @@ test('waitingOn: pending asks, open picks and waits ended this turn count as WAI
   assert.equal(waitingOn({ by: 'bo', since: iso, waits: [{ id: 'w1', by: 'bo', status: 'done', ended: 500 }] }), '');
   assert.equal(waitingOn({ by: 'bo', since: iso, waits: [{ id: 'w1', by: 'bo', status: 'dropped', ended: 1500 }] }), '');
 });
+
+test('Codex can wait for a task status or remote job but cannot register a local detached job', () => {
+  const w = createWaits({ file: tmp(), waitHosts: 'ops@worker, runner@other' });
+  const ask = { by: 'fixture', provider: 'codex', what: 'check the build' };
+  for (const job of [{ pid: 42 }, { file: '/tmp/result' }, { file: '/tmp/result', host: '' }]) {
+    assert.throws(() => w.add({ ...ask, ...job }), (error) =>
+      error.code === 403 && /foreground of the turn.*give the lead the command and the file it writes/.test(error.message));
+  }
+  assert.equal(w.list().length, 0);
+  assert.equal(w.add({ ...ask, task: 't1', state: 'done' }).state, 'done');
+  assert.equal(w.add({ ...ask, provider: 'muse', pid: 42 }).pid, 42);
+  assert.equal(w.add({ ...ask, file: '/tmp/result', host: 'ops@worker' }).host, 'ops@worker');
+  assert.equal(w.add({ ...ask, pid: 42, host: 'runner@other' }).pid, 42);
+  assert.throws(() => w.add({ ...ask, file: 'relative', host: 'ops@worker' }), /absolute path/);
+  const denied = (error) => error.code === 403 && /Ask the lead/.test(error.message);
+  for (const host of ['ops@unlisted', 'guest@worker', 'worker']) {
+    assert.throws(() => w.add({ ...ask, pid: 42, host }), denied);
+  }
+  const closed = createWaits({ file: tmp(), waitHosts: '' });
+  assert.throws(() => closed.add({ ...ask, pid: 42, host: 'ops@worker', waitHosts: 'ops@worker' }), denied);
+  assert.equal(closed.add({ ...ask, provider: 'muse', pid: 42, host: 'guest@worker' }).host, 'guest@worker');
+});
+test('Codex hosted file waits persist as existence-only and never publish returned content', async () => {
+  const file = tmp(), waitHosts = 'ops@worker';
+  const w = createWaits({ file, waitHosts });
+  const entry = w.add({ by: 'fixture', provider: 'codex', what: 'check result', file: '/tmp/result', host: waitHosts });
+  const persisted = createWaits({ file, waitHosts }).get(entry.id);
+  assert.equal(persisted.existenceOnly, true);
+  const f = fake({ out: 'present\nprivate contents\n' });
+  assert.deepEqual(await probe(persisted, f), { done: true, result: '/tmp/result on ops@worker appeared' });
+  assert.equal(f.ran[0].at(-1), "if [ -e '/tmp/result' ]; then echo present; else echo absent; fi");
+});

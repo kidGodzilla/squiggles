@@ -322,6 +322,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- Codex squiggles: a wait on a local file or PID is refused with advice, since Codex's detached jobs stop with the command. Waits on another Mac or server work for hosts listed in `AGENTS_WAIT_HOSTS` when the room starts (exact `user@host`, comma separated, empty by default).
 - Cursor squiggles: error output is masked for secrets before it is clipped, and a background process left by Cursor no longer keeps the turn open.
 - A squiggle's history with private lines masks only the lines it returns, walking back from the newest; masking every kept line of every squiggle could freeze the room after a restart.
 - The command guard no longer refuses text that can't run: a doc comment written into a script file, a quoted search pattern with a | in it, or a note, task or suggestion that names an upload.
