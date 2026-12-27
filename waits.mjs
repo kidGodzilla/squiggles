@@ -53,12 +53,16 @@ export function probe(w, { exec = execFile, taskStatus } = {}) {
   });
 }
 
-export function createWaits({ file, now = () => Date.now() }) {
+export function createWaits({ file, now = () => Date.now(), waitHosts = process.env.AGENTS_WAIT_HOSTS ?? '' }) {
+  const allowedHosts = new Set(waitHosts.split(',').map((host) => host.trim()).filter((host) => host.includes('@') && HOST.test(host)));
   const load = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { n: 0, waits: [] }; } };
   const save = (s) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(s, null, 1)); };
   function add({ by, what, file: f, pid, host, every, max, task, state, provider }) {
     if (!by) throw err('only a squiggle files a wait', 403);
-    if (provider === 'codex' && !host && (f != null || pid != null)) throw err(CODEX_WAIT_ADVICE, 403);
+    if (provider === 'codex' && (f != null || pid != null)) {
+      if (!host) throw err(CODEX_WAIT_ADVICE, 403);
+      if (!allowedHosts.has(host)) throw err('Ask the lead to allow this exact user@host for Codex waits.', 403);
+    }
     what = String(what || '').trim().slice(0, 200);
     if (!what) throw err('wait add "<what>" --file <path> | --pid <pid> [--host <user@host>] [--every 2m] [--for 4h] [--task <id>]');
     if (state != null && !task) throw err('--until <status> needs --task <id>');

@@ -168,7 +168,7 @@ test('waitingOn: pending asks, open picks and waits ended this turn count as WAI
 });
 
 test('Codex can wait for a task status or remote job but cannot register a local detached job', () => {
-  const w = createWaits({ file: tmp() });
+  const w = createWaits({ file: tmp(), waitHosts: 'ops@worker, runner@other' });
   const ask = { by: 'fixture', provider: 'codex', what: 'check the build' };
   for (const job of [{ pid: 42 }, { file: '/tmp/result' }, { file: '/tmp/result', host: '' }]) {
     assert.throws(() => w.add({ ...ask, ...job }), (error) =>
@@ -177,7 +177,14 @@ test('Codex can wait for a task status or remote job but cannot register a local
   assert.equal(w.list().length, 0);
   assert.equal(w.add({ ...ask, task: 't1', state: 'done' }).state, 'done');
   assert.equal(w.add({ ...ask, provider: 'muse', pid: 42 }).pid, 42);
-  assert.equal(w.add({ ...ask, file: '/tmp/result', host: 'worker' }).host, 'worker');
-  assert.equal(w.add({ ...ask, pid: 42, host: 'worker' }).pid, 42);
-  assert.throws(() => w.add({ ...ask, file: 'relative', host: 'worker' }), /absolute path/);
+  assert.equal(w.add({ ...ask, file: '/tmp/result', host: 'ops@worker' }).host, 'ops@worker');
+  assert.equal(w.add({ ...ask, pid: 42, host: 'runner@other' }).pid, 42);
+  assert.throws(() => w.add({ ...ask, file: 'relative', host: 'ops@worker' }), /absolute path/);
+  const denied = (error) => error.code === 403 && /Ask the lead/.test(error.message);
+  for (const host of ['ops@unlisted', 'guest@worker', 'worker']) {
+    assert.throws(() => w.add({ ...ask, pid: 42, host }), denied);
+  }
+  const closed = createWaits({ file: tmp(), waitHosts: '' });
+  assert.throws(() => closed.add({ ...ask, pid: 42, host: 'ops@worker', waitHosts: 'ops@worker' }), denied);
+  assert.equal(closed.add({ ...ask, provider: 'muse', pid: 42, host: 'guest@worker' }).host, 'guest@worker');
 });
