@@ -1,5 +1,13 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { reportHoldMs, QUIET_MS } from '../focus.mjs';
+import { reportHoldMs, QUIET_MS, reportsText as ordinaryReport, reportLines as unpackReport } from '../focus.mjs';
+
+test('ordinary reports ask for a bare acknowledgment and old queued reports still unpack', () => {
+  const lines = ['[Helper · DONE] ready'];
+  const current = ordinaryReport(lines, 'Owner');
+  assert.match(current, /Reply only "Handled\."/);
+  assert.deepEqual(unpackReport(current, 'Owner'), lines);
+  assert.deepEqual(unpackReport('Team reports:\n' + lines[0] + '\n\nHandle what you can. Tell Owner only what needs them, in one short message.', 'Owner'), lines);
+});
 
 test('team reports wait while the user talked to the lead in the last 15 minutes', () => {
   const now = 1e12;
