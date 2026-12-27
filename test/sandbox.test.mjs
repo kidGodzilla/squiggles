@@ -121,3 +121,149 @@ test('a deny list that is not a list of rules refuses the turn', () => {
   }
   fs.rmSync(home, { recursive: true });
 });
+
+// Pi and Cursor run whole under sandbox-exec with the same paths.
+test('a sandboxed CLI is refused the key files and extra paths, keeps its own login and normal writes', async () => {
+  const { sandboxed } = await import('../sandbox.mjs');
+  const { execFileSync } = await import('node:child_process');
+  const t = fs.mkdtempSync(path.join(os.tmpdir(), 'sbcli-')), data = path.join(t, 'data'), sec = path.join(t, 'sec'), own = path.join(sec, 'auth.json');
+  fs.mkdirSync(data); fs.mkdirSync(sec);
+  fs.writeFileSync(path.join(data, KEY_FILES[0]), 'K'); fs.writeFileSync(path.join(sec, 'x'), 'S'); fs.writeFileSync(own, 'A');
+  const run = (cmd, opt) => { const [b, a] = sandboxed('/bin/sh', ['-c', cmd], data, { home: t, ...opt }); try { return execFileSync(b, a, { cwd: t, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { return `refused ${e.stderr}`; } };
+  try {
+    assert.equal(run('echo hi > w && cat w'), 'hi');
+    assert.match(run(`cat data/${KEY_FILES[0]}`), /Operation not permitted/);
+    assert.match(run('cat sec/x', { extra: [sec] }), /Operation not permitted/);
+    assert.match(run('ln -s sec/x l && cat l', { extra: [sec] }), /Operation not permitted/);
+    assert.match(run('ln sec/x h && cat h', { extra: [sec] }), /not permitted/);
+    assert.match(run('mv sec/x m', { extra: [sec] }), /not permitted/);
+    assert.match(run('cp -R sec c2 && cat c2/x', { extra: [sec] }), /not permitted/);
+    assert.match(run('mkdir gone && echo z > gone/y', { extra: [path.join(t, 'gone')] }), /not permitted/);
+    assert.ok(run('cat sec/auth.json', { extra: [sec] }).startsWith('refused'));
+    assert.equal(run(`cat ${own}`, { extra: [own], own: [own] }), 'A');
+    // Renaming a parent of a denied path doesn't move it out from under its rule; the data folder too. Files
+    // inside those parents still write, rename and delete.
+    fs.mkdirSync(path.join(t, 'conf', 'secret'), { recursive: true }); fs.writeFileSync(path.join(t, 'conf', 'secret', 'x'), 'S');
+    const deep = { extra: [path.join(t, 'conf', 'secret')] };
+    assert.match(run('mv conf conf2 && cat conf2/secret/x', deep), /not permitted/);
+    assert.match(run('mv data data2 && cat data2/*', deep), /not permitted/);
+    assert.match(run(`mv ${t} ${t}-2 && cat ${t}-2/conf/secret/x`, deep), /not permitted/);
+    fs.mkdirSync(path.join(data, 'files'));
+    assert.equal(run('echo a > conf/f && mv conf/f conf/g && rm conf/g && echo a > data/files/n && rm data/files/n && echo ok', deep), 'ok');
+    // `own` is compared resolved, and never lifts a room key file.
+    assert.equal(run(`cat ${own}`, { extra: [own], own: [own.replace(fs.realpathSync(t), t.replace(/^\/private/, ''))] }), 'A');
+    // A login swapped for a link to another denied file stays denied, and so does the file.
+    const login = path.join(t, 'login.json'); fs.symlinkSync(path.join(sec, 'x'), login);
+    assert.match(run(`cat ${login}`, { extra: [login, path.join(sec, 'x')], own: [login] }), /Operation not permitted/);
+    assert.match(run(`cat ${sec}/x`, { extra: [login, path.join(sec, 'x')], own: [login] }), /Operation not permitted/);
+    fs.rmSync(login); fs.mkdirSync(path.join(t, 'ldir')); fs.symlinkSync(sec, path.join(t, 'ldir', 'in'));
+    assert.match(run(`cat ${t}/ldir/in/x`, { extra: [sec], own: [path.join(t, 'ldir', 'in', 'x')] }), /Operation not permitted/);
+    assert.match(run(`cat data/${KEY_FILES[0]}`, { own: [path.join(data, KEY_FILES[0])] }), /Operation not permitted/);
+    // The folder holding the login can't be moved aside, and one already swapped for a link to another CLI's
+    // folder lifts nothing; neither does a login outside the home folder or one with a second hard link.
+    const pi = path.join(t, 'pi', 'agent'), cx = path.join(t, 'cx'), mine = path.join(pi, 'auth.json');
+    fs.mkdirSync(pi, { recursive: true }); fs.mkdirSync(cx); fs.writeFileSync(mine, 'P'); fs.writeFileSync(path.join(cx, 'auth.json'), 'C');
+    const lo = { extra: [mine, path.join(cx, 'auth.json')], own: [mine] };
+    assert.equal(run(`cat ${mine}`, lo), 'P');
+    assert.match(run(`mv ${pi} ${t}/pi/old`, lo), /not permitted/);
+    assert.match(run(`mv ${t}/pi ${t}/pi2`, lo), /not permitted/);
+    fs.renameSync(pi, path.join(t, 'pi', 'old')); fs.symlinkSync(cx, pi);
+    assert.match(run(`cat ${mine}`, lo), /Operation not permitted/);
+    assert.match(run(`cat ${cx}/auth.json`, lo), /Operation not permitted/);
+    fs.rmSync(pi); fs.renameSync(path.join(t, 'pi', 'old'), pi);
+    assert.match(run(`cat ${mine}`, { ...lo, home: cx }), /Operation not permitted/);
+    fs.linkSync(mine, path.join(t, 'pi', 'h'));
+    assert.match(run(`cat ${mine}`, lo), /Operation not permitted/);
+  } finally { fs.rmSync(t, { recursive: true, force: true }); }
+});
+
+// The same read-only paths as a Codex squiggle: a jailed CLI can't loosen its own jail or plant code that runs
+// unjailed.
+test("a sandboxed CLI can't write the locked paths, the room's code and data, or any squiggle's config", async () => {
+  const { sandboxed, squiggleLocks } = await import('../sandbox.mjs');
+  const { execFileSync } = await import('node:child_process');
+  const t = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sblock-')));
+  const conf = path.join(t, 'conf'), hooks = path.join(conf, 'hooks'), code = path.join(t, 'code'), data = path.join(t, 'data'), work = path.join(t, 'work');
+  const sq = path.join(data, 'squiggles'), me = path.join(sq, 'me'), other = path.join(sq, 'other'), cfg = 'squiggle' + '.json';
+  for (const d of [hooks, code, me, other, path.join(data, 'files'), work]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(conf, 'settings.json'), '{}'); fs.writeFileSync(path.join(code, 'server.mjs'), 'S');
+  for (const d of [me, other]) { fs.writeFileSync(path.join(d, cfg), '{}'); fs.writeFileSync(path.join(d, 'settings.json'), '{}'); }
+  fs.writeFileSync(path.join(me, 'journal.md'), '');
+  const opt = (cwd) => ({ locked: [path.join(conf, 'settings.json'), hooks], code, others: squiggleLocks(data), roots: [me], cwd });
+  const run = (cmd, cwd = work) => { const [b, a] = sandboxed('/bin/sh', ['-c', cmd], data, opt(cwd)); try { return execFileSync(b, a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { return `refused ${e.stderr}`; } };
+  try {
+    for (const f of [path.join(conf, 'settings.json'), path.join(hooks, 'x'), path.join(code, 'server.mjs'), path.join(other, cfg), path.join(me, cfg), path.join(me, 'settings.json'), path.join(data, 'x')]) {
+      assert.match(run(`echo x > ${f}`), /not permitted/, f);
+      assert.match(run(`rm -f ${f} && echo x > ${f}`), /not permitted/, f);
+    }
+    // Moving a locked path, or a parent of one, out of the way is refused; so is a hard link to write through.
+    assert.match(run(`mv ${conf} ${t}/c2`), /not permitted/);
+    assert.match(run(`mv ${me} ${t}/m2`), /not permitted/);
+    assert.match(run(`mv ${hooks} ${t}/h2`), /not permitted/);
+    assert.match(run(`ln ${path.join(other, cfg)} ${work}/h`), /not permitted/);
+    // A writable folder (files, its own folder) can't be removed or swapped; one already swapped for a link to a
+    // locked file or into a locked folder doesn't unlock it.
+    assert.match(run(`rm -rf ${data}/files`), /not permitted/);
+    assert.match(run(`mv ${data}/files ${data}/files2`), /not permitted/);
+    assert.match(run(`mv ${me} ${sq}/me2`), /not permitted/);
+    fs.rmSync(path.join(data, 'files'), { recursive: true }); fs.symlinkSync(path.join(conf, 'settings.json'), path.join(data, 'files'));
+    assert.match(run(`echo x > ${conf}/settings.json`), /not permitted/);
+    fs.rmSync(path.join(data, 'files')); fs.symlinkSync(hooks, path.join(data, 'files'));
+    assert.match(run(`echo x > ${hooks}/x`), /not permitted/);
+    assert.match(run(`echo x > ${data}/files/x`), /not permitted/);
+    fs.rmSync(path.join(data, 'files')); fs.mkdirSync(path.join(data, 'files'));
+    assert.equal(fs.readFileSync(path.join(other, cfg), 'utf8'), '{}');
+    assert.equal(fs.readFileSync(path.join(conf, 'settings.json'), 'utf8'), '{}');
+    // Still writable: its own folder, the drop folders, its cwd, and the room's code when it works there.
+    assert.equal(run(`echo j >> ${me}/journal.md && echo f > ${data}/files/f && echo w > w && echo ok`), 'ok');
+    assert.equal(run('echo y > server.mjs && echo ok', code), 'ok');
+    // A cwd above the config files leaves them locked.
+    assert.match(run(`echo x > squiggles/other/${cfg}`, data), /not permitted/);
+  } finally { fs.rmSync(t, { recursive: true, force: true }); }
+});
+
+test('a missing CLI refuses the turn; relative and PATH-found CLIs are jailed', async () => {
+  const { sandboxed } = await import('../sandbox.mjs');
+  assert.throws(() => sandboxed('/no/such/cli', ['-x'], '/w/data'), (e) => e.code === 'ENOENT' && /not found/.test(e.message));
+  assert.equal(sandboxed('/bin/sh', ['-c', 'x'], '/w/data')[0], '/usr/bin/sandbox-exec');
+  const rel = sandboxed(path.relative(process.cwd(), '/bin/sh'), ['-c', 'x'], '/w/data');
+  assert.equal(rel[0], '/usr/bin/sandbox-exec'); assert.equal(rel[1][2], '/bin/sh');
+  assert.equal(sandboxed('sh', ['-c', 'x'], '/w/data')[0], '/usr/bin/sandbox-exec');
+  // ./cli that exists only in the spawn's cwd resolves there, not in the server's.
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sbcwd-')); fs.copyFileSync('/bin/sh', path.join(d, 'cli')); fs.chmodSync(path.join(d, 'cli'), 0o755);
+  try {
+    const own = sandboxed('./cli', ['-c', 'x'], '/w/data', { cwd: d });
+    assert.equal(own[0], '/usr/bin/sandbox-exec'); assert.equal(own[1][2], path.join(d, 'cli'));
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("a CLI is looked up on the child's PATH; a path that can't be resolved for any reason but a missing one refuses the turn", async () => {
+  const { sandboxed, real } = await import('../sandbox.mjs');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sbpath-')); fs.copyFileSync('/bin/sh', path.join(d, 'only-here')); fs.chmodSync(path.join(d, 'only-here'), 0o755);
+  try {
+    assert.throws(() => sandboxed('only-here', [], '/w/data', { PATH: '/usr/bin' }), /not found/);
+    // A relative PATH folder isn't searched: it would be looked up from the server's folder, not the squiggle's.
+    assert.throws(() => sandboxed('only-here', [], '/w/data', { PATH: path.relative(process.cwd(), d) }), /not found/);
+    const j = sandboxed('only-here', [], '/w/data', { PATH: `/usr/bin:${d}` });
+    assert.equal(j[0], '/usr/bin/sandbox-exec'); assert.equal(j[1][2], path.join(d, 'only-here'));
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+  const err = (code) => () => { throw Object.assign(new Error(code), { code }); };
+  assert.equal(real('/a/b', (p) => { if (p === '/a') return '/r/a'; throw Object.assign(new Error('x'), { code: 'ENOENT' }); }), '/r/a/b');
+  assert.throws(() => real('/a/b', err('EACCES')), /Can't resolve/);
+  assert.throws(() => real('/a/b', err('ELOOP')), /Can't resolve/);
+});
+
+test("jailed squiggles' swift and xcodebuild skip their own package sandbox; other swift calls pass through", async () => {
+  const { execFileSync } = await import('node:child_process');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sbswift-'));
+  for (const n of ['swift', 'xcodebuild']) fs.writeFileSync(path.join(d, n), `#!/bin/sh\necho ${n} "$@"\n`, { mode: 0o755 });
+  const jail = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', 'bin', 'jail');
+  const run = (n, ...a) => execFileSync(path.join(jail, n), a, { env: { PATH: `${jail}:${d}:/usr/bin:/bin` }, encoding: 'utf8' }).trim();
+  try {
+    assert.equal(run('swift', 'build', '-c', 'release'), 'swift build --disable-sandbox -c release');
+    assert.equal(run('swift', 'test'), 'swift test --disable-sandbox');
+    assert.equal(run('swift', 'package', 'resolve'), 'swift package --disable-sandbox resolve');
+    assert.equal(run('swift', '--version'), 'swift --version');
+    assert.equal(run('xcodebuild', 'build'), 'xcodebuild -IDEPackageSupportDisableManifestSandbox=YES -IDEPackageSupportDisablePluginExecutionSandbox=YES build');
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});

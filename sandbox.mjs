@@ -76,8 +76,10 @@ export function squiggleLocks(data, list = (d) => fs.readdirSync(d)) {
   try { ids = list(sq); } catch (e) { if (e.code === 'ENOENT') return []; throw new Error(`Can't list ${sq}: ${e.message}`); }
   return ids.flatMap((x) => OWN_FILES.map((f) => path.join(sq, x, f))).sort();
 }
-export function codexProfile(cwd, roots, data, deny = [], locked = [], code = '', others = squiggleLocks(data)) {
-  const fs = { ':root': 'read', ':tmpdir': 'write', '/private/tmp': 'write', [cwd]: 'write' };
+// What a squiggle may do with each path: 'write', 'read' (read-only) or 'deny'. The most specific path wins.
+// Codex gets it as its permission profile, Pi and Cursor as a Seatbelt profile.
+export function fsTable(cwd, roots, data, deny = [], locked = [], code = '', others = squiggleLocks(data)) {
+  const fs = { [cwd]: 'write' };
   const inside = (a, b) => a === b || a.startsWith(b + path.sep);
   for (const p of [...locked, data, ...(code && !inside(cwd, code) ? [code] : [])]) fs[p] = 'read';
   for (const p of [path.join(data, 'files'), path.join(data, 'research'), ...roots]) fs[p] = 'write';
@@ -86,6 +88,10 @@ export function codexProfile(cwd, roots, data, deny = [], locked = [], code = ''
   for (const p of others) fs[p] = 'read';
   for (const d of [cwd, ...roots].filter((r) => inside(r, data))) for (const f of OWN_FILES) fs[path.join(d, f)] = 'read';
   for (const d of [...denied(data), ...deny]) fs[d] = 'deny';
+  return fs;
+}
+export function codexProfile(cwd, roots, data, deny = [], locked = [], code = '', others = squiggleLocks(data)) {
+  const fs = { ':root': 'read', ':tmpdir': 'write', '/private/tmp': 'write', ...fsTable(cwd, roots, data, deny, locked, code, others) };
   const table = `{${Object.entries(fs).map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`).join(',')}}`;
   return ['-c', `permissions.${PROFILE}.filesystem=${table}`, '-c', `permissions.${PROFILE}.network.enabled=true`, '-c', `default_permissions="${PROFILE}"`];
 }
@@ -103,3 +109,56 @@ export const profileProblem = (version, res) => {
   const id = res?.activePermissionProfile?.id;
   return id === PROFILE ? '' : `Codex runs this thread under ${id ? `"${id}"` : 'unknown permissions'}, not the ${PROFILE} profile that fences key files, so the turn is refused`;
 };
+
+// Pi and Cursor have no permission profile the room can set, so the whole CLI runs under sandbox-exec, denied the
+// same paths. Seatbelt matches real paths (/tmp is /private/tmp), so each path is resolved through its nearest
+// existing parent; any error but a missing path throws, so the turn is refused.
+export const real = (p, realpath = fs.realpathSync) => {
+  let d = p; const rest = [];
+  for (;;) {
+    try { return path.join(realpath(d), ...rest); } catch (e) {
+      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') throw new Error(`Can't resolve ${d}: ${e.message}`);
+      const up = path.dirname(d); if (up === d) return p; rest.unshift(path.basename(d)); d = up;
+    }
+  }
+};
+const sbq = (s) => `"${s.replace(/[\\"]/g, '\\$&')}"`;
+// A path table (fsTable) as a Seatbelt profile. Paths are resolved; rules go from least to most specific, so the
+// later, more specific one wins, as in a Codex profile. Two entries that resolve to the same path keep the stricter
+// (deny, then read, then write). A writable entry that is itself a link (cwd aside) is dropped: a turn could have
+// pointed it inside a locked folder. Rules match on path, so no entry, `keep` path or parent of one can be renamed
+// or removed, or a turn could swap a folder for a link the next profile follows. Files inside them still can.
+const STRICT = { write: 0, read: 1, deny: 2 };
+const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
+export function seatbelt(table, keep = [], cwd = '') {
+  const t = new Map();
+  for (const [p, v] of Object.entries(table)) {
+    if (v === 'write' && p !== cwd && isLink(p)) continue;
+    const r = real(p); if (!t.has(r) || STRICT[v] >= STRICT[t.get(r)]) t.set(r, v);
+  }
+  const depth = (p) => p.split(path.sep).length;
+  const all = [...t.keys()].sort((a, b) => depth(a) - depth(b));
+  const up = new Set();
+  for (const p of [...all, ...keep.map((k) => real(k))]) for (let d = p; !up.has(d); d = path.dirname(d)) { up.add(d); if (d === path.dirname(d)) break; }
+  const rule = { write: 'allow file-write*', read: 'deny file-write*', deny: 'deny file-read* file-write*' };
+  return '(version 1)(allow default)' + all.map((p) => `(${rule[t.get(p)]} (subpath ${sbq(p)}))`).join('')
+    + (up.size ? `(deny file-write-unlink ${[...up].sort().map((d) => `(literal ${sbq(d)})`).join(' ')})` : '');
+}
+// The CLI runs under the Codex profile's table: the room's key files and `extra` (Claude's Read denies) denied,
+// except `own` (the CLI's own login, which it must read; never a room key file); `locked`, the room's `code` and
+// data folder and every squiggle's config (`others`) read-only; its cwd, own folder (`roots`), files and research
+// writable. Paths are compared resolved. A relative path (against the spawn's cwd) or a name found on the child's
+// PATH (absolute folders only) is jailed too. A CLI that can't be found throws (code ENOENT), so the turn is refused.
+// `own` is lifted only while it is a plain file under the home folder whose resolved path is where it is named under
+// the resolved home folder (no link in the file or any folder below home), and its folders can't be renamed: one a turn swapped for
+// a link stays denied, with whatever it points to.
+export function sandboxed(bin, args, data, { extra = [], own = [], locked = [], code = '', others = [], roots = [], cwd = process.cwd(), PATH = process.env.PATH, home = os.homedir() } = {}, exec = '/usr/bin/sandbox-exec') {
+  const exe = (f) => { try { return fs.statSync(f).isFile() && (fs.accessSync(f, fs.constants.X_OK), true); } catch { return false; } };
+  const full = bin.includes('/') ? path.resolve(cwd, bin) : (PATH || '').split(':').filter((d) => path.isAbsolute(d)).map((d) => path.join(d, bin)).find(exe);
+  if (!full || !exe(full)) throw Object.assign(new Error(`could not start: ${bin} not found`), { code: 'ENOENT' });
+  const under = (p) => { const r = path.relative(home, p); return r && !r.startsWith('..') && !path.isAbsolute(r) ? path.join(real(home), r) : null; };
+  const plain = (p) => { try { const l = fs.lstatSync(p); return l.isFile() && l.nlink === 1 && real(p) === under(path.resolve(p)); } catch { return false; } };
+  const mine = own.filter(plain); const skip = new Set(mine.map((p) => real(p)));
+  const table = fsTable(path.resolve(cwd), roots, data, extra.filter((p) => !skip.has(real(p))), locked, code, others);
+  return [exec, ['-p', seatbelt(table, mine.map((p) => path.dirname(p)), path.resolve(cwd)), full, ...args]];
+}

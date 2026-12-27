@@ -37,7 +37,7 @@ import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
 import { BEAT_TEXT, autoWakeEnabled, beatDue, keepGoing, nextText } from './next.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
 import { HOME_FENCE } from './fence.mjs';
-import { codexSandboxArgs, hasProfiles, lockedPaths, profileProblem, secretPaths, squiggleLocks, threadSandbox } from './sandbox.mjs';
+import { codexSandboxArgs, hasProfiles, lockedPaths, profileProblem, sandboxed, secretPaths, squiggleLocks, threadSandbox } from './sandbox.mjs';
 import { sender, personRefusal, personOpRefusal, goneRefusal, PERSON_CODE_OPS, personCodeRefusal, shipBy, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, machinesRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
 import { createUploads } from './uploads.mjs';
 import { MAIN, createPush, jsonlLog, Refused as PushRefused } from './push.mjs';
@@ -383,7 +383,23 @@ const launchSig = (s) => JSON.stringify([!!s.chrome, modelFor(s), s.permissionMo
 const BUILDS = path.join(ROOT, 'bin', 'builds');
 const buildEnv = () => ({ PATH: `${BUILDS}:${process.env.PATH}`, AGENTS_BUILDS: BUILDS, GRADLE_OPTS: [process.env.GRADLE_OPTS, '-Dorg.gradle.workers.max=2'].filter(Boolean).join(' ') });
 // Also guards the spawn: a missing CLI fails that squiggle's turn, not the server.
-const startCli = (s, bin, args, opts) => {
+// `jail` runs the whole CLI under sandbox-exec with the Codex profile's paths: denied the room's key files and
+// Claude's Read deny list (`extra`); read-only for the Edit/Write denies and Claude's and Codex's settings and hooks
+// (`locked`), every squiggle's config (`others`), the room's code and data; each read now unless given. `own` is its
+// own login. A list that can't be read, or a CLI that can't be found, throws (`missing` says what to install), so the
+// turn is refused rather than run unjailed. bin/jail comes first on its PATH: macOS won't nest sandboxes, so its
+// swift and xcodebuild skip their own package sandbox. A `jail` holding `cmd` was jailed already (see piServer).
+const JAIL_BIN = path.join(ROOT, 'bin', 'jail');
+const jailed = (s, bin, args, opts, jail) => {
+  const env = opts.env = { ...(opts.env || process.env) };
+  if (!env.PATH?.startsWith(`${JAIL_BIN}:`)) env.PATH = `${JAIL_BIN}:${env.PATH || ''}`;
+  try {
+    return sandboxed(bin, args, DATA, { extra: jail.extra ?? secretPaths(), locked: jail.locked ?? lockedPaths(), others: jail.others ?? squiggleLocks(DATA),
+      own: jail.own || [], code: ROOT, roots: [sqDir(s.id)], cwd: opts.cwd, PATH: env.PATH });
+  } catch (e) { throw e.code === 'ENOENT' ? new Error(`could not start: spawn ${bin} ENOENT${jail.missing ? ` (${jail.missing})` : ''}`) : e; }
+};
+const startCli = (s, bin, args, opts, jail) => {
+  if (jail) [bin, args] = jail.cmd || jailed(s, bin, args, opts, jail);
   const proc = spawn(...(s.lead ? [bin, args] : lowBin(bin, args)), opts);
   guardSpawn(proc, (text) => emit(s.id, { k: 'log', text }));
   if (!s.lead && proc.pid) try { os.setPriority(proc.pid, 10); } catch {}
@@ -660,18 +676,23 @@ async function codexTurn(s, prompt, images = []) {
 // Pi: one `pi --mode rpc` per squiggle, kept between turns, on the session saved as r.piSession.
 // The harness only passes args: keys and providers are pi's own setup (config.piExtensions loads extra ones, e.g. a provider).
 const piKind = (n) => ({ bash: 'cmd', read: 'read', edit: 'edit', write: 'write', grep: 'search', find: 'search', ls: 'search' })[n] || 'tool';
+// The jail is fixed when pi starts, so it is worked out every turn (an unreadable list throws: the turn is refused)
+// and a change restarts pi, as a new model does.
 function piServer(s) {
-  const r = R(s.id);
-  if (r.cx?.pi && r.cx.model === s.model) return r.cx;
-  if (r.cx) { r.cx.on = null; r.cx.proc.kill('SIGTERM'); r.cx = null; } // another provider, or a new model: start over
+  const r = R(s.id), opts = { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, SQUIGGLES_HOME: DATA } };
+  // Keyed on the jail itself: a changed deny list or lock, a new squiggle, or a path that now resolves elsewhere.
+  const [exec, [p, profile, full]] = jailed(s, process.env.PI_BIN || resolveBin('pi'), [], opts, { own: [path.join(os.homedir(), '.pi', 'agent', 'auth.json')], missing: 'pi not found: install the pi CLI' });
+  const sig = JSON.stringify([s.model, profile]);
+  if (r.cx?.pi && r.cx.sig === sig) return r.cx;
+  if (r.cx) { r.cx.on = null; r.cx.proc.kill('SIGTERM'); r.cx = null; } // another provider, a new model, deny list or squiggle: start over
   if (!r.piSession) { r.piSession = crypto.randomUUID(); saveState(); }
   const ext = (Array.isArray(CONFIG.piExtensions) ? CONFIG.piExtensions : []).map((e) => home(String(e)));
   // --no-extensions: discovered extensions could wrap every tool; pi/guard.ts fences Downloads, Desktop and Documents like claude's --disallowedTools.
-  const proc = startCli(s, process.env.PI_BIN || resolveBin('pi'), ['--mode', 'rpc', '--no-approve', '--model', s.model, '--models', s.model, '--session-id', r.piSession,
+  const args = ['--mode', 'rpc', '--no-approve', '--model', s.model, '--models', s.model, '--session-id', r.piSession,
     '--no-extensions', ...ext.flatMap((e) => ['-e', e]), '-e', path.join(ROOT, 'pi', 'guard.ts'),
-    '--no-skills', '--no-prompt-templates', '--no-mcp', '--append-system-prompt', systemPrompt(s)],
-  { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, SQUIGGLES_HOME: DATA } });
-  const cx = r.cx = { pi: true, model: s.model, proc, on: null, cmd: (m) => proc.stdin.write(JSON.stringify(m) + '\n') };
+    '--no-skills', '--no-prompt-templates', '--no-mcp', '--append-system-prompt', systemPrompt(s)];
+  const proc = startCli(s, full, args, opts, { cmd: [exec, [p, profile, full, ...args]] });
+  const cx = r.cx = { pi: true, sig, model: s.model, proc, on: null, cmd: (m) => proc.stdin.write(JSON.stringify(m) + '\n') };
   let buf = '';
   proc.stdout.on('data', (chunk) => {
     buf += chunk; let i;
@@ -737,7 +758,7 @@ function cursorTurn(s, prompt) {
   if (!r.cursorSession) prompt = `${systemPrompt(s)}\n\n---\n\n${prompt}`;
   const proc = startCli(s, process.env.CURSOR_BIN || resolveBin('cursor-agent'), ['-p', '--output-format', 'stream-json', '--model', s.model, '--force', '--trust',
     '--workspace', home(s.cwd), ...(r.cursorSession ? ['--resume', r.cursorSession] : []), '--', prompt],
-  { cwd: home(s.cwd), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } });
+  { cwd: home(s.cwd), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } }, { missing: 'cursor-agent not found: install the Cursor CLI' });
   let lastText = '', ended = false, stopped = false, done = null;
   const stderr = cursorStderr((text) => emit(s.id, { k: 'log', text }));
   const end = (text, err, subtype) => {
@@ -878,7 +899,8 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
     r.lastWake = now(); r.turns = 0; r.board0 = ownNotes(id);
     setStatus(id, 'working', '');
     const pics = images.filter(isImage); // other providers take images only; PDFs and text reach them by path
-    return p === 'pi' ? piTurn(s, content, pics) : p === 'cursor' ? cursorTurn(s, content) : codexTurn(s, content, pics);
+    try { return p === 'pi' ? piTurn(s, content, pics) : p === 'cursor' ? cursorTurn(s, content) : codexTurn(s, content, pics); }
+    catch (e) { r.proc = null; emit(id, { k: 'log', text: shortEv(e.message) }); return turnEnded(s, e.message, true); } // ends like a Codex start failure
   }
   if (r.status !== 'working') r.priv = priv;
   if (r.proc && r.status !== 'working' && r.sig !== launchSig(s)) { const old = r.proc; r.proc = null; old.kill('SIGTERM'); emit(id, { k: 'log', text: 'settings changed: relaunching' }); }
