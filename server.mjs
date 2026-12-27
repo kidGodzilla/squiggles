@@ -37,7 +37,7 @@ import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
 import { BEAT_TEXT, autoWakeEnabled, beatDue, keepGoing, nextText } from './next.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
 import { HOME_FENCE } from './fence.mjs';
-import { codexSandboxArgs, hasProfiles, lockedPaths, profileProblem, secretPaths, squiggleLocks, threadSandbox } from './sandbox.mjs';
+import { codexSandboxArgs, hasProfiles, lockedPaths, profileProblem, sandboxed, secretPaths, squiggleLocks, threadSandbox } from './sandbox.mjs';
 import { sender, personRefusal, personOpRefusal, goneRefusal, PERSON_CODE_OPS, personCodeRefusal, shipBy, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, machinesRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
 import { createUploads } from './uploads.mjs';
 import { MAIN, createPush, jsonlLog, Refused as PushRefused } from './push.mjs';
@@ -383,7 +383,10 @@ const launchSig = (s) => JSON.stringify([!!s.chrome, modelFor(s), s.permissionMo
 const BUILDS = path.join(ROOT, 'bin', 'builds');
 const buildEnv = () => ({ PATH: `${BUILDS}:${process.env.PATH}`, AGENTS_BUILDS: BUILDS, GRADLE_OPTS: [process.env.GRADLE_OPTS, '-Dorg.gradle.workers.max=2'].filter(Boolean).join(' ') });
 // Also guards the spawn: a missing CLI fails that squiggle's turn, not the server.
-const startCli = (s, bin, args, opts) => {
+// `jail` runs the whole CLI under sandbox-exec, denied the room's key files and Claude's Read deny list; `own` is its
+// own login. A deny list that can't be read throws, so the turn is refused rather than run unjailed.
+const startCli = (s, bin, args, opts, jail) => {
+  if (jail) [bin, args] = sandboxed(bin, args, DATA, { extra: secretPaths(), own: jail.own || [], cwd: opts?.cwd });
   const proc = spawn(...(s.lead ? [bin, args] : lowBin(bin, args)), opts);
   guardSpawn(proc, (text) => emit(s.id, { k: 'log', text }));
   if (!s.lead && proc.pid) try { os.setPriority(proc.pid, 10); } catch {}
@@ -670,7 +673,7 @@ function piServer(s) {
   const proc = startCli(s, process.env.PI_BIN || resolveBin('pi'), ['--mode', 'rpc', '--no-approve', '--model', s.model, '--models', s.model, '--session-id', r.piSession,
     '--no-extensions', ...ext.flatMap((e) => ['-e', e]), '-e', path.join(ROOT, 'pi', 'guard.ts'),
     '--no-skills', '--no-prompt-templates', '--no-mcp', '--append-system-prompt', systemPrompt(s)],
-  { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, SQUIGGLES_HOME: DATA } });
+  { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, SQUIGGLES_HOME: DATA } }, { own: [path.join(os.homedir(), '.pi', 'agent', 'auth.json')] });
   const cx = r.cx = { pi: true, model: s.model, proc, on: null, cmd: (m) => proc.stdin.write(JSON.stringify(m) + '\n') };
   let buf = '';
   proc.stdout.on('data', (chunk) => {
@@ -737,7 +740,7 @@ function cursorTurn(s, prompt) {
   if (!r.cursorSession) prompt = `${systemPrompt(s)}\n\n---\n\n${prompt}`;
   const proc = startCli(s, process.env.CURSOR_BIN || resolveBin('cursor-agent'), ['-p', '--output-format', 'stream-json', '--model', s.model, '--force', '--trust',
     '--workspace', home(s.cwd), ...(r.cursorSession ? ['--resume', r.cursorSession] : []), '--', prompt],
-  { cwd: home(s.cwd), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } });
+  { cwd: home(s.cwd), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } }, {});
   let lastText = '', ended = false, stopped = false, done = null;
   const stderr = cursorStderr((text) => emit(s.id, { k: 'log', text }));
   const end = (text, err, subtype) => {
@@ -878,7 +881,8 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
     r.lastWake = now(); r.turns = 0; r.board0 = ownNotes(id);
     setStatus(id, 'working', '');
     const pics = images.filter(isImage); // other providers take images only; PDFs and text reach them by path
-    return p === 'pi' ? piTurn(s, content, pics) : p === 'cursor' ? cursorTurn(s, content) : codexTurn(s, content, pics);
+    try { return p === 'pi' ? piTurn(s, content, pics) : p === 'cursor' ? cursorTurn(s, content) : codexTurn(s, content, pics); }
+    catch (e) { r.proc = null; emit(id, { k: 'log', text: shortEv(e.message) }); setStatus(id, 'error', e.message); return; }
   }
   if (r.status !== 'working') r.priv = priv;
   if (r.proc && r.status !== 'working' && r.sig !== launchSig(s)) { const old = r.proc; r.proc = null; old.kill('SIGTERM'); emit(id, { k: 'log', text: 'settings changed: relaunching' }); }

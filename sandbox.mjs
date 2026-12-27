@@ -103,3 +103,24 @@ export const profileProblem = (version, res) => {
   const id = res?.activePermissionProfile?.id;
   return id === PROFILE ? '' : `Codex runs this thread under ${id ? `"${id}"` : 'unknown permissions'}, not the ${PROFILE} profile that fences key files, so the turn is refused`;
 };
+
+// Pi and Cursor have no permission profile the room can set, so the whole CLI runs under sandbox-exec, denied the
+// same paths. Seatbelt matches real paths (/tmp is /private/tmp), so each path is resolved through its nearest
+// existing parent.
+const real = (p) => { let d = p, rest = []; for (;;) { try { return path.join(fs.realpathSync(d), ...rest); } catch { const up = path.dirname(d); if (up === d) return p; rest.unshift(path.basename(d)); d = up; } } };
+const sbq = (s) => `"${s.replace(/[\\"]/g, '\\$&')}"`;
+export function seatbelt(paths) {
+  const all = [...new Set(paths.map(real))].sort();
+  return `(version 1)(allow default)(deny file-read* file-write* ${all.map((p) => `(subpath ${sbq(p)})`).join(' ')})`;
+}
+// Denied: the room's key files in `data` and `extra`, except `own` (the CLI's own login, which it must read).
+// A relative path (against the spawn's cwd) or a name found on PATH is jailed too. Only a CLI that can't start
+// runs bare, so spawn fails with ENOENT and the turn says it could not start; nothing runs unjailed.
+export function sandboxed(bin, args, data, { extra = [], own = [], cwd = process.cwd() } = {}, exec = '/usr/bin/sandbox-exec') {
+  const exe = (f) => { try { return fs.statSync(f).isFile() && (fs.accessSync(f, fs.constants.X_OK), true); } catch { return false; } };
+  const full = bin.includes('/') ? path.resolve(cwd, bin) : (process.env.PATH || '').split(':').filter(Boolean).map((d) => path.join(d, bin)).find(exe);
+  if (!full || !exe(full)) return [bin, args];
+  const skip = new Set(own);
+  const paths = [...denied(data), ...extra].filter((p) => !skip.has(p));
+  return [exec, ['-p', seatbelt(paths), full, ...args]];
+}

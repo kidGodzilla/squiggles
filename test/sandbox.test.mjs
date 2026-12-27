@@ -121,3 +121,40 @@ test('a deny list that is not a list of rules refuses the turn', () => {
   }
   fs.rmSync(home, { recursive: true });
 });
+
+// Pi and Cursor run whole under sandbox-exec with the same paths.
+test('a sandboxed CLI is refused the key files and extra paths, keeps its own login and normal writes', async () => {
+  const { sandboxed } = await import('../sandbox.mjs');
+  const { execFileSync } = await import('node:child_process');
+  const t = fs.mkdtempSync(path.join(os.tmpdir(), 'sbcli-')), data = path.join(t, 'data'), sec = path.join(t, 'sec'), own = path.join(sec, 'auth.json');
+  fs.mkdirSync(data); fs.mkdirSync(sec);
+  fs.writeFileSync(path.join(data, KEY_FILES[0]), 'K'); fs.writeFileSync(path.join(sec, 'x'), 'S'); fs.writeFileSync(own, 'A');
+  const run = (cmd, opt) => { const [b, a] = sandboxed('/bin/sh', ['-c', cmd], data, opt); try { return execFileSync(b, a, { cwd: t, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { return `refused ${e.stderr}`; } };
+  try {
+    assert.equal(run('echo hi > w && cat w'), 'hi');
+    assert.match(run(`cat data/${KEY_FILES[0]}`), /Operation not permitted/);
+    assert.match(run('cat sec/x', { extra: [sec] }), /Operation not permitted/);
+    assert.match(run('ln -s sec/x l && cat l', { extra: [sec] }), /Operation not permitted/);
+    assert.match(run('ln sec/x h && cat h', { extra: [sec] }), /not permitted/);
+    assert.match(run('mv sec/x m', { extra: [sec] }), /not permitted/);
+    assert.match(run('cp -R sec c2 && cat c2/x', { extra: [sec] }), /not permitted/);
+    assert.match(run('mkdir gone && echo z > gone/y', { extra: [path.join(t, 'gone')] }), /not permitted/);
+    assert.ok(run('cat sec/auth.json', { extra: [sec] }).startsWith('refused'));
+    assert.equal(run(`cat ${own}`, { extra: [own], own: [own] }), 'A');
+  } finally { fs.rmSync(t, { recursive: true, force: true }); }
+});
+
+test('a missing CLI runs bare so spawn reports it; relative and PATH-found CLIs are jailed', async () => {
+  const { sandboxed } = await import('../sandbox.mjs');
+  assert.deepEqual(sandboxed('/no/such/cli', ['-x'], '/w/data'), ['/no/such/cli', ['-x']]);
+  assert.equal(sandboxed('/bin/sh', ['-c', 'x'], '/w/data')[0], '/usr/bin/sandbox-exec');
+  const rel = sandboxed(path.relative(process.cwd(), '/bin/sh'), ['-c', 'x'], '/w/data');
+  assert.equal(rel[0], '/usr/bin/sandbox-exec'); assert.equal(rel[1][2], '/bin/sh');
+  assert.equal(sandboxed('sh', ['-c', 'x'], '/w/data')[0], '/usr/bin/sandbox-exec');
+  // ./cli that exists only in the spawn's cwd resolves there, not in the server's.
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sbcwd-')); fs.copyFileSync('/bin/sh', path.join(d, 'cli')); fs.chmodSync(path.join(d, 'cli'), 0o755);
+  try {
+    const own = sandboxed('./cli', ['-c', 'x'], '/w/data', { cwd: d });
+    assert.equal(own[0], '/usr/bin/sandbox-exec'); assert.equal(own[1][2], path.join(d, 'cli'));
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
