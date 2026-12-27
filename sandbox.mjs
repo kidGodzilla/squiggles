@@ -16,8 +16,10 @@ export const denied = (data) => KEY_FILES.map((f) => path.join(data, f));
 const KEEP = new Set(['.config/gh/hosts.yml', 'Library/Keychains', '.npmrc']);
 const esc = (s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
 export function secretPaths(home = os.homedir(), file = path.join(home, '.claude', 'settings.json'), list = (d) => fs.readdirSync(d), more = HOME_FENCE) {
+  // No settings file: no deny list. One that can't be read or parsed throws, so the turn is refused, not run
+  // without the list.
   let deny = [];
-  try { deny = JSON.parse(fs.readFileSync(file, 'utf8')).permissions?.deny || []; } catch (e) { if (e.code !== 'ENOENT') console.error(`secretPaths: no deny list from ${file}: ${e.message}`); }
+  try { deny = JSON.parse(fs.readFileSync(file, 'utf8')).permissions?.deny || []; } catch (e) { if (e.code !== 'ENOENT') throw new Error(`Can't read the deny list in ${file}: ${e.message}`); }
   const out = new Set();
   for (const rule of [...deny, ...more]) {
     const m = /^Read\((.+)\)$/.exec(rule);
@@ -32,7 +34,7 @@ export function secretPaths(home = os.homedir(), file = path.join(home, '.claude
     if (!last || parts.some((x) => x.includes('*')) || last.includes('**')) continue;
     const dir = path.join(home, ...parts);
     // Literal paths go in even when node can't see them: macOS privacy protection hides some folders from node
-    // while a Codex command may still reach them, and Codex accepts "none" on a missing path (blocks creating it).
+    // while a Codex command may still reach them, and Codex accepts "deny" on a missing path (blocks creating it).
     if (!last.includes('*')) { out.add(path.join(dir, last)); continue; }
     const re = new RegExp(`^${last.split('*').map(esc).join('.*')}$`);
     let names = [];
@@ -46,16 +48,26 @@ export function secretPaths(home = os.homedir(), file = path.join(home, '.claude
 export const hasProfiles = (version = '') => { const m = /(\d+)\.(\d+)\.\d+/.exec(version); return !!m && (+m[1] > 0 || +m[2] >= 180); };
 
 // A permission profile replaces sandbox_mode="workspace-write". Same reach as before (read everywhere, write the
-// workspace, writable roots and temp, network on) plus "none" on the denied paths.
+// workspace, writable roots and temp, network on) plus "deny" on the denied paths.
+export const PROFILE = 'squiggle';
 export function codexProfile(cwd, roots, data, extra = []) {
   const fs = { ':root': 'read', ':tmpdir': 'write', '/private/tmp': 'write', [cwd]: 'write' };
   for (const r of roots) fs[r] = 'write';
-  for (const d of [...denied(data), ...extra]) fs[d] = 'none';
+  for (const d of [...denied(data), ...extra]) fs[d] = 'deny';
   const table = `{${Object.entries(fs).map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`).join(',')}}`;
-  return ['-c', `permissions.squiggle.filesystem=${table}`, '-c', 'permissions.squiggle.network.enabled=true', '-c', 'default_permissions="squiggle"'];
+  return ['-c', `permissions.${PROFILE}.filesystem=${table}`, '-c', `permissions.${PROFILE}.network.enabled=true`, '-c', `default_permissions="${PROFILE}"`];
 }
 
 // The sandbox part of `codex app-server`'s arguments: a profile when this Codex has them, else workspace-write.
 export const codexSandboxArgs = (version, cwd, roots, data, extra = []) => hasProfiles(version)
   ? codexProfile(cwd, roots, data, extra)
   : ['-c', 'sandbox_mode="workspace-write"', '-c', 'sandbox_workspace_write.network_access=true', '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`];
+
+// thread/start and thread/resume name the profile: a resumed thread otherwise gets the permissions saved with it.
+export const threadSandbox = (version) => (hasProfiles(version) ? { permissions: PROFILE } : { sandbox: 'workspace-write' });
+// Why a started or resumed thread must not run, or '' when Codex reports the profile active (or has no profiles).
+export const profileProblem = (version, res) => {
+  if (!hasProfiles(version)) return '';
+  const id = res?.activePermissionProfile?.id;
+  return id === PROFILE ? '' : `Codex runs this thread under ${id ? `"${id}"` : 'unknown permissions'}, not the ${PROFILE} profile that fences key files, so the turn is refused`;
+};

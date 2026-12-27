@@ -16,17 +16,17 @@ const table = (args) => {
 test('codexProfile denies every key file, writes cwd and roots', () => {
   const args = codexProfile('/w/repo', ['/w/sq', '/w/repo/.git'], '/w/data');
   const t = table(args);
-  for (const f of KEY_FILES) assert.equal(t[path.join('/w/data', f)], 'none', f);
+  for (const f of KEY_FILES) assert.equal(t[path.join('/w/data', f)], 'deny', f);
   for (const w of ['/w/repo', '/w/sq', '/w/repo/.git', ':tmpdir']) assert.equal(t[w], 'write', w);
   assert.equal(t[':root'], 'read');
   assert.ok(args.includes('default_permissions="squiggle"'));
   assert.ok(args.includes('permissions.squiggle.network.enabled=true'));
-  assert.equal(denied('/w/data').length, Object.values(t).filter((v) => v === 'none').length);
+  assert.equal(denied('/w/data').length, Object.values(t).filter((v) => v === 'deny').length);
 });
 
 test('a key file named as a root stays denied', () => {
   const key = path.join('/w/data', KEY_FILES[0]);
-  assert.equal(table(codexProfile('/w/repo', [key], '/w/data'))[key], 'none');
+  assert.equal(table(codexProfile('/w/repo', [key], '/w/data'))[key], 'deny');
 });
 
 test('secretPaths maps Claude Read denies to home paths, keeps tool logins readable', () => {
@@ -46,7 +46,7 @@ test('secretPaths maps Claude Read denies to home paths, keeps tool logins reada
   const bare = rel(secretPaths(home, path.join(home, 'missing.json')));
   for (const d of ['Downloads', 'Desktop', 'Documents', '.ssh']) assert.ok(bare.includes(d), d);
   assert.ok(!bare.includes('.aws'));
-  assert.equal(table(codexProfile('/w/repo', [], '/w/data', [path.join(home, '.aws')]))[path.join(home, '.aws')], 'none');
+  assert.equal(table(codexProfile('/w/repo', [], '/w/data', [path.join(home, '.aws')]))[path.join(home, '.aws')], 'deny');
 });
 
 test('Codex before 0.180 keeps workspace-write; 0.180+ gets the profile', () => {
@@ -59,5 +59,5 @@ test('Codex before 0.180 keeps workspace-write; 0.180+ gets the profile', () => 
   assert.ok(old.includes('sandbox_workspace_write.writable_roots=["/w/sq"]'));
   const now = codexSandboxArgs('codex-cli 0.180.0', '/w/repo', ['/w/sq'], '/w/data', ['/h/.aws']);
   assert.ok(!now.some((a) => a.includes('sandbox_mode')));
-  assert.equal(table(now)['/h/.aws'], 'none');
+  assert.equal(table(now)['/h/.aws'], 'deny');
 });
