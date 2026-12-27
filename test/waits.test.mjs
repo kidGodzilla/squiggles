@@ -188,3 +188,13 @@ test('Codex can wait for a task status or remote job but cannot register a local
   assert.throws(() => closed.add({ ...ask, pid: 42, host: 'ops@worker', waitHosts: 'ops@worker' }), denied);
   assert.equal(closed.add({ ...ask, provider: 'muse', pid: 42, host: 'guest@worker' }).host, 'guest@worker');
 });
+test('Codex hosted file waits persist as existence-only and never publish returned content', async () => {
+  const file = tmp(), waitHosts = 'ops@worker';
+  const w = createWaits({ file, waitHosts });
+  const entry = w.add({ by: 'fixture', provider: 'codex', what: 'check result', file: '/tmp/result', host: waitHosts });
+  const persisted = createWaits({ file, waitHosts }).get(entry.id);
+  assert.equal(persisted.existenceOnly, true);
+  const f = fake({ out: 'present\nprivate contents\n' });
+  assert.deepEqual(await probe(persisted, f), { done: true, result: '/tmp/result on ops@worker appeared' });
+  assert.equal(f.ran[0].at(-1), "if [ -e '/tmp/result' ]; then echo present; else echo absent; fi");
+});

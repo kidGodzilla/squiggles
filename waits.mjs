@@ -45,10 +45,10 @@ export function probe(w, { exec = execFile, taskStatus } = {}) {
   const f = w.host ? w.file : home(w.file), q = `'${f}'`;
   // Only a file under /tmp is read back (a job's .exit or .out); anything else just reports that it appeared.
   // A plain file really in /tmp: no symlink (itself or a parent), no hard link to a file elsewhere.
-  const show = /^\/tmp\//.test(f) && !f.includes('..');
+  const show = !w.existenceOnly && /^\/tmp\//.test(f) && !f.includes('..');
   const read = `case "$(realpath ${q} 2>/dev/null)" in /tmp/*|/private/tmp/*) [ ! -L ${q} ] && [ -n "$(find ${q} -maxdepth 0 -type f -links 1 2>/dev/null)" ] && head -c ${SHOW} ${q};; esac`;
   return sh(`if [ -e ${q} ]; then echo present; ${show ? `${read}; ` : ''}else echo absent; fi`).then((r) => {
-    if (/^present\n?/.test(r.out)) { const body = r.out.replace(/^present\n?/, '').trim(); return { done: true, result: `${w.file}${where} appeared${body ? `:\n${mask(body)}` : ''}` }; }
+    if (/^present\n?/.test(r.out)) { const body = w.existenceOnly ? '' : r.out.replace(/^present\n?/, '').trim(); return { done: true, result: `${w.file}${where} appeared${body ? `:\n${mask(body)}` : ''}` }; }
     return /^absent/.test(r.out) ? { done: false } : { fail: (r.err || `exit ${r.code}`).trim().slice(0, 200) };
   });
 }
@@ -78,6 +78,7 @@ export function createWaits({ file, now = () => Date.now(), waitHosts = process.
     const s = load();
     if (s.waits.filter((w) => w.by === by && w.status === 'waiting').length >= MAX_OPEN) throw err(`${by} already has ${MAX_OPEN} open waits: drop one`, 429);
     const w = { id: `w${++s.n}`, by, what, ...(state ? { state } : f ? { file: String(f) } : { pid: Number(pid) }), ...(host && { host: String(host) }), every: ev,
+      ...(provider === 'codex' && host && f && { existenceOnly: true }),
       ...(task && { task: String(task).slice(0, 20) }), status: 'waiting', created: now(), until: now() + mx, next: now() + Math.min(ev, 30000), fails: 0 };
     s.waits.push(w); save(s); return w;
   }
