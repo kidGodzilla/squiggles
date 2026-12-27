@@ -928,7 +928,7 @@ async function roomCommand(ev) {
     case 'voices': prefs.voice = v !== 'off'; paintSound(); break;
     case 'typing': prefs.typing = v === 'on'; paintSound(); break; // keys and clicks while squiggles work
     case 'reactions': rxPower(v !== 'off'); break;
-    case 'burn': case 'uploads': { const c = document.getElementById(`${ev.action}On`); if (c) c.checked = v === 'on'; break; }
+    case 'burn': case 'uploads': case 'autowake': { const c = document.getElementById(`${ev.action}On`); if (c) c.checked = v === 'on'; break; }
     case 'react': rxUpdate(ev); break;
     case 'chatter': if (['quiet', 'normal', 'lively'].includes(v)) { prefs.chatter = v; paintSound(); } break;
     case 'theme': if (['flat', 'clean'].includes(v)) { prefs.theme = v; savePrefs(); applyTheme(); paintSound(); } break;

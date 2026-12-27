@@ -138,7 +138,7 @@ function setTalk() {
 $('#setGen').onchange = (e) => { SET.gen = e.target.value; renderSettings(); };
 $('#setTalk').onchange = setTalk;
 // Burn mode and Upload merges, room settings. CLI: burn on|off, uploads on|off.
-const SWITCHES = [['burn', '#burnOn', 'Burn'], ['uploads', '#uploadsOn', 'Uploads']];
+const SWITCHES = [['burn', '#burnOn', 'Burn'], ['uploads', '#uploadsOn', 'Uploads'], ['autowake', '#autowakeOn', 'Automatic wakes']];
 api('/room').then((r) => { for (const [k, box] of SWITCHES) $(box).checked = r?.[k] === 'on'; }).catch(() => {});
 for (const [action, box, label] of SWITCHES) $(box).onchange = async (e) => {
   const r = await unlocked(() => api('/room', { action, value: e.target.checked ? 'on' : 'off' }), 'Unlock settings');
