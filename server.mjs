@@ -1,6 +1,7 @@
-import { authFailed, RETRY_TEXT, retryable, retryState, nextRetry, turnFails, turnStarts, turnWorks } from './retry.mjs';
 // Squiggles: a room of squiggles. Each squiggle is a standing role with a charter and a journal,
 // run as a long-lived `claude -p` stream-json process. The lead is the only one the user talks to.
+import { worktreeRoots } from './codex/worktree-roots.mjs';
+import { authFailed, RETRY_TEXT, retryable, retryState, nextRetry, turnFails, turnStarts, turnWorks } from './retry.mjs';
 import { dreamDue, dreamPrompt } from './dream.mjs';
 import { ideasDue, ideasBrief } from './ideas.mjs';
 import { resolveBin, guardSpawn, lowBin } from './bins.mjs';
@@ -10,7 +11,6 @@ import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import crypto from 'node:crypto';
 import { slowSync, timed, takeHeld, countSpawns, otherClock } from './slow.mjs';
-import { gitDirs } from './gitrefs.mjs';
 import { snapshot as dirtySnapshot, installHook, noteWrite, bashStart, bashEnd } from './commit-guard.mjs';
 import zlib from 'node:zlib';
 import fs from 'node:fs';
@@ -18,7 +18,7 @@ import path from 'node:path';
 import os from 'node:os';
 import vm from 'node:vm';
 import { makeFeed, sendJson, zips } from './board-feed.mjs';
-import { createBoard, ownIdeas, plainAsk, ASK_WORDS, blockedReport, namesUser, realRepo } from './board.mjs';
+import { createBoard, ownIdeas, plainAsk, ASK_WORDS, blockedReport, namesUser, realRepo, WT } from './board.mjs';
 import { blockedAsk, blockedOn, forReview, REPEAT_MS, toldAlready } from './blocked.mjs';
 import { createReactions, findMessage, packNames } from './reactions.mjs';
 import { createFiles } from './files.mjs';
@@ -508,20 +508,26 @@ function capacityRetry(s) {
   r.capAt = Date.now() + min * 60000;
   setTimeout(() => { if (!r.proc && r.status === 'waiting') send(s.id, 'The model was at capacity and your last turn stopped. Carry on where you left off.', 'harness'); }, min * 60000);
 }
+const serverSig = (s, roots) => JSON.stringify([s.cwd, s.model, [...roots].sort()]);
+function freshServer(s, sig) {
+  const r = R(s.id), cx = r.cx;
+  if (!cx || cx.sig === sig || r.proc) return cx;
+  r.cx = null; cx.on = null; cx.proc.kill('SIGTERM');
+  emit(s.id, { k: 'log', text: 'Codex launch settings changed; restarting its server' });
+  return null;
+}
 function codexServer(s) {
   const r = R(s.id);
-  if (r.cx && !r.cx.pi && r.cx.model === s.model && r.cx.cwd === s.cwd) return r.cx;
-  if (r.cx) { r.cx.on = null; r.cx.proc.kill('SIGTERM'); r.cx = null; } // the squiggle moved off pi
-  const roots = [sqDir(s.id)];
-  // workspace-write keeps .git read-only; the repo's git dir must be a writable root or the squiggle can't commit.
-  const askGit = () => timed(`git common-dir ${s.id}`, () => execFileSync('git', ['-C', home(s.cwd), 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).trim();
-  try { let dir; try { dir = gitDirs(home(s.cwd)).common; } catch { dir = askGit(); } roots.push(dir); } catch {}
+  const roots = [sqDir(s.id), ...timed(`git writable roots ${s.id}`, () =>
+    worktreeRoots(home(s.cwd), WT))];
+  const sig = serverSig(s, roots);
+  if (freshServer(s, sig)) return r.cx;
   // codex/guard.mjs as a PreToolUse hook: the workspace-write sandbox reads everywhere and has network.
   const proc = startCli(s, codexBin(), ['app-server', '-c', codexHook.hookConfig(), ...codexHook.toolsOff(), '-c', 'sandbox_mode="workspace-write"', '-c', 'approval_policy="never"',
     // The agents CLI talks to this server over HTTP; the journal lives in the squiggle's folder.
     '-c', 'sandbox_workspace_write.network_access=true', '-c', `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`],
   { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } });
-  const cx = r.cx = { proc, n: 0, wait: new Map(), on: null, model: s.model, cwd: s.cwd };
+  const cx = r.cx = { sig, proc, n: 0, wait: new Map(), on: null };
   cx.req = (method, params) => new Promise((res, rej) => { const id = ++cx.n; cx.wait.set(id, { res, rej }); proc.stdin.write(JSON.stringify({ id, method, params }) + '\n'); });
   let buf = '';
   proc.stdout.on('data', (chunk) => {
