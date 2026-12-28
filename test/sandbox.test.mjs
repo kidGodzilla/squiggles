@@ -288,6 +288,80 @@ test("a turn can't point its cwd's git folder at another repo to make that repo 
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });
 
+test("a jailed turn commits but can't write git config, hooks or pointers; a read-only repo's worktree gets no git folder", async () => {
+  const { sandboxed, gitCommon } = await import('../sandbox.mjs');
+  const { execFileSync } = await import('node:child_process');
+  const t = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sblock-')));
+  const home = path.join(t, 'home'), data = path.join(home, 'data');
+  const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' });
+  const repo = (d) => { fs.mkdirSync(d, { recursive: true }); git(d, 'init', '-q'); git(d, 'commit', '-q', '--allow-empty', '-m', 'i'); return d; };
+  const run = (cwd, cmd, o = {}) => { const [b, a] = sandboxed('/bin/sh', ['-c', cmd], data, { home, cwd, tmp: [], git: gitCommon(cwd, home), ...o });
+    try { execFileSync(b, a, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }); return 'ok'; } catch { return 'refused'; } };
+  const commit = 'git -c user.name=t -c user.email=t@t commit -q --allow-empty -m j';
+  try {
+    fs.mkdirSync(data, { recursive: true });
+    const plain = repo(path.join(home, 'plain')), g = path.join(plain, '.git'), wt = path.join(home, 'wt');
+    git(plain, 'worktree', 'add', '-q', wt);
+    for (const f of ['hooks/x', 'config', 'commondir', 'config.worktree', 'worktrees/wt/gitdir', 'worktrees/wt/commondir']) assert.equal(run(plain, `echo x > ${g}/${f}`), 'refused', f);
+    assert.equal(run(plain, `mkdir ${g}/worktrees/new`), 'refused');
+    assert.equal(run(plain, commit), 'ok');
+    // From the worktree: its .git file and the repo's hooks stay locked; committing there still works.
+    for (const f of [`${wt}/.git`, `${g}/hooks/x`, `${g}/worktrees/wt/gitdir`]) assert.equal(run(wt, `echo x > ${f}`), 'refused', f);
+    assert.equal(run(wt, commit), 'ok');
+    // A worktree entry the server adds mid-turn: its pointer files are locked by pattern.
+    const [b, a] = sandboxed('/bin/sh', ['-c', `echo x > ${g}/worktrees/later/gitdir`], data, { home, cwd: plain, tmp: [], git: [g] });
+    git(plain, 'worktree', 'add', '-q', '--detach', path.join(home, 'later'));
+    assert.throws(() => execFileSync(b, a, { cwd: plain, stdio: 'ignore' })); assert.notEqual(fs.readFileSync(path.join(g, 'worktrees', 'later', 'gitdir'), 'utf8'), 'x\n');
+    // A worktree of a repo the turn may only read gets neither its refs nor its hooks writable.
+    const ro = repo(path.join(home, 'ro')), rowt = path.join(home, 'rowt'); git(ro, 'worktree', 'add', '-q', rowt);
+    assert.deepEqual(gitCommon(rowt, home), [path.join(ro, '.git')]);
+    for (const f of ['hooks/x', 'config', 'refs/heads/z']) assert.equal(run(rowt, `echo x > ${ro}/.git/${f}`, { locked: [ro] }), 'refused', f);
+    // A cwd with no .git (not a repo, or a repo's subfolder) can't get one: no git init, no .git file aimed at a planted folder.
+    const bare = path.join(home, 'bare'), sub = path.join(plain, 'sub'); fs.mkdirSync(bare); fs.mkdirSync(sub);
+    for (const d of [bare, sub]) {
+      assert.equal(run(d, 'git init -q'), 'refused', d); assert.equal(run(d, 'echo "gitdir: /tmp/x" > .git'), 'refused', d);
+      assert.equal(fs.existsSync(path.join(d, '.git')), false, d); assert.equal(run(d, 'echo x > f'), 'ok', d);
+    }
+    // Nor at any depth (the owner's git status walks into a nested repo), and one already there keeps its config and hooks.
+    const nest = repo(path.join(plain, 'nest'));
+    for (const c of ['git init -q new', 'mkdir -p a/b/.GIT', 'echo "gitdir: /tmp/x" > sub/.git', `echo x > ${nest}/.git/config`, `echo x > ${nest}/.git/HOOKS/x`])
+      assert.equal(run(plain, c), 'refused', c);
+    // A submodule's config and hooks, at any depth, also from a worktree whose git folder is elsewhere.
+    for (const m of ['modules/s', 'modules/s/modules/t']) fs.mkdirSync(path.join(g, m, 'hooks'), { recursive: true });
+    for (const f of ['modules/s/config', 'modules/s/hooks/x', 'modules/s/modules/t/config', 'modules/s/modules/t/hooks/x'])
+      for (const d of [plain, wt]) assert.equal(run(d, `echo x > ${g}/${f}`), 'refused', `${d} ${f}`);
+    assert.equal(run(plain, 'echo x > y && git add y nest && ' + commit), 'ok');
+    // A submodule's folder, and each folder above it, can't be renamed, removed or made, so no copy is swapped in.
+    fs.mkdirSync(path.join(g, 'modules/a/b'), { recursive: true }); fs.writeFileSync(path.join(g, 'modules/a/b/HEAD'), 'ref: refs/heads/main\n');
+    for (const c of [`mv ${g}/modules/s ${g}/modules/s2`, `rm -rf ${g}/modules/s`, `mv ${g}/modules ${g}/m2`, `cp -R ${g}/modules/s cp && mv cp ${g}/modules/evil`,
+      `mv ${g}/modules/a/b ${g}/modules/a/c`, `mv ${g}/modules/a ${g}/modules/a2`, `mv ${g}/modules/s/modules/t ${g}/modules/s/modules/u`, `mkdir ${g}/modules/s/modules/v`])
+      for (const d of [plain, wt]) assert.equal(run(d, c), 'refused', `${d} ${c}`);
+    assert.equal(fs.existsSync(path.join(g, 'modules/s/config')), false); assert.equal(run(plain, `echo x > ${g}/modules/a/b/packed-refs`), 'ok');
+    // A submodule at path refs or lib/logs, or a nested repo's worktree or submodule named refs: their config and hooks stay locked.
+    for (const d of ['modules/refs/hooks', 'modules/lib/logs']) fs.mkdirSync(path.join(g, d), { recursive: true });
+    for (const d of ['worktrees/refs', 'modules/refs/hooks']) fs.mkdirSync(path.join(nest, '.git', d), { recursive: true });
+    for (const f of [`${g}/modules/refs/config`, `${g}/modules/refs/hooks/pre-commit`, `${g}/modules/lib/logs/config`, `${nest}/.git/worktrees/refs/config`, `${nest}/.git/modules/refs/hooks/post-checkout`])
+      assert.equal(run(plain, `echo x > ${f}`), 'refused', f);
+    // Branches and tags may be named after the locked files.
+    assert.equal(run(plain, 'git branch config && git branch fix/config && git branch hooks/fix && git tag gitdir && git branch -D config'), 'ok');
+    assert.equal(run(wt, 'git branch commondir'), 'ok');
+    // No HEAD in a cwd with no .git, or above it up to the repo: git would take the folder as a repo with its config.
+    for (const d of [bare, sub, path.join(sub, 'deep')]) { fs.mkdirSync(d, { recursive: true });
+      for (const c of ['echo "ref: refs/heads/main" > HEAD', 'echo x > head', `git init -q --bare ${path.join(t, 'pb')} && cp -R ${path.join(t, 'pb')}/. .`]) assert.equal(run(d, c), 'refused', `${d} ${c}`);
+      assert.equal(fs.existsSync(path.join(d, 'HEAD')), false, d); }
+    assert.equal(run(path.join(sub, 'deep'), 'echo x > ../HEAD'), 'refused'); assert.equal(fs.existsSync(path.join(sub, 'HEAD')), false);
+    // A .git/hooks that is a link can't be swapped for a real folder.
+    const lk = repo(path.join(home, 'lk')), lkwt = path.join(home, 'lkwt'), hk = path.join(home, 'hk'); git(lk, 'worktree', 'add', '-q', lkwt);
+    fs.renameSync(path.join(lk, '.git', 'hooks'), hk); fs.symlinkSync(hk, path.join(lk, '.git', 'hooks'));
+    for (const c of [`rm ${lk}/.git/hooks`, `mv ${lk}/.git/hooks ${lk}/.git/h2`, `echo x > ${hk}/x`]) assert.equal(run(lkwt, c), 'refused', c);
+    assert.equal(fs.lstatSync(path.join(lk, '.git', 'hooks')).isSymbolicLink(), true); assert.equal(run(lkwt, commit), 'ok');
+    // Temp is writable whole, so a cwd there can't make a .git in temp itself either.
+    const tm = path.join(t, 'T'), tw = path.join(tm, 'x'); fs.mkdirSync(tw, { recursive: true });
+    for (const c of ['mkdir ../.git', 'git init -q ..', 'echo "gitdir: /tmp/x" > ../.git', 'echo x > ../HEAD']) assert.equal(run(tw, c, { tmp: [tm] }), 'refused', c);
+    assert.equal(fs.existsSync(path.join(tm, '.git')), false); assert.equal(run(tw, 'echo x > ../f', { tmp: [tm] }), 'ok');
+  } finally { fs.rmSync(t, { recursive: true, force: true }); }
+});
+
 test('a missing CLI refuses the turn; relative and PATH-found CLIs are jailed', async () => {
   const { sandboxed } = await import('../sandbox.mjs');
   assert.throws(() => sandboxed('/no/such/cli', ['-x'], '/w/data'), (e) => e.code === 'ENOENT' && /not found/.test(e.message));
