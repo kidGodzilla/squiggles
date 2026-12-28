@@ -6,7 +6,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import { boot, freePort } from './room.mjs';
+import { HUB_TAG, hubTag } from '../machines.mjs';
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'machines-live-')));
@@ -34,6 +36,8 @@ exit 0
 `, { mode: 0o755 });
 
 const rooms = {};
+// The tag the hub puts on its calls to the host, from the key the host holds.
+const tagOf = (r) => ({ [HUB_TAG]: hubTag(crypto.createHash('sha256').update(JSON.parse(fs.readFileSync(path.join(r.d, 'hub.json'), 'utf8')).key).digest('hex')) });
 const PAGE = { 'user-agent': 'Mozilla/5.0', 'sec-fetch-site': 'same-origin' };
 // The owner's page on a room: passcode set, unlocked, cookie kept. Writes go through it (the terminal asks for the code on a TTY).
 function page(base) {
@@ -127,10 +131,16 @@ test("a joined host's task add lands on the hub's board; the key opens nothing e
 test('a joined host refuses wakes, messages and asks from any tailnet device but the hub', async () => {
   const { host, other } = rooms;
   addSquiggle(host, 'bo', 'Bo');
-  const post = (base, p, from, b = {}) => request(`${base}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', ...(from && { 'x-forwarded-for': from }) }, body: JSON.stringify(b) });
+  const post = (base, p, from, b = {}, extra = from === '100.64.0.1' && base === host.base ? tagOf(host) : {}) => request(`${base}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', ...extra, ...(from && { 'x-forwarded-for': from }) }, body: JSON.stringify(b) });
   for (const [p, b] of [['/api/squiggles/bo/wake', { why: 'x' }], ['/api/squiggles/bo/send', { text: 'hi' }], ['/api/squiggles/bo/stop'], ['/api/asks', { op: 'add', cmd: 'ls', why: 'x' }]]) {
     for (const from of ['100.64.0.2', '100.64.0.9']) {
       const r = await post(host.base, p, from, b); assert.equal(r.status, 403, `${p} from ${from}: ${r.text}`); assert.match(r.text, /only hub can/);
+    }
+  }
+  // A process on the host can claim the hub's address; without the hub's tag (or with a wrong one) it is refused.
+  for (const [p, b] of [['/api/squiggles/bo/send', { text: 'hi', via: { from: 'ada' } }], ['/api/squiggles/bo/stop'], ['/api/machine/bundle', { repo: '~/r', branch: 'x' }]]) {
+    for (const extra of [{}, { [HUB_TAG]: 'forged' }, { [HUB_TAG]: hubTag('00'.repeat(32)) }]) {
+      const r = await post(host.base, p, '100.64.0.1', b, extra); assert.equal(r.status, 403, `${p} forged as the hub: ${r.text}`);
     }
   }
   // The hub and this Mac get past the gate; what each route then allows is its own rule.
@@ -190,7 +200,7 @@ test("the hub wakes and messages a host's squiggle there, and its task move land
   assert.ok(!fs.existsSync(path.join(hub.d, 'squiggles', 'bo')), 'nothing of bo on the hub');
   assert.equal((await hub.page.post('/api/squiggles/bo/send', { text: 'x', pins: [{ n: 1, x: 0.5, y: 0.5 }] })).status, 400, "pins point at the hub's screen, not the host's");
   // The hub's device names who sent it there; it can't speak as one of the host's own squiggles.
-  const post = (b) => request(`${host.base}/api/squiggles/bo/send`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '100.64.0.1' }, body: JSON.stringify(b) });
+  const post = (b) => request(`${host.base}/api/squiggles/bo/send`, { method: 'POST', headers: { 'content-type': 'application/json', ...tagOf(host), 'x-forwarded-for': '100.64.0.1' }, body: JSON.stringify(b) });
   assert.equal((await post({ text: 'From Ada on the hub', via: { from: 'ada', name: 'Ada', hub: 'hub' } })).status, 200);
   for (const end = Date.now() + 5000; Date.now() < end; await sleep(200)) { ev = await events(); if (ev.some((e) => e.text === 'From Ada on the hub')) break; }
   assert.equal(ev.find((e) => e.text === 'From Ada on the hub')?.from, 'ada');

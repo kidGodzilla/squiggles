@@ -327,6 +327,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- A joined Mac took wakes, messages, stops and branch fetches from any local process that claimed the hub's tailnet address. The hub now tags those calls with a value derived from the Mac's key, and the Mac refuses calls without it. No re-join needed.
 - Local usage shows in Team and the CLI again; the route was sending an empty result.
 - Team usage loads before provider readings arrive. Expired subscription reset times show “reset unknown” in Team and the CLI.
 - Explicit meeting times reject impossible calendar dates while preserving valid wall-clock times across clock changes.
@@ -456,6 +457,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 ### Migrations
 - Codex squiggles: run `node ~/squiggles/bin/codex-trust-guard.mjs` once, so Codex trusts the room's hook. Until then their turns are refused.
+- Machines: update the hub before its joined Macs. A joined Mac on this version refuses calls from an older hub (wake, message, stop, clear, branch fetch) until the hub is updated.
 
 ## 0.1.1
 
