@@ -457,6 +457,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 ### Migrations
 - Codex squiggles: run `node ~/squiggles/bin/codex-trust-guard.mjs` once, so Codex trusts the room's hook. Until then their turns are refused.
+- Machines: update the hub before its joined Macs. A joined Mac on this version refuses calls from an older hub (wake, message, stop, clear, branch fetch) until the hub is updated.
 
 ## 0.1.1
 
