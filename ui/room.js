@@ -474,6 +474,8 @@ const chatLine = (id, ev) => {
     const imgs = (ev.imgs || []).length ? `<div class="mimgs">${ev.imgs.map(attHtml).join('')}</div>` : '';
     return h === (S.me || 'owner') ? { cls: 'm you', text: ev.text, html: mentionHtml(esc(ev.text)) + imgs } : { cls: 'm you other', text: ev.text, html: mentionHtml(esc(`${humanName(B.humans, h)}: ${ev.text}`)) + imgs };
   }
+  const peer = ev.k === 'user' && peerMsg(ev.from, ev.text); // another room's lead, without the model's framing
+  if (peer) return { cls: 'm lead peer', text: peer.text, html: `<b class="by">${esc(peer.room)} room</b>` + md(peer.text) + `<span class="when">${when(ev.ts)}</span>` };
   if (ev.k === 'user') {
     const from = wakeLabel(ev.from, ev.text), rep = reportLines(ev.text);
     return { cls: 'm sys', rep, wk: ev.from === 'harness' ? wakeText(ev.text) : null, text: rep ? `${from}: ${rep.length}` : `${from}: ${ev.text.split('\n')[0].slice(0, 80)}` };

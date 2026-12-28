@@ -305,3 +305,6 @@ html[data-theme=clean] #cmake::backdrop { background: rgba(0,0,0,.4) }
 @keyframes cfade { from { opacity: 0 } }
 @media (prefers-reduced-motion: reduce) { #csheet, #cshscrim { animation: none } }
 @media (pointer: coarse) { .cb .rxchip { height: 36px; position: relative } .cb .rxchip::after { content: ''; position: absolute; inset: -4px 0 } .cb > .rxrow { gap: 8px 6px } }
+/* Another room's lead: its words set off by a rule, so a peer reads as outside the team. */
+.cm.peer .ctext { border-left: 3px solid var(--line); padding-left: 10px }
+.cm.peer .cmeta b { font-size: 15px; font-weight: inherit } /* names read at the inherited weight (.chatv button resets them) */

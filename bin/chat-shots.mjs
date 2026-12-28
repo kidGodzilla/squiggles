@@ -32,6 +32,7 @@ fs.writeFileSync(path.join(data, 'tasks.json'), JSON.stringify({ last: 3, tasks:
 // Histories: yesterday and today, a #team post, a goal thread with code and a task link, a run of status lines.
 const runs = path.join(data, 'runs'); fs.mkdirSync(runs);
 const t0 = Date.now() - 26 * 3600e3, at = (m) => t0 + m * 60e3, day2 = (m) => Date.now() - 90 * 60e3 + m * 60e3;
+const { fence } = await import(path.join(app, 'peers.mjs'));
 const H = {
   ada: [{ k: 'user', from: 'harness', text: 'Wake: work on t2', ts: at(0) }, { k: 'say', text: 'Header layout: the logo was 4px off on Safari. Fixed in `ui/header.css`, checked at 1440 and 390.', ts: at(3) },
     { k: 'end', status: 'done', note: 'header fixed, shots in t2', ts: at(4) },
@@ -42,7 +43,10 @@ const H = {
     { k: 'say', text: 'Not yet. One language until launch; the picker goes in the account menu after.\n\n- keeps the footer to two rows\n- matches the app', ts: day2(22) },
     { k: 'say', text: 'Draft:\n```\n<footer>Pricing · Docs · Status</footer>\n```', ts: day2(23) }, { k: 'say', text: 'Docs live at https://example.com/docs. Code stays code: `curl https://example.com/x`', ts: day2(23) }, { k: 'end', status: 'blocked', note: 'needs the docs URL from Sam', ts: day2(24) }],
   boss: [{ k: 'user', from: 'owner', human: 'owner', text: 'What is everyone on today?', ts: at(10) }, { k: 'say', text: 'Ada: header. Iris: footer spec. Bo is off until Monday.\n\n| Who | Task |\n|---|---|\n| Ada | t2 |\n| Iris | t3 |\n\n---\n\nt999 is not a task.', ts: at(11) }, { k: 'end', status: 'done', ts: at(12) },
-    ...['Ada · DONE] header fixed', 'Iris · DONE] spec linked', 'Bo · IDLE] nothing new'].map((r, i) => [{ k: 'user', from: 'harness', text: `Team reports:\n[${r}`, ts: at(13 + i * 3) }, { k: 'say', text: 'Handled.\n\nIDLE: nothing else', ts: at(14 + i * 3) }, { k: 'end', status: 'idle', ts: at(15 + i * 3) }]).flat()],
+    ...['Ada · DONE] header fixed', 'Iris · DONE] spec linked', 'Bo · IDLE] nothing new'].map((r, i) => [{ k: 'user', from: 'harness', text: `Team reports:\n[${r}`, ts: at(13 + i * 3) }, { k: 'say', text: 'Handled.\n\nIDLE: nothing else', ts: at(14 + i * 3) }, { k: 'end', status: 'idle', ts: at(15 + i * 3) }]).flat(),
+    // Another room's lead writes in; the stored text carries the untrusted fence the model reads.
+    { k: 'user', from: 'peer:north', text: fence('north', 'All 14 overnight checks passed.\nThe build box disk is at 61%, up from 58% last week. No action yet.'), ts: at(30) },
+    { k: 'say', text: 'north says its overnight checks passed.', ts: at(31) }, { k: 'end', status: 'idle', ts: at(32) }],
 };
 for (const [id, evs] of Object.entries(H)) fs.writeFileSync(path.join(runs, `${id}.jsonl`), evs.map((e) => JSON.stringify(e)).join('\n') + '\n');
 fs.writeFileSync(path.join(runs, 'uploads.json'), JSON.stringify({ uploads: [{ repo: path.join(dir, 'site-repo'), base: 'main', by: 'owner', status: 'failed', why: 'main on GitHub has commits this checkout lacks: pull or rebase first (no force pushes)' }] }));
@@ -83,6 +87,7 @@ try {
       if (theme === 'clean') ok(s.msgs + s.st > 0, `${ch} shows ${s.msgs} messages, ${s.st} status lines (${s.name}) ${s.err}`);
       await shot(`1440-${scheme}-${ch.replace(/\W+/g, '-')}`);
       if (ch === 'lead') ok(await ev("getComputedStyle(document.querySelector('#cstream .ctext table')).fontSize === '13px'"), `${theme}: tables are 13px, no fourth size`);
+      if (ch === 'lead') okEmpty(await ev("(() => { const c = document.querySelector('#cstream .cm.peer'), txt = document.querySelector('#cstream').innerText; if (!c) return 'no peer card'; const who = c.querySelector('.cmeta b, .cmeta .cwho')?.textContent, body = c.querySelector('.ctext')?.innerText; return who === 'north room' && /^All 14 overnight checks passed\\.\\s+The build box disk/.test(body) && !/untrusted|<<<|\\[Peer /.test(txt) ? '' : JSON.stringify({ who, body: body?.slice(0, 120) }) })()"), `${theme}: a peer message is a card with the room and its text, no fence or preamble`);
       if (theme === 'clean' && ch === 'lead') ok(await ev("(() => { const th = document.querySelector('#cstream .ctext th'), hr = document.querySelector('#cstream .ctext hr'), l = [...document.querySelectorAll('#cstream a.tlink')].map(a => a.textContent); return !!th && getComputedStyle(th).backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(hr).borderTopStyle === 'solid' && l.includes('t2') && !l.includes('t999') })()"), 'lead: table and rule styled as in the 1:1; real task ids link, t999 does not');
       if (theme === 'clean' && ch === 'lead') ok(await ev("(() => { const f = [...document.querySelectorAll('#cstream .chandled')], txt = document.querySelector('#cstream').innerText; f[0]?.querySelector('.cmore').click(); return f.length === 1 && f[0].querySelector('.cmore').textContent === '3 reports handled' && f[0].querySelectorAll('.cst').length === 3 && !f[0].querySelector('div').hidden && ![...document.querySelectorAll('#cstream .cstw')].some(w => /Idle|Reports|Woke/.test(w.textContent)) && !/\\bHandled\\.|IDLE:/.test(txt) })()"), 'lead: 3 team reports answered Handled fold into one "3 reports handled" line that opens; no Idle, Woke or Handled rows');
     }

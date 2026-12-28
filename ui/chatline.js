@@ -42,4 +42,11 @@ const foldTitle = (n) => (n ? `${n} update${n === 1 ? '' : 's'} handled` : 'Hand
 const wakeText = (t) => String(t || '').split('\n')[0].replace(/^Wait \(w\d+ [^)]*\), .*?[AP]M: /, '').slice(0, 160);
 // A person's display name: from the humans list, else the id capitalised (never a raw id).
 const humanName = (humans, id) => (humans || []).find((h) => h.id === id)?.name || String(id || '').replace(/^./, (c) => c.toUpperCase());
-if (typeof module !== 'undefined') module.exports = { HANDLED, stripStatus, isReports, reportLines, wakeLabel, endShown, quietWait, endWord, foldStep, foldFirst, reportItem, foldTitle, wakeText, humanName };
+// Another room's lead: from "peer:<room>", text fenced by peers.mjs fence() for the model. The view shows the room
+// and the words inside the fence; the preamble and markers are the model's framing, not the message.
+const peerMsg = (from, text) => {
+  if (!String(from || '').startsWith('peer:')) return null;
+  const room = from.slice(5), t = String(text || ''), m = /<<<peer [^>]*>>>\n([\s\S]*?)\n?<<<\/peer>>>\s*$/.exec(t);
+  return { room, text: m ? m[1] : t.replace(/^\[Peer [^\]]*\][^\n]*\n?/, '') };
+};
+if (typeof module !== 'undefined') module.exports = { peerMsg, HANDLED, stripStatus, isReports, reportLines, wakeLabel, endShown, quietWait, endWord, foldStep, foldFirst, reportItem, foldTitle, wakeText, humanName };
