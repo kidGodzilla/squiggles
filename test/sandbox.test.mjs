@@ -316,6 +316,12 @@ test("a jailed turn commits but can't write git config, hooks or pointers; a rea
     const ro = repo(path.join(home, 'ro')), rowt = path.join(home, 'rowt'); git(ro, 'worktree', 'add', '-q', rowt);
     assert.deepEqual(gitCommon(rowt, home), [path.join(ro, '.git')]);
     for (const f of ['hooks/x', 'config', 'refs/heads/z']) assert.equal(run(rowt, `echo x > ${ro}/.git/${f}`, { locked: [ro] }), 'refused', f);
+    // A cwd with no .git (not a repo, or a repo's subfolder) can't get one: no git init, no .git file aimed at a planted folder.
+    const bare = path.join(home, 'bare'), sub = path.join(plain, 'sub'); fs.mkdirSync(bare); fs.mkdirSync(sub);
+    for (const d of [bare, sub]) {
+      assert.equal(run(d, 'git init -q'), 'refused', d); assert.equal(run(d, 'echo "gitdir: /tmp/x" > .git'), 'refused', d);
+      assert.equal(fs.existsSync(path.join(d, '.git')), false, d); assert.equal(run(d, 'echo x > f'), 'ok', d);
+    }
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });
 

@@ -191,7 +191,8 @@ export function gitLocks(cwd, git = []) {
   let root = ''; try { root = gitRoot(cwd); } catch { /* cwd gone */ }
   const dot = root && path.join(root, '.git'), out = dot && fs.lstatSync(dot).isFile() ? [dot] : [];
   const dirs = new Set(git), own = path.join(cwd, '.git');
-  try { if (fs.lstatSync(own).isDirectory()) dirs.add(own); } catch { /* none */ }
+  // No `.git` in cwd: none can be made, or the server's next git call there (turn-start snapshot) runs its config.
+  try { if (fs.lstatSync(own).isDirectory()) dirs.add(own); } catch { out.push(own); }
   for (const g of dirs) {
     out.push(...GIT_DIR_FILES.map((f) => path.join(g, f)));
     let names = []; try { names = fs.readdirSync(path.join(g, 'worktrees')).sort(); } catch { /* no worktrees */ }
