@@ -212,7 +212,7 @@ export const gitRegex = (git = []) => git.flatMap((g) => [`^${reEsc(real(g))}/wo
 // (no git init or clone there), and the run-code and pointer files of one already there can't be written; nor can
 // a submodule's, at any depth under `<git>/modules`, and its folder (and each folder above it there) can't be made,
 // renamed or removed, or a copy with its own config could be swapped in. Branches and tags (`refs/`, `logs/`) may
-// be named anything. Case-blind, as the disk is.
+// be named anything in the repo's own git folder; in a submodule's they fail closed. Case-blind, as the disk is.
 const ci = (s) => s.replace(/[a-z]/gi, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`);
 const cc = (c) => (/[a-z]/i.test(c) ? c.toLowerCase() + c.toUpperCase() : c);
 // A path segment that is none of `words` (no lookahead in Seatbelt's regex): a word's prefix then another letter,
@@ -228,7 +228,8 @@ const notSeg = (words) => {
   for (const w of words) alt.add(`${ci(w)}[^/]+`);
   return `(${[...alt].join('|')})`;
 };
-const IN = `(${notSeg(['refs', 'logs'])}/)*`; // folders under a git folder, never through refs/ or logs/
+// Folders under a git folder; only a first refs/ or logs/ (branch and tag names) is skipped, anything deeper fails closed.
+const UNDER = `(${notSeg(['refs', 'logs'])}/(.+/)?)?`;
 const RUNS = `(${['config', 'config\\.worktree', 'hooks', 'commondir', 'gitdir'].map(ci).join('|')})(/|$)`;
 // Each folder under `<git>/modules` down to every submodule's git folder, and on into its own `modules`.
 const subGits = (dir, out = [], depth = 0) => {
@@ -240,9 +241,9 @@ const subGits = (dir, out = [], depth = 0) => {
   return out;
 };
 export const nestRegex = (writable = [], git = []) => [
-  ...writable.flatMap((w) => [`^${reEsc(real(w))}/(.+/)?${ci('\\.git')}$`, `^${reEsc(real(w))}/(.+/)?${ci('\\.git')}/${IN}${RUNS}`]),
+  ...writable.flatMap((w) => [`^${reEsc(real(w))}/(.+/)?${ci('\\.git')}$`, `^${reEsc(real(w))}/(.+/)?${ci('\\.git')}/${UNDER}${RUNS}`]),
   ...git.flatMap((g) => { const m = `${reEsc(real(g))}/${ci('modules')}`;
-    return [`^${m}/${IN}${RUNS}`, `^${m}(/[^/]+)?$`, `^${m}/${IN}${ci('modules')}(/[^/]+)?$`, ...subGits(path.join(real(g), 'modules')).map((p) => `^${reEsc(p)}$`)]; })];
+    return [`^${m}/(.+/)?${RUNS}`, `^${m}(/[^/]+)?$`, `^${m}/(.+/)?${ci('modules')}(/[^/]+)?$`, ...subGits(path.join(real(g), 'modules')).map((p) => `^${reEsc(p)}$`)]; })];
 // Git also takes a folder holding HEAD, objects and refs as a repo, so in cwd and each folder above it up to the repo
 // (or /) no HEAD can be made: the server's next git call there would run that folder's config.
 export const headRegex = (cwd) => {

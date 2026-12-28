@@ -337,6 +337,11 @@ test("a jailed turn commits but can't write git config, hooks or pointers; a rea
       `mv ${g}/modules/a/b ${g}/modules/a/c`, `mv ${g}/modules/a ${g}/modules/a2`, `mv ${g}/modules/s/modules/t ${g}/modules/s/modules/u`, `mkdir ${g}/modules/s/modules/v`])
       for (const d of [plain, wt]) assert.equal(run(d, c), 'refused', `${d} ${c}`);
     assert.equal(fs.existsSync(path.join(g, 'modules/s/config')), false); assert.equal(run(plain, `echo x > ${g}/modules/a/b/packed-refs`), 'ok');
+    // A submodule at path refs or lib/logs, or a nested repo's worktree or submodule named refs: their config and hooks stay locked.
+    for (const d of ['modules/refs/hooks', 'modules/lib/logs']) fs.mkdirSync(path.join(g, d), { recursive: true });
+    for (const d of ['worktrees/refs', 'modules/refs/hooks']) fs.mkdirSync(path.join(nest, '.git', d), { recursive: true });
+    for (const f of [`${g}/modules/refs/config`, `${g}/modules/refs/hooks/pre-commit`, `${g}/modules/lib/logs/config`, `${nest}/.git/worktrees/refs/config`, `${nest}/.git/modules/refs/hooks/post-checkout`])
+      assert.equal(run(plain, `echo x > ${f}`), 'refused', f);
     // Branches and tags may be named after the locked files.
     assert.equal(run(plain, 'git branch config && git branch fix/config && git branch hooks/fix && git tag gitdir && git branch -D config'), 'ok');
     assert.equal(run(wt, 'git branch commondir'), 'ok');
