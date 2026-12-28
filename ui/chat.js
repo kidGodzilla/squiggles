@@ -354,8 +354,9 @@ function agentShape(msgs, sid) {
       h.push({ ...m, text: t, own: !m.imgs?.length, plain: t.split('\n')[0].slice(0, 160), ts }); continue;
     }
     const rep = m.kind === 'msg' && m.from.kind === 'harness' && reportLines(m.text);
-    if (m.kind === 'msg') h.since = m.from.kind === 'harness' ? ts : null;
-    h.push(m.kind === 'msg' && m.from.kind === 'harness' ? { ...m, rep, wk: wakeText(m.text), ts } : m.wake ? { ...m, wakeRow: true } : m); // "From the lead", "Mentioned": a wake row, as in the 1:1
+    const peer = m.kind === 'msg' && m.from.kind === 'peer'; // a peer message wakes the lead; "Handled." folds it with its room
+    if (m.kind === 'msg') h.since = m.from.kind === 'harness' || peer ? ts : null;
+    h.push(m.kind === 'msg' && m.from.kind === 'harness' ? { ...m, rep, wk: wakeText(m.text), ts } : peer ? { ...m, wk: peerItem(peerMsg(`peer:${m.from.id}`, m.text)), ts } : m.wake ? { ...m, wakeRow: true } : m); // "From the lead", "Mentioned": a wake row, as in the 1:1
   }
   return h;
 }

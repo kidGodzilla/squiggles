@@ -49,4 +49,6 @@ const peerMsg = (from, text) => {
   const room = from.slice(5), t = String(text || ''), m = /<<<peer [^>]*>>>\n([\s\S]*?)\n?<<<\/peer>>>\s*$/.exec(t);
   return { room, text: m ? m[1] : t.replace(/^\[Peer [^\]]*\][^\n]*\n?/, '') };
 };
-if (typeof module !== 'undefined') module.exports = { peerMsg, HANDLED, stripStatus, isReports, reportLines, wakeLabel, endShown, quietWait, endWord, foldStep, foldFirst, reportItem, foldTitle, wakeText, humanName };
+// A peer message as a fold item: when the lead only says "Handled.", it joins the fold with the room's name.
+const peerItem = (p) => `[${p.room} room · PEER] ${p.text.split('\n')[0].slice(0, 160)}`;
+if (typeof module !== 'undefined') module.exports = { peerMsg, peerItem, HANDLED, stripStatus, isReports, reportLines, wakeLabel, endShown, quietWait, endWord, foldStep, foldFirst, reportItem, foldTitle, wakeText, humanName };

@@ -46,7 +46,7 @@ const H = {
     ...['Ada · DONE] header fixed', 'Iris · DONE] spec linked', 'Bo · IDLE] nothing new'].map((r, i) => [{ k: 'user', from: 'harness', text: `Team reports:\n[${r}`, ts: at(13 + i * 3) }, { k: 'say', text: 'Handled.\n\nIDLE: nothing else', ts: at(14 + i * 3) }, { k: 'end', status: 'idle', ts: at(15 + i * 3) }]).flat(),
     // Another room's lead writes in; the stored text carries the untrusted fence the model reads.
     { k: 'user', from: 'peer:north', text: fence('north', 'All 14 overnight checks passed.\nThe build box disk is at 61%, up from 58% last week. No action yet.'), ts: at(30) },
-    { k: 'say', text: 'north says its overnight checks passed.', ts: at(31) }, { k: 'end', status: 'idle', ts: at(32) }],
+    { k: 'end', status: 'idle', ts: at(32) }], // unanswered, so its card stays; an answer folds it
 };
 for (const [id, evs] of Object.entries(H)) fs.writeFileSync(path.join(runs, `${id}.jsonl`), evs.map((e) => JSON.stringify(e)).join('\n') + '\n');
 fs.writeFileSync(path.join(runs, 'uploads.json'), JSON.stringify({ uploads: [{ repo: path.join(dir, 'site-repo'), base: 'main', by: 'owner', status: 'failed', why: 'main on GitHub has commits this checkout lacks: pull or rebase first (no force pushes)' }] }));
