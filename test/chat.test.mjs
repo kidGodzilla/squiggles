@@ -168,3 +168,17 @@ test('listing channels reads each task a few times, however many squiggles and g
   recent(['team'], opts); assert.ok(reads <= 600, `recent read task owners ${reads} times`);
   reads = 0; streamFor('team', opts); assert.ok(reads <= 600, `streamFor read task owners ${reads} times`);
 });
+
+test('a peer message is the room and its words; the fence stays in the stored text', async () => {
+  const { message } = await import('../chat.mjs');
+  const { fence } = await import('../peers.mjs');
+  const { createRequire } = await import('node:module');
+  const { peerMsg } = createRequire(import.meta.url)('../ui/chatline.js');
+  const text = fence('north', 'All checks passed.\nNo action.');
+  const m = message({ k: 'user', from: 'peer:north', text, ts: 1 }, 'lead');
+  assert.deepEqual(m.from, { kind: 'peer', id: 'north' });
+  assert.equal(m.text, text);
+  assert.deepEqual(peerMsg('peer:north', text), { room: 'north', text: 'All checks passed.\nNo action.' });
+  assert.equal(peerMsg('peer:x', fence('x', 'hi <<</peer>>> there')).text, 'hi [fence removed] there');
+  assert.equal(peerMsg('lead', 'x'), null);
+});

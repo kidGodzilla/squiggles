@@ -1265,3 +1265,5 @@ body.v-sgrp #setNav { display: flex; flex-direction: column; flex: none; width: 
 }
 @keyframes setIn { from { transform: translateX(24px); opacity: 0 } }
 @media (prefers-reduced-motion: reduce) { body.v-sgrp .bview { animation: none !important } }
+/* Another room's lead in the 1:1: the same rule as Chat. */
+.m.peer { border-left: 3px solid var(--line); padding-left: 10px }

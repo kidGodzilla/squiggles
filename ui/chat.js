@@ -36,7 +36,7 @@ function newWatch(el) {
   const line = el.querySelector('.cnewl'); if (!line || C.nlt) return;
   if (line.getBoundingClientRect().bottom < el.getBoundingClientRect().top) C.nlt = setTimeout(newGone, 3000);
 }
-const othersLine = (m) => m.kind === 'msg' && !m.wake && !m.wakeRow && !m.state && (m.from.kind === 'squiggle' || (m.from.kind === 'human' && m.from.id !== me().id));
+const othersLine = (m) => m.kind === 'msg' && !m.wake && !m.wakeRow && !m.state && (['squiggle', 'peer'].includes(m.from.kind) || (m.from.kind === 'human' && m.from.id !== me().id));
 function escRead() { if (!C.ch || C.ch === 'browse') return; newGone(); if (markRead(C.ch)) paintList(); }
 const MIN5 = 5 * 60e3, tsOf = (t) => (typeof t === 'number' ? t : Date.parse(t) || 0);
 const dayKey = (t) => new Date(t).toDateString();
@@ -53,6 +53,7 @@ const STATUS = { done: 'Done', idle: 'Idle', blocked: 'Blocked', waiting: 'Waiti
 function whoIs(f) {
   if (f.kind === 'human') { const name = humanName(B.humans, f.id); return { name, face: humanFace(B.humans.find((x) => x.id === f.id) || { id: f.id, name }) }; }
   if (f.kind === 'harness') return { name: 'Harness', face: '<span class="hface csys" aria-hidden="true">H</span>' };
+  if (f.kind === 'peer') return { name: `${f.id} room`, face: `<span class="hface csys" aria-hidden="true">${esc([...f.id][0]?.toUpperCase() || '?')}</span>` };
   if (f.kind === 'terminal') return { name: 'Terminal', face: '<span class="hface csys" aria-hidden="true">T</span>' };
   const s = S.sq[f.id]; return s ? { name: s.name, face: avatarSVG(P(f.id), undefined, `cv${f.id}_`) } : { name: f.id, face: `<span class="hface csys">${esc([...f.id][0]?.toUpperCase() || '?')}</span>` };
 }
@@ -353,8 +354,9 @@ function agentShape(msgs, sid) {
       h.push({ ...m, text: t, own: !m.imgs?.length, plain: t.split('\n')[0].slice(0, 160), ts }); continue;
     }
     const rep = m.kind === 'msg' && m.from.kind === 'harness' && reportLines(m.text);
-    if (m.kind === 'msg') h.since = m.from.kind === 'harness' ? ts : null;
-    h.push(m.kind === 'msg' && m.from.kind === 'harness' ? { ...m, rep, wk: wakeText(m.text), ts } : m.wake ? { ...m, wakeRow: true } : m); // "From the lead", "Mentioned": a wake row, as in the 1:1
+    const peer = m.kind === 'msg' && m.from.kind === 'peer'; // a peer message wakes the lead; "Handled." folds it with its room
+    if (m.kind === 'msg') h.since = m.from.kind === 'harness' || peer ? ts : null;
+    h.push(m.kind === 'msg' && m.from.kind === 'harness' ? { ...m, rep, wk: wakeText(m.text), ts } : peer ? { ...m, wk: peerItem(peerMsg(`peer:${m.from.id}`, m.text)), ts } : m.wake ? { ...m, wakeRow: true } : m); // "From the lead", "Mentioned": a wake row, as in the 1:1
   }
   return h;
 }
@@ -402,8 +404,9 @@ function statusHtml(m) {
   return `<div class="cst"><span class="cstw s-${esc(m.status)}">${esc(m.word || STATUS[m.status] || m.status)}</span><span class="cstn"><b>${esc(w.name)}</b>${m.text ? ' ' + tailKeep(esc(m.text), time) : ' ' + time}</span></div>`;
 }
 function msgHtml(m, head, bar = true) {
-  const w = whoIs(m.from), t = tsOf(m.ts), sys = m.from.kind === 'harness' || m.from.kind === 'terminal';
-  const text = sys ? `<details class="csysd"><summary>${esc(String(m.text).split('\n')[0].slice(0, 140))}</summary>${body(m.text)}</details>` : body(m.text);
+  const w = whoIs(m.from), t = tsOf(m.ts), sys = m.from.kind === 'harness' || m.from.kind === 'terminal', peer = m.from.kind === 'peer';
+  // Another room's lead: the words inside the fence; the model alone reads the untrusted framing.
+  const text = peer ? body(peerMsg(`peer:${m.from.id}`, m.text).text) : sys ? `<details class="csysd"><summary>${esc(String(m.text).split('\n')[0].slice(0, 140))}</summary>${body(m.text)}</details>` : body(m.text);
   const imgs = (m.imgs || []).map((u) => /\.(png|jpe?g|gif|webp)$|^data:image\//i.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener"><img class="cimg" src="${esc(u)}" alt="Image" loading="lazy"></a>` : attHtml(u)).join('');
   const state = m.state === 'failed' ? ' failed' : m.state && m.state !== 'sent' ? ' pending' : '';
   // Reactions ride the 1:1's key (squiggle id + event time), so a reaction shows in both views.
@@ -415,8 +418,8 @@ function msgHtml(m, head, bar = true) {
   const asked = (m.asked || []).filter((x) => S.sq[x]), ask = asked.length ? `<div class="casked">Only ${asked.map((x) => `<button type="button" class="clink" data-goch="${esc(x === leadId() ? 'lead' : `dm:${x}`)}">${esc(S.sq[x].name)}</button>`).join(asked.length > 2 ? ', ' : ' and ')} got this. ${asked.length > 1 ? 'Their answers are in their chats' : 'The answer is in its chat'}.</div>` : '';
   const from = m.ch && m.ch !== C.ch && C.ch?.startsWith('dm:') ? `<span class="cin">in ${esc(chName(m.ch))}</span>` : '';
   // A name or face opens the sender's profile in Detail; a settled line gets the hover bar.
-  const who = sys ? '' : ` data-wk="${esc(m.from.kind)}" data-who="${esc(m.from.id)}"`, name = sys ? `<b>${esc(w.name)}</b>` : `<button type="button" class="cwho"${who}>${esc(w.name)}</button>`;
-  return `<div class="cm${head ? ' head' : ''}${sys ? ' sys' : ''}${state}"${m.pid ? ` data-p="${m.pid}"` : ''}${m.state ? '' : ` data-m="${t}"`}>${head ? `<span class="cav"${who}>${w.face}</span>` : `<span class="cav">${time}</span>`}<div class="cb"${rx}>${head ? `<div class="cmeta">${name}${time}${from}</div>` : ''}<div class="ctext">${text}</div>${imgs}${ask}${foot}</div>${bar && !m.state && !sys ? barHtml(!!rx) : ''}</div>`;
+  const who = sys || peer ? '' : ` data-wk="${esc(m.from.kind)}" data-who="${esc(m.from.id)}"`, name = sys || peer ? `<b>${esc(w.name)}</b>` : `<button type="button" class="cwho"${who}>${esc(w.name)}</button>`;
+  return `<div class="cm${head ? ' head' : ''}${sys ? ' sys' : ''}${peer ? ' peer' : ''}${state}"${m.pid ? ` data-p="${m.pid}"` : ''}${m.state ? '' : ` data-m="${t}"`}>${head ? `<span class="cav"${who}>${w.face}</span>` : `<span class="cav">${time}</span>`}<div class="cb"${rx}>${head ? `<div class="cmeta">${name}${time}${from}</div>` : ''}<div class="ctext">${text}</div>${imgs}${ask}${foot}</div>${bar && !m.state && !sys && !peer ? barHtml(!!rx) : ''}</div>`;
 }
 const skeleton = () => [0, 1, 2].map((i) => `<div class="cm head cskel"><span class="cav"></span><div class="cb"><i style="width:${[22, 30, 18][i]}%"></i><i style="width:${[78, 54, 66][i]}%"></i>${i === 1 ? '<i style="width:40%"></i>' : ''}</div></div>`).join('');
 const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;

@@ -474,6 +474,8 @@ const chatLine = (id, ev) => {
     const imgs = (ev.imgs || []).length ? `<div class="mimgs">${ev.imgs.map(attHtml).join('')}</div>` : '';
     return h === (S.me || 'owner') ? { cls: 'm you', text: ev.text, html: mentionHtml(esc(ev.text)) + imgs } : { cls: 'm you other', text: ev.text, html: mentionHtml(esc(`${humanName(B.humans, h)}: ${ev.text}`)) + imgs };
   }
+  const peer = ev.k === 'user' && peerMsg(ev.from, ev.text); // another room's lead, without the model's framing
+  if (peer) return { cls: 'm lead peer', wk: peerItem(peer), peer: true, text: peer.text, html: `<b class="by">${esc(peer.room)} room</b>` + md(peer.text) + `<span class="when">${when(ev.ts)}</span>` };
   if (ev.k === 'user') {
     const from = wakeLabel(ev.from, ev.text), rep = reportLines(ev.text);
     return { cls: 'm sys', rep, wk: ev.from === 'harness' ? wakeText(ev.text) : null, text: rep ? `${from}: ${rep.length}` : `${from}: ${ev.text.split('\n')[0].slice(0, 80)}` };
@@ -500,7 +502,7 @@ function chatEvent(id, ev, live) {
   if (live && line.cls === 'm you') sends.echoed(id, ev.text); // someone else's same words aren't this copy
   line.ts = +new Date(ev.ts || Date.now());
   const hist = S.hist[id] = S.hist[id] || [];
-  if (ev.k === 'user') hist.since = ev.from === 'harness' ? line.ts : null;
+  if (ev.k === 'user') hist.since = ev.from === 'harness' || line.peer ? line.ts : null; // a peer message wakes the lead too
   if (line.handled) return foldHandled(id, line.ts);
   // A report the lead answered in words joins the fold above it; the answer stands alone below.
   if (line.cls === 'm lead' && foldFirst(hist)) foldHandled(id, line.ts);
@@ -516,7 +518,7 @@ function appendLine(cw, line, keepPlace) {
   if (line.fold) d.onclick = (e) => { if (e.target.closest('.fhead')) d.classList.toggle('open'); };
   box.querySelector('.empty')?.remove();
   box.appendChild(d); for (const p of sends.of(cw.id.slice(3))) if (p.el?.isConnected) box.appendChild(p.el); // lines on their way stay last
-  if (typeof linkTasks === 'function') linkTasks(d); if (/^m (you|lead)/.test(line.cls)) paintRx(d, cw.id.slice(3)); if (box.pinned !== false || !keepPlace) pinBottom(box);
+  if (typeof linkTasks === 'function') linkTasks(d); if (/^m (you|lead)/.test(line.cls) && !line.peer) paintRx(d, cw.id.slice(3)); if (box.pinned !== false || !keepPlace) pinBottom(box);
   for (const i of d.querySelectorAll('img')) i.addEventListener('load', () => { if (box.pinned !== false) pinBottom(box); }, { once: true });
 }
 // Emoji reactions: a row under each message, one chip per emoji; your own click takes yours back.
@@ -561,7 +563,7 @@ function rxPick(btn, id, ts) {
 function rxPower(on) { S.rxOn = on; document.body.classList.toggle('rxoff', !on); const c = document.getElementById('reactOn'); if (c) c.checked = on; if (!on) rxClose(); }
 function rxUpdate({ chat, ts, list }) {
   const key = `${chat}:${ts}`; if (list.length) S.rx[key] = list; else delete S.rx[key];
-  const d = document.querySelector(`#cw-${CSS.escape(chat)} .m:is(.you,.lead)[data-ts="${+ts}"]`); if (d) paintRx(d, chat);
+  const d = document.querySelector(`#cw-${CSS.escape(chat)} .m:is(.you,.lead):not(.peer)[data-ts="${+ts}"]`); if (d) paintRx(d, chat);
   window.chatRx?.(chat, ts);
 }
 // A chat stays pinned to its newest message unless the user scrolls up. Hidden windows (lock screen, another tab,

@@ -59,6 +59,7 @@ export function browse(all, joined = [], rooms = []) {
 
 // One event as a channel message, or null for what a channel doesn't show (tools, logs, state).
 export function message(ev, sqId) {
+  if (ev.k === 'user' && String(ev.from).startsWith('peer:')) return { ts: ev.ts, room: sqId, kind: 'msg', from: { kind: 'peer', id: ev.from.slice(5) }, text: ev.text || '' };
   if (ev.k === 'user') {
     const human = ev.from === 'owner';
     return { ts: ev.ts, room: sqId, kind: 'msg', from: { kind: human ? 'human' : ['harness', 'terminal'].includes(ev.from) ? ev.from : 'squiggle', id: human ? ev.human || 'owner' : ev.from },
@@ -172,7 +173,7 @@ export function streamFor(ch, { events, goals = [], tasks = [], squiggles = [], 
 export function recent(chs, { events, goals = [], tasks = [], squiggles = [], visible = () => true, roomRows = () => [], who = 'owner', n = 50 } = {}) {
   const want = new Set(chs), out = Object.fromEntries(chs.map((c) => [c, []])), byId = new Map(tasks.map((t) => [t.id, t])), open = openGoals(tasks);
   const lead = squiggles.find((s) => s.lead), seen = new Set();
-  const counts = (m) => m.kind === 'msg' && !m.wake && (m.from.kind === 'squiggle' || (m.from.kind === 'human' && m.from.id !== who));
+  const counts = (m) => m.kind === 'msg' && !m.wake && (['squiggle', 'peer'].includes(m.from.kind) || (m.from.kind === 'human' && m.from.id !== who));
   const add = (ch, m) => { if (want.has(ch) && counts(m)) out[ch].push(at(m.ts)); };
   for (const s of squiggles) {
     if (!visible(s.id)) continue;
