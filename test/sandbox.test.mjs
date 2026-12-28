@@ -331,6 +331,20 @@ test("a jailed turn commits but can't write git config, hooks or pointers; a rea
     for (const f of ['modules/s/config', 'modules/s/hooks/x', 'modules/s/modules/t/config', 'modules/s/modules/t/hooks/x'])
       for (const d of [plain, wt]) assert.equal(run(d, `echo x > ${g}/${f}`), 'refused', `${d} ${f}`);
     assert.equal(run(plain, 'echo x > y && git add y nest && ' + commit), 'ok');
+    // A submodule's folder, and each folder above it, can't be renamed, removed or made, so no copy is swapped in.
+    fs.mkdirSync(path.join(g, 'modules/a/b'), { recursive: true }); fs.writeFileSync(path.join(g, 'modules/a/b/HEAD'), 'ref: refs/heads/main\n');
+    for (const c of [`mv ${g}/modules/s ${g}/modules/s2`, `rm -rf ${g}/modules/s`, `mv ${g}/modules ${g}/m2`, `cp -R ${g}/modules/s cp && mv cp ${g}/modules/evil`,
+      `mv ${g}/modules/a/b ${g}/modules/a/c`, `mv ${g}/modules/a ${g}/modules/a2`, `mv ${g}/modules/s/modules/t ${g}/modules/s/modules/u`, `mkdir ${g}/modules/s/modules/v`])
+      for (const d of [plain, wt]) assert.equal(run(d, c), 'refused', `${d} ${c}`);
+    assert.equal(fs.existsSync(path.join(g, 'modules/s/config')), false); assert.equal(run(plain, `echo x > ${g}/modules/a/b/packed-refs`), 'ok');
+    // Branches and tags may be named after the locked files.
+    assert.equal(run(plain, 'git branch config && git branch fix/config && git branch hooks/fix && git tag gitdir && git branch -D config'), 'ok');
+    assert.equal(run(wt, 'git branch commondir'), 'ok');
+    // No HEAD in a cwd with no .git, or above it up to the repo: git would take the folder as a repo with its config.
+    for (const d of [bare, sub, path.join(sub, 'deep')]) { fs.mkdirSync(d, { recursive: true });
+      for (const c of ['echo "ref: refs/heads/main" > HEAD', 'echo x > head', `git init -q --bare ${path.join(t, 'pb')} && cp -R ${path.join(t, 'pb')}/. .`]) assert.equal(run(d, c), 'refused', `${d} ${c}`);
+      assert.equal(fs.existsSync(path.join(d, 'HEAD')), false, d); }
+    assert.equal(run(path.join(sub, 'deep'), 'echo x > ../HEAD'), 'refused'); assert.equal(fs.existsSync(path.join(sub, 'HEAD')), false);
     // A .git/hooks that is a link can't be swapped for a real folder.
     const lk = repo(path.join(home, 'lk')), lkwt = path.join(home, 'lkwt'), hk = path.join(home, 'hk'); git(lk, 'worktree', 'add', '-q', lkwt);
     fs.renameSync(path.join(lk, '.git', 'hooks'), hk); fs.symlinkSync(hk, path.join(lk, '.git', 'hooks'));
@@ -338,7 +352,7 @@ test("a jailed turn commits but can't write git config, hooks or pointers; a rea
     assert.equal(fs.lstatSync(path.join(lk, '.git', 'hooks')).isSymbolicLink(), true); assert.equal(run(lkwt, commit), 'ok');
     // Temp is writable whole, so a cwd there can't make a .git in temp itself either.
     const tm = path.join(t, 'T'), tw = path.join(tm, 'x'); fs.mkdirSync(tw, { recursive: true });
-    for (const c of ['mkdir ../.git', 'git init -q ..', 'echo "gitdir: /tmp/x" > ../.git']) assert.equal(run(tw, c, { tmp: [tm] }), 'refused', c);
+    for (const c of ['mkdir ../.git', 'git init -q ..', 'echo "gitdir: /tmp/x" > ../.git', 'echo x > ../HEAD']) assert.equal(run(tw, c, { tmp: [tm] }), 'refused', c);
     assert.equal(fs.existsSync(path.join(tm, '.git')), false); assert.equal(run(tw, 'echo x > ../f', { tmp: [tm] }), 'ok');
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });

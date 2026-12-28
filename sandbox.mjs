@@ -210,12 +210,49 @@ const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const gitRegex = (git = []) => git.flatMap((g) => [`^${reEsc(real(g))}/worktrees/[^/]+/(commondir|gitdir|config\\.worktree)$`, `^${reEsc(real(g))}/worktrees(/[^/]+)?$`]);
 // Git runs config and hooks from any repo it walks into, so in a writable folder no `.git` can be made at any depth
 // (no git init or clone there), and the run-code and pointer files of one already there can't be written; nor can
-// a submodule's, at any depth under `<git>/modules`. Case-blind, as the disk is.
+// a submodule's, at any depth under `<git>/modules`, and its folder (and each folder above it there) can't be made,
+// renamed or removed, or a copy with its own config could be swapped in. Branches and tags (`refs/`, `logs/`) may
+// be named anything. Case-blind, as the disk is.
 const ci = (s) => s.replace(/[a-z]/gi, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`);
+const cc = (c) => (/[a-z]/i.test(c) ? c.toLowerCase() + c.toUpperCase() : c);
+// A path segment that is none of `words` (no lookahead in Seatbelt's regex): a word's prefix then another letter,
+// a bare proper prefix, or the word and more.
+const notSeg = (words) => {
+  const alt = new Set(), pre = new Set(['']);
+  for (const w of words) for (let i = 1; i < w.length; i++) pre.add(w.slice(0, i));
+  for (const p of pre) {
+    const next = [...new Set(words.filter((w) => w.startsWith(p) && w.length > p.length).map((w) => w[p.length]))];
+    alt.add(`${ci(p)}[^/${next.map(cc).join('')}][^/]*`);
+    if (p && !words.includes(p)) alt.add(ci(p));
+  }
+  for (const w of words) alt.add(`${ci(w)}[^/]+`);
+  return `(${[...alt].join('|')})`;
+};
+const IN = `(${notSeg(['refs', 'logs'])}/)*`; // folders under a git folder, never through refs/ or logs/
 const RUNS = `(${['config', 'config\\.worktree', 'hooks', 'commondir', 'gitdir'].map(ci).join('|')})(/|$)`;
+// Each folder under `<git>/modules` down to every submodule's git folder, and on into its own `modules`.
+const subGits = (dir, out = [], depth = 0) => {
+  let names = []; try { names = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { return out; }
+  for (const d of names) {
+    const p = path.join(dir, d.name); out.push(p);
+    if (depth < 8) subGits(fs.existsSync(path.join(p, 'HEAD')) ? path.join(p, 'modules') : p, out, depth + 1);
+  }
+  return out;
+};
 export const nestRegex = (writable = [], git = []) => [
-  ...writable.flatMap((w) => [`^${reEsc(real(w))}/(.+/)?${ci('\\.git')}$`, `^${reEsc(real(w))}/(.+/)?${ci('\\.git')}/(.+/)?${RUNS}`]),
-  ...git.map((g) => `^${reEsc(real(g))}/${ci('modules')}/(.+/)?${RUNS}`)];
+  ...writable.flatMap((w) => [`^${reEsc(real(w))}/(.+/)?${ci('\\.git')}$`, `^${reEsc(real(w))}/(.+/)?${ci('\\.git')}/${IN}${RUNS}`]),
+  ...git.flatMap((g) => { const m = `${reEsc(real(g))}/${ci('modules')}`;
+    return [`^${m}/${IN}${RUNS}`, `^${m}(/[^/]+)?$`, `^${m}/${IN}${ci('modules')}(/[^/]+)?$`, ...subGits(path.join(real(g), 'modules')).map((p) => `^${reEsc(p)}$`)]; })];
+// Git also takes a folder holding HEAD, objects and refs as a repo, so in cwd and each folder above it up to the repo
+// (or /) no HEAD can be made: the server's next git call there would run that folder's config.
+export const headRegex = (cwd) => {
+  const out = [], top = (() => { try { return gitRoot(cwd); } catch { return ''; } })();
+  for (let d = real(cwd); d !== top; d = path.dirname(d)) {
+    out.push(`^${reEsc(d === '/' ? '' : d)}/${ci('HEAD')}$`);
+    if (d === '/') break;
+  }
+  return out;
+};
 // The CLI runs under the Codex profile's table: the room's key files and `extra` (Claude's Read denies) denied,
 // except `own` (the CLI's own login, which it must read; never a room key file); `locked`, the room's `code` and
 // data folder and every squiggle's config (`others`) read-only; its cwd, own folder (`roots`), files and research
@@ -246,5 +283,5 @@ export function sandboxed(bin, args, data, { extra = [], own = [], locked = [], 
   for (const p of [...tmp, ...gits, ...state]) table[p] ??= 'write';
   const writable = Object.keys(table).filter((p) => table[p] === 'write' && !gits.includes(p));
   for (const p of [...readonly, ...gitLocks(path.resolve(cwd), git)]) if (table[p] !== 'deny') table[p] = 'read';
-  return [exec, ['-p', seatbelt(table, mine.map((p) => path.dirname(p)), path.resolve(cwd), true, [...gitRegex(gits), ...nestRegex(writable, gits)]), full, ...args]];
+  return [exec, ['-p', seatbelt(table, mine.map((p) => path.dirname(p)), path.resolve(cwd), true, [...gitRegex(gits), ...nestRegex(writable, gits), ...headRegex(cwd)]), full, ...args]];
 }
