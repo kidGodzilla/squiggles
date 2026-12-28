@@ -271,6 +271,16 @@ test("a turn can't point its cwd's git folder at another repo to make that repo 
     const fake = path.join(home, 'fake'); fs.mkdirSync(path.join(other, '.git', 'worktrees', 'w'), { recursive: true }); fs.mkdirSync(fake);
     fs.writeFileSync(path.join(fake, '.git'), `gitdir: ${other}/.git/worktrees/w\n`); assert.deepEqual(gitCommon(fake, home), []);
     const linked = path.join(home, 'linked'); fs.mkdirSync(linked); fs.symlinkSync(path.join(other, '.git'), path.join(linked, '.git')); assert.deepEqual(gitCommon(linked, home), []);
+    // A cwd in a folder named worktrees can't pose as its own worktree entry to open the folder two up.
+    const proj = path.join(home, 'proj'), posed = path.join(proj, 'worktrees', 'foo'); fs.mkdirSync(posed, { recursive: true });
+    fs.writeFileSync(path.join(posed, '.git'), 'gitdir: .\n'); fs.writeFileSync(path.join(posed, 'gitdir'), `${posed}/.git\n`);
+    assert.deepEqual(gitCommon(posed, home), []);
+    const [pb, pa] = sandboxed('/bin/sh', ['-c', `echo x > ${proj}/x`], data, { home, cwd: posed, tmp: [], git: gitCommon(posed, home) });
+    assert.throws(() => execFileSync(pb, pa, { cwd: posed, stdio: 'ignore' })); assert.equal(fs.existsSync(path.join(proj, 'x')), false);
+    // A worktree entry outside the cwd still needs its common folder to be a git folder.
+    const entry = path.join(home, 'notgit', 'worktrees', 'e'), aim = path.join(home, 'aim'); fs.mkdirSync(entry, { recursive: true }); fs.mkdirSync(aim);
+    fs.writeFileSync(path.join(aim, '.git'), `gitdir: ${entry}\n`); fs.writeFileSync(path.join(entry, 'gitdir'), `${aim}/.git\n`);
+    assert.deepEqual(gitCommon(aim, home), []);
     // A real worktree gets its repo's git folder; a dotfiles repo at home gives nothing.
     const wt = path.join(home, 'wt'); git(plain, 'worktree', 'add', '-q', wt); assert.deepEqual(gitCommon(wt, home), [path.join(plain, '.git')]);
     repo(home); fs.mkdirSync(path.join(home, 'loose')); assert.deepEqual(gitCommon(path.join(home, 'loose'), home), []);

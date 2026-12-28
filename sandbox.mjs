@@ -166,7 +166,9 @@ export const gitCommon = (cwd, home = os.homedir()) => {
     const m = /^gitdir: (.+)$/m.exec(fs.readFileSync(dot, 'utf8'));
     if (!m) return [];
     const wt = fs.realpathSync(path.resolve(root, m[1].trim())), common = path.dirname(path.dirname(wt));
-    if (path.basename(path.dirname(wt)) !== 'worktrees') return [];
+    // The turn can write its own folder, so a back-pointer it could have written there proves nothing.
+    if (wt === root || wt.startsWith(root + '/') || path.basename(path.dirname(wt)) !== 'worktrees') return [];
+    if (!['HEAD', 'objects', 'refs'].every((f) => fs.existsSync(path.join(common, f)))) return [];
     const back = fs.readFileSync(path.join(wt, 'gitdir'), 'utf8').trim();
     if (fs.realpathSync(path.resolve(wt, back)) !== dot) return [];
     if (h === common || h.startsWith(common + '/')) return [];
