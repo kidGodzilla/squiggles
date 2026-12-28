@@ -136,7 +136,10 @@ export function seatbelt(table, keep = [], cwd = '', only = false, regex = []) {
   const t = new Map();
   for (const [p, v] of Object.entries(table)) {
     if (v === 'write' && p !== cwd && isLink(p)) continue;
-    const r = real(p); if (!t.has(r) || STRICT[v] >= STRICT[t.get(r)]) t.set(r, v);
+    const set = (r) => { if (!t.has(r) || STRICT[v] >= STRICT[t.get(r)]) t.set(r, v); };
+    set(real(p));
+    // A locked link (a .git/hooks pointing elsewhere) is locked as itself too, or it could be swapped for a real folder.
+    if (v !== 'write' && isLink(p)) set(path.join(real(path.dirname(p)), path.basename(p)));
   }
   const depth = (p) => p.split(path.sep).length;
   const all = [...t.keys()].sort((a, b) => depth(a) - depth(b));
@@ -205,6 +208,14 @@ export function gitLocks(cwd, git = []) {
 // Files inside an entry (HEAD, index) still change, so commits in a worktree work.
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const gitRegex = (git = []) => git.flatMap((g) => [`^${reEsc(real(g))}/worktrees/[^/]+/(commondir|gitdir|config\\.worktree)$`, `^${reEsc(real(g))}/worktrees(/[^/]+)?$`]);
+// Git runs config and hooks from any repo it walks into, so in a writable folder no `.git` can be made at any depth
+// (no git init or clone there), and the run-code and pointer files of one already there can't be written; nor can
+// a submodule's, at any depth under `<git>/modules`. Case-blind, as the disk is.
+const ci = (s) => s.replace(/[a-z]/gi, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`);
+const RUNS = `(${['config', 'config\\.worktree', 'hooks', 'commondir', 'gitdir'].map(ci).join('|')})(/|$)`;
+export const nestRegex = (writable = [], git = []) => [
+  ...writable.flatMap((w) => [`^${reEsc(real(w))}/(.+/)?${ci('\\.git')}$`, `^${reEsc(real(w))}/(.+/)?${ci('\\.git')}/(.+/)?${RUNS}`]),
+  ...git.map((g) => `^${reEsc(real(g))}/${ci('modules')}/(.+/)?${RUNS}`)];
 // The CLI runs under the Codex profile's table: the room's key files and `extra` (Claude's Read denies) denied,
 // except `own` (the CLI's own login, which it must read; never a room key file); `locked`, the room's `code` and
 // data folder and every squiggle's config (`others`) read-only; its cwd, own folder (`roots`), files and research
@@ -232,7 +243,8 @@ export function sandboxed(bin, args, data, { extra = [], own = [], locked = [], 
     for (const [k, v] of Object.entries(table)) { const rk = real(k); if ((r === rk || r.startsWith(rk + '/')) && (rk.length > len || (rk.length === len && STRICT[v] > STRICT[best]))) { best = v; len = rk.length; } }
     return best; };
   const gits = git.filter((g) => mode(g) !== 'read' && mode(g) !== 'deny');
+  const writable = Object.keys(table).filter((p) => table[p] === 'write');
   for (const p of [...tmp, ...gits, ...state]) table[p] ??= 'write';
   for (const p of [...readonly, ...gitLocks(path.resolve(cwd), git)]) if (table[p] !== 'deny') table[p] = 'read';
-  return [exec, ['-p', seatbelt(table, mine.map((p) => path.dirname(p)), path.resolve(cwd), true, gitRegex(gits)), full, ...args]];
+  return [exec, ['-p', seatbelt(table, mine.map((p) => path.dirname(p)), path.resolve(cwd), true, [...gitRegex(gits), ...nestRegex(writable, gits)]), full, ...args]];
 }

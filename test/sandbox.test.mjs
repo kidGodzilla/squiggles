@@ -322,6 +322,20 @@ test("a jailed turn commits but can't write git config, hooks or pointers; a rea
       assert.equal(run(d, 'git init -q'), 'refused', d); assert.equal(run(d, 'echo "gitdir: /tmp/x" > .git'), 'refused', d);
       assert.equal(fs.existsSync(path.join(d, '.git')), false, d); assert.equal(run(d, 'echo x > f'), 'ok', d);
     }
+    // Nor at any depth (the owner's git status walks into a nested repo), and one already there keeps its config and hooks.
+    const nest = repo(path.join(plain, 'nest'));
+    for (const c of ['git init -q new', 'mkdir -p a/b/.GIT', 'echo "gitdir: /tmp/x" > sub/.git', `echo x > ${nest}/.git/config`, `echo x > ${nest}/.git/HOOKS/x`])
+      assert.equal(run(plain, c), 'refused', c);
+    // A submodule's config and hooks, at any depth, also from a worktree whose git folder is elsewhere.
+    for (const m of ['modules/s', 'modules/s/modules/t']) fs.mkdirSync(path.join(g, m, 'hooks'), { recursive: true });
+    for (const f of ['modules/s/config', 'modules/s/hooks/x', 'modules/s/modules/t/config', 'modules/s/modules/t/hooks/x'])
+      for (const d of [plain, wt]) assert.equal(run(d, `echo x > ${g}/${f}`), 'refused', `${d} ${f}`);
+    assert.equal(run(plain, 'echo x > y && git add y nest && ' + commit), 'ok');
+    // A .git/hooks that is a link can't be swapped for a real folder.
+    const lk = repo(path.join(home, 'lk')), lkwt = path.join(home, 'lkwt'), hk = path.join(home, 'hk'); git(lk, 'worktree', 'add', '-q', lkwt);
+    fs.renameSync(path.join(lk, '.git', 'hooks'), hk); fs.symlinkSync(hk, path.join(lk, '.git', 'hooks'));
+    for (const c of [`rm ${lk}/.git/hooks`, `mv ${lk}/.git/hooks ${lk}/.git/h2`, `echo x > ${hk}/x`]) assert.equal(run(lkwt, c), 'refused', c);
+    assert.equal(fs.lstatSync(path.join(lk, '.git', 'hooks')).isSymbolicLink(), true); assert.equal(run(lkwt, commit), 'ok');
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });
 
