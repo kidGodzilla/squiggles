@@ -427,8 +427,9 @@ test('only the owner turns tailnet sharing on, never a terminal or a squiggle', 
   for (const id of ['pal', 'boss']) {
     assert.equal((await api(`/api/squiggles/${id}/send`, { text: 'share check', human: 'owner' }, me)).status, 200);
     const f = path.join(HOME, `share-${id}.json`);
-    await until(() => fs.existsSync(f), () => `${id} tried: ${log.slice(-400)}`);
-    const r = JSON.parse(fs.readFileSync(f, 'utf8'));
+    // The stub writes the file in place, so wait until it holds whole JSON, not just until it exists.
+    let r;
+    await until(() => { try { r = JSON.parse(fs.readFileSync(f, 'utf8')); return true; } catch { return false; } }, () => `${id} tried: ${log.slice(-400)}`);
     assert.equal(r.status, 403, id); assert.equal(r.body.unlock, undefined, id);
     assert.match(r.body.error, /can't share the room on the tailnet/, id);
   }
