@@ -243,8 +243,8 @@ export function sandboxed(bin, args, data, { extra = [], own = [], locked = [], 
     for (const [k, v] of Object.entries(table)) { const rk = real(k); if ((r === rk || r.startsWith(rk + '/')) && (rk.length > len || (rk.length === len && STRICT[v] > STRICT[best]))) { best = v; len = rk.length; } }
     return best; };
   const gits = git.filter((g) => mode(g) !== 'read' && mode(g) !== 'deny');
-  const writable = Object.keys(table).filter((p) => table[p] === 'write');
   for (const p of [...tmp, ...gits, ...state]) table[p] ??= 'write';
+  const writable = Object.keys(table).filter((p) => table[p] === 'write' && !gits.includes(p));
   for (const p of [...readonly, ...gitLocks(path.resolve(cwd), git)]) if (table[p] !== 'deny') table[p] = 'read';
   return [exec, ['-p', seatbelt(table, mine.map((p) => path.dirname(p)), path.resolve(cwd), true, [...gitRegex(gits), ...nestRegex(writable, gits)]), full, ...args]];
 }

@@ -336,6 +336,10 @@ test("a jailed turn commits but can't write git config, hooks or pointers; a rea
     fs.renameSync(path.join(lk, '.git', 'hooks'), hk); fs.symlinkSync(hk, path.join(lk, '.git', 'hooks'));
     for (const c of [`rm ${lk}/.git/hooks`, `mv ${lk}/.git/hooks ${lk}/.git/h2`, `echo x > ${hk}/x`]) assert.equal(run(lkwt, c), 'refused', c);
     assert.equal(fs.lstatSync(path.join(lk, '.git', 'hooks')).isSymbolicLink(), true); assert.equal(run(lkwt, commit), 'ok');
+    // Temp is writable whole, so a cwd there can't make a .git in temp itself either.
+    const tm = path.join(t, 'T'), tw = path.join(tm, 'x'); fs.mkdirSync(tw, { recursive: true });
+    for (const c of ['mkdir ../.git', 'git init -q ..', 'echo "gitdir: /tmp/x" > ../.git']) assert.equal(run(tw, c, { tmp: [tm] }), 'refused', c);
+    assert.equal(fs.existsSync(path.join(tm, '.git')), false); assert.equal(run(tw, 'echo x > ../f', { tmp: [tm] }), 'ok');
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });
 
