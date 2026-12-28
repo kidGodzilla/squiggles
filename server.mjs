@@ -37,7 +37,7 @@ import { quietSig, skipWake, alwaysWakes, ownEnd } from './quiet.mjs';
 import { BEAT_TEXT, autoWakeEnabled, beatDue, keepGoing, nextText } from './next.mjs';
 import { compactAtEnd, ctxOf, COMPACT_PROMPT } from './compact.mjs';
 import { HOME_FENCE } from './fence.mjs';
-import { codexSandboxArgs, hasProfiles, lockedPaths, profileProblem, sandboxed, secretPaths, squiggleLocks, threadSandbox } from './sandbox.mjs';
+import { codexSandboxArgs, gitCommon, hasProfiles, lockedPaths, profileProblem, sandboxed, secretPaths, squiggleLocks, threadSandbox } from './sandbox.mjs';
 import { sender, personRefusal, personOpRefusal, goneRefusal, PERSON_CODE_OPS, personCodeRefusal, shipBy, askerOf, askSeen, writesNote, noteRefusal, labelled, screenRefusal, liveViewRefusal, readerRefusal, humansRefusal, roomRefusal, peersRefusal, machinesRefusal, goalsRefusal, squiggleRefusal, peerRefusal, eventOwner, pushRefusal } from './gates.mjs';
 import { createUploads } from './uploads.mjs';
 import { MAIN, createPush, jsonlLog, Refused as PushRefused } from './push.mjs';
@@ -390,12 +390,15 @@ const buildEnv = () => ({ PATH: `${BUILDS}:${process.env.PATH}`, AGENTS_BUILDS: 
 // turn is refused rather than run unjailed. bin/jail comes first on its PATH: macOS won't nest sandboxes, so its
 // swift and xcodebuild skip their own package sandbox. A `jail` holding `cmd` was jailed already (see piServer).
 const JAIL_BIN = path.join(ROOT, 'bin', 'jail');
+// Writes are an allowlist: cwd, its git dir, temp, the squiggle's folders and the CLI's own state (`readonly` stays locked).
+const JAIL_STATE = { pi: { state: [path.join(os.homedir(), '.pi')] },
+  cursor: { state: [path.join(os.homedir(), '.cursor')], readonly: [path.join(os.homedir(), '.cursor', 'hooks.json')] } };
 const jailed = (s, bin, args, opts, jail) => {
   const env = opts.env = { ...(opts.env || process.env) };
   if (!env.PATH?.startsWith(`${JAIL_BIN}:`)) env.PATH = `${JAIL_BIN}:${env.PATH || ''}`;
   try {
     return sandboxed(bin, args, DATA, { extra: jail.extra ?? secretPaths(), locked: jail.locked ?? lockedPaths(), others: jail.others ?? squiggleLocks(DATA),
-      own: jail.own || [], code: ROOT, roots: [sqDir(s.id)], cwd: opts.cwd, PATH: env.PATH });
+      own: jail.own || [], code: ROOT, roots: [sqDir(s.id)], cwd: opts.cwd, PATH: env.PATH, git: gitCommon(opts.cwd), ...JAIL_STATE[jail.cli] });
   } catch (e) { throw e.code === 'ENOENT' ? new Error(`could not start: spawn ${bin} ENOENT${jail.missing ? ` (${jail.missing})` : ''}`) : e; }
 };
 const startCli = (s, bin, args, opts, jail) => {
@@ -681,7 +684,7 @@ const piKind = (n) => ({ bash: 'cmd', read: 'read', edit: 'edit', write: 'write'
 function piServer(s) {
   const r = R(s.id), opts = { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, SQUIGGLES_HOME: DATA } };
   // Keyed on the jail itself: a changed deny list or lock, a new squiggle, or a path that now resolves elsewhere.
-  const [exec, [p, profile, full]] = jailed(s, process.env.PI_BIN || resolveBin('pi'), [], opts, { own: [path.join(os.homedir(), '.pi', 'agent', 'auth.json')], missing: 'pi not found: install the pi CLI' });
+  const [exec, [p, profile, full]] = jailed(s, process.env.PI_BIN || resolveBin('pi'), [], opts, { cli: 'pi', own: [path.join(os.homedir(), '.pi', 'agent', 'auth.json')], missing: 'pi not found: install the pi CLI' });
   const sig = JSON.stringify([s.model, profile]);
   if (r.cx?.pi && r.cx.sig === sig) return r.cx;
   if (r.cx) { r.cx.on = null; r.cx.proc.kill('SIGTERM'); r.cx = null; } // another provider, a new model, deny list or squiggle: start over
@@ -758,7 +761,7 @@ function cursorTurn(s, prompt) {
   if (!r.cursorSession) prompt = `${systemPrompt(s)}\n\n---\n\n${prompt}`;
   const proc = startCli(s, process.env.CURSOR_BIN || resolveBin('cursor-agent'), ['-p', '--output-format', 'stream-json', '--model', s.model, '--force', '--trust',
     '--workspace', home(s.cwd), ...(r.cursorSession ? ['--resume', r.cursorSession] : []), '--', prompt],
-  { cwd: home(s.cwd), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } }, { missing: 'cursor-agent not found: install the Cursor CLI' });
+  { cwd: home(s.cwd), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, AGENTS_NODE: process.execPath, SQUIGGLES_HOME: DATA } }, { cli: 'cursor', missing: 'cursor-agent not found: install the Cursor CLI' });
   let lastText = '', ended = false, stopped = false, done = null;
   const stderr = cursorStderr((text) => emit(s.id, { k: 'log', text }));
   const end = (text, err, subtype) => {

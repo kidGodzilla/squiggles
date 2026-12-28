@@ -130,7 +130,8 @@ const sbq = (s) => `"${s.replace(/[\\"]/g, '\\$&')}"`;
 // or removed, or a turn could swap a folder for a link the next profile follows. Files inside them still can.
 const STRICT = { write: 0, read: 1, deny: 2 };
 const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
-export function seatbelt(table, keep = [], cwd = '') {
+// With `only`, every write is refused first (but /dev), and the table's writable entries carve back in.
+export function seatbelt(table, keep = [], cwd = '', only = false) {
   const t = new Map();
   for (const [p, v] of Object.entries(table)) {
     if (v === 'write' && p !== cwd && isLink(p)) continue;
@@ -141,24 +142,62 @@ export function seatbelt(table, keep = [], cwd = '') {
   const up = new Set();
   for (const p of [...all, ...keep.map((k) => real(k))]) for (let d = p; !up.has(d); d = path.dirname(d)) { up.add(d); if (d === path.dirname(d)) break; }
   const rule = { write: 'allow file-write*', read: 'deny file-write*', deny: 'deny file-read* file-write*' };
-  return '(version 1)(allow default)' + all.map((p) => `(${rule[t.get(p)]} (subpath ${sbq(p)}))`).join('')
+  return '(version 1)(allow default)' + (only ? '(deny file-write* (subpath "/"))(allow file-write* (subpath "/dev"))' : '') + all.map((p) => `(${rule[t.get(p)]} (subpath ${sbq(p)}))`).join('')
     + (up.size ? `(deny file-write-unlink ${[...up].sort().map((d) => `(literal ${sbq(d)})`).join(' ')})` : '');
 }
+// Temp folders: /tmp and, for a per-user one under /var/folders, its parent (T and the C cache folder). Any other
+// TMPDIR counts as itself only.
+export const tempDirs = (tmp = os.tmpdir()) => { const t = real(tmp); return [real('/private/tmp'), /^\/private\/var\/folders\/[^/]+\/[^/]+\/T$/.test(t) ? path.dirname(t) : t]; };
+// The repo's shared git folder (a worktree's lives elsewhere), so commits work; [] when cwd isn't in a repo.
+// The git folder a jailed turn may write, read from the files alone (never asking git, which follows pointers the
+// turn can write). The nearest folder at or above cwd with a `.git` entry is the repo, unless it holds the home
+// folder (a dotfiles repo). A real `.git` folder is allowed itself (`commondir` ignored). A `.git` file (a worktree)
+// is followed to `<common>/worktrees/<name>`, and `<common>` is allowed only if that folder's `gitdir` points back
+// here: a turn can't write that in a repo it has no access to. Anything else (a link, a submodule) allows nothing.
+export const gitCommon = (cwd, home = os.homedir()) => {
+  try {
+    const h = fs.realpathSync(home);
+    let root = fs.realpathSync(cwd);
+    while (!fs.existsSync(path.join(root, '.git')) && !isLink(path.join(root, '.git'))) { const up = path.dirname(root); if (up === root) return []; root = up; }
+    if (h === root || h.startsWith(root === '/' ? '/' : root + '/')) return [];
+    const dot = path.join(root, '.git'), st = fs.lstatSync(dot);
+    if (st.isDirectory()) return [dot];
+    if (!st.isFile()) return [];
+    const m = /^gitdir: (.+)$/m.exec(fs.readFileSync(dot, 'utf8'));
+    if (!m) return [];
+    const wt = fs.realpathSync(path.resolve(root, m[1].trim())), common = path.dirname(path.dirname(wt));
+    // The turn can write its own folder, so a back-pointer it could have written there proves nothing.
+    if (wt === root || wt.startsWith(root + '/') || path.basename(path.dirname(wt)) !== 'worktrees') return [];
+    if (!['HEAD', 'objects', 'refs'].every((f) => fs.existsSync(path.join(common, f)))) return [];
+    const back = fs.readFileSync(path.join(wt, 'gitdir'), 'utf8').trim();
+    if (fs.realpathSync(path.resolve(wt, back)) !== dot) return [];
+    if (h === common || h.startsWith(common + '/')) return [];
+    return [common];
+  } catch { return []; }
+};
 // The CLI runs under the Codex profile's table: the room's key files and `extra` (Claude's Read denies) denied,
 // except `own` (the CLI's own login, which it must read; never a room key file); `locked`, the room's `code` and
 // data folder and every squiggle's config (`others`) read-only; its cwd, own folder (`roots`), files and research
-// writable. Paths are compared resolved. A relative path (against the spawn's cwd) or a name found on the child's
+// writable. Writes are an allowlist, as in the Codex profile: also temp (`tmp`), the repo's git folder (`git`) and
+// the CLI's own state (`state`); `readonly` keeps paths inside those locked. Anything else (login items, shell
+// startup files, ~/.gitconfig, another repo's hooks) would later run unjailed. A cwd holding the home folder would
+// make that allowlist cover home again, so it throws. Paths are compared resolved. A relative path (against the spawn's cwd) or a name found on the child's
 // PATH (absolute folders only) is jailed too. A CLI that can't be found throws (code ENOENT), so the turn is refused.
 // `own` is lifted only while it is a plain file under the home folder whose resolved path is where it is named under
 // the resolved home folder (no link in the file or any folder below home), and its folders can't be renamed: one a turn swapped for
 // a link stays denied, with whatever it points to.
-export function sandboxed(bin, args, data, { extra = [], own = [], locked = [], code = '', others = [], roots = [], cwd = process.cwd(), PATH = process.env.PATH, home = os.homedir() } = {}, exec = '/usr/bin/sandbox-exec') {
+export function sandboxed(bin, args, data, { extra = [], own = [], locked = [], code = '', others = [], roots = [], cwd = process.cwd(), PATH = process.env.PATH, home = os.homedir(),
+  state = [], git = [], tmp = tempDirs(), readonly = [] } = {}, exec = '/usr/bin/sandbox-exec') {
   const exe = (f) => { try { return fs.statSync(f).isFile() && (fs.accessSync(f, fs.constants.X_OK), true); } catch { return false; } };
   const full = bin.includes('/') ? path.resolve(cwd, bin) : (PATH || '').split(':').filter((d) => path.isAbsolute(d)).map((d) => path.join(d, bin)).find(exe);
   if (!full || !exe(full)) throw Object.assign(new Error(`could not start: ${bin} not found`), { code: 'ENOENT' });
+  const rh = real(home), rc = real(path.resolve(cwd));
+  if (rh === rc || rh.startsWith(rc + path.sep)) throw new Error(`A jailed CLI can't work in ${cwd}: it holds the home folder, so every file there would be writable. Give the squiggle a project folder as its cwd.`);
   const under = (p) => { const r = path.relative(home, p); return r && !r.startsWith('..') && !path.isAbsolute(r) ? path.join(real(home), r) : null; };
   const plain = (p) => { try { const l = fs.lstatSync(p); return l.isFile() && l.nlink === 1 && real(p) === under(path.resolve(p)); } catch { return false; } };
   const mine = own.filter(plain); const skip = new Set(mine.map((p) => real(p)));
   const table = fsTable(path.resolve(cwd), roots, data, extra.filter((p) => !skip.has(real(p))), locked, code, others);
-  return [exec, ['-p', seatbelt(table, mine.map((p) => path.dirname(p)), path.resolve(cwd)), full, ...args]];
+  for (const p of [...tmp, ...git, ...state]) table[p] ??= 'write';
+  for (const p of readonly) if (table[p] !== 'deny') table[p] = 'read';
+  return [exec, ['-p', seatbelt(table, mine.map((p) => path.dirname(p)), path.resolve(cwd), true), full, ...args]];
 }
