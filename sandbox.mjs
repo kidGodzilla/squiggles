@@ -212,7 +212,8 @@ export const gitRegex = (git = []) => git.flatMap((g) => [`^${reEsc(real(g))}/wo
 // (no git init or clone there), and the run-code and pointer files of one already there can't be written; nor can
 // a submodule's, at any depth under `<git>/modules`, and its folder (and each folder above it there) can't be made,
 // renamed or removed, or a copy with its own config could be swapped in. Branches and tags (`refs/`, `logs/`) may
-// be named anything in the repo's own git folder; in a submodule's they fail closed. Case-blind, as the disk is.
+// be named anything in the repo's own git folder; in a submodule's they fail closed. Nor can a HEAD be made outside
+// a `.git` folder, or a planted bare repo in a subfolder would run its config when git is used there. Case-blind, as the disk is.
 const ci = (s) => s.replace(/[a-z]/gi, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`);
 const cc = (c) => (/[a-z]/i.test(c) ? c.toLowerCase() + c.toUpperCase() : c);
 // A path segment that is none of `words` (no lookahead in Seatbelt's regex): a word's prefix then another letter,
@@ -222,10 +223,12 @@ const notSeg = (words) => {
   for (const w of words) for (let i = 1; i < w.length; i++) pre.add(w.slice(0, i));
   for (const p of pre) {
     const next = [...new Set(words.filter((w) => w.startsWith(p) && w.length > p.length).map((w) => w[p.length]))];
-    alt.add(`${ci(p)}[^/${next.map(cc).join('')}][^/]*`);
-    if (p && !words.includes(p)) alt.add(ci(p));
+    // Seatbelt ignores a bare dot in a negated class, so a dot is excluded as the range `.-/`.
+    const not = next.map(cc).join('');
+    alt.add(`${ci(reEsc(p))}${not.includes('.') ? `[^.-/${not.replace('.', '')}]` : `[^/${not}]`}[^/]*`);
+    if (p && !words.includes(p)) alt.add(ci(reEsc(p)));
   }
-  for (const w of words) alt.add(`${ci(w)}[^/]+`);
+  for (const w of words) alt.add(`${ci(reEsc(w))}[^/]+`);
   return `(${[...alt].join('|')})`;
 };
 // Folders under a git folder; only a first refs/ or logs/ (branch and tag names) is skipped, anything deeper fails closed.
@@ -241,7 +244,8 @@ const subGits = (dir, out = [], depth = 0) => {
   return out;
 };
 export const nestRegex = (writable = [], git = []) => [
-  ...writable.flatMap((w) => [`^${reEsc(real(w))}/(.+/)?${ci('\\.git')}$`, `^${reEsc(real(w))}/(.+/)?${ci('\\.git')}/${UNDER}${RUNS}`]),
+  ...writable.flatMap((w) => [`^${reEsc(real(w))}/(.+/)?${ci('\\.git')}$`, `^${reEsc(real(w))}/(.+/)?${ci('\\.git')}/${UNDER}${RUNS}`,
+    `^${reEsc(real(w))}/(${notSeg(['.git'])}/)*${ci('HEAD')}$`]),
   ...git.flatMap((g) => { const m = `${reEsc(real(g))}/${ci('modules')}`;
     return [`^${m}/(.+/)?${RUNS}`, `^${m}(/[^/]+)?$`, `^${m}/(.+/)?${ci('modules')}(/[^/]+)?$`, ...subGits(path.join(real(g), 'modules')).map((p) => `^${reEsc(p)}$`)]; })];
 // Git also takes a folder holding HEAD, objects and refs as a repo, so in cwd and each folder above it up to the repo

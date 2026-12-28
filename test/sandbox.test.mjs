@@ -350,6 +350,11 @@ test("a jailed turn commits but can't write git config, hooks or pointers; a rea
       for (const c of ['echo "ref: refs/heads/main" > HEAD', 'echo x > head', `git init -q --bare ${path.join(t, 'pb')} && cp -R ${path.join(t, 'pb')}/. .`]) assert.equal(run(d, c), 'refused', `${d} ${c}`);
       assert.equal(fs.existsSync(path.join(d, 'HEAD')), false, d); }
     assert.equal(run(path.join(sub, 'deep'), 'echo x > ../HEAD'), 'refused'); assert.equal(fs.existsSync(path.join(sub, 'HEAD')), false);
+    // Nor in any folder below: a planted bare repo there would run its config when git is used in that folder.
+    for (const c of ['git init -q --bare pb', 'mkdir -p p/q && echo x > p/q/Head', `mkdir -p p/r && cp -R ${path.join(t, 'pb')}/. p/r`, 'git clone -q --bare . p/x.git'])
+      assert.equal(run(plain, c), 'refused', c);
+    for (const d of ['pb', 'p/q', 'p/r', 'p/x.git']) assert.equal(fs.existsSync(path.join(plain, d, 'HEAD')), false, d);
+    assert.equal(run(plain, `echo x > ${nest}/HEAD`), 'refused'); assert.equal(run(plain, 'git checkout -q -b head-ok && ' + commit), 'ok');
     // A .git/hooks that is a link can't be swapped for a real folder.
     const lk = repo(path.join(home, 'lk')), lkwt = path.join(home, 'lkwt'), hk = path.join(home, 'hk'); git(lk, 'worktree', 'add', '-q', lkwt);
     fs.renameSync(path.join(lk, '.git', 'hooks'), hk); fs.symlinkSync(hk, path.join(lk, '.git', 'hooks'));
