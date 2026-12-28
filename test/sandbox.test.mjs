@@ -245,6 +245,39 @@ test("a jailed CLI writes only its cwd, git dir, temp, the squiggle's folders an
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });
 
+test("a turn can't point its cwd's git folder at another repo to make that repo writable next turn", async () => {
+  const { sandboxed, gitCommon } = await import('../sandbox.mjs');
+  const { execFileSync } = await import('node:child_process');
+  const t = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sbgit-')));
+  const home = path.join(t, 'home'), data = path.join(home, 'data'), other = path.join(home, 'other');
+  const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { stdio: 'ignore' });
+  const repo = (d) => { fs.mkdirSync(d, { recursive: true }); git(d, 'init', '-q'); git(d, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'i'); return d; };
+  const hook = (cwd) => { const [b, a] = sandboxed('/bin/sh', ['-c', `echo x > ${other}/.git/hooks/pre-push`], data, { home, cwd, tmp: [], git: gitCommon(cwd, home) });
+    try { execFileSync(b, a, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }); return 'written'; } catch { return 'refused'; } };
+  try {
+    repo(other); fs.mkdirSync(data, { recursive: true });
+    const plain = repo(path.join(home, 'plain'));
+    assert.deepEqual(gitCommon(plain, home), [path.join(plain, '.git')]);
+    assert.deepEqual(gitCommon(path.join(plain, '.git'), home), [path.join(plain, '.git')]);
+    fs.mkdirSync(path.join(plain, 'sub')); assert.deepEqual(gitCommon(path.join(plain, 'sub'), home), [path.join(plain, '.git')]);
+    assert.equal(hook(plain), 'refused');
+    // .git replaced by a file pointing at the other repo.
+    const byFile = path.join(home, 'byfile'); fs.mkdirSync(byFile); fs.writeFileSync(path.join(byFile, '.git'), `gitdir: ${other}/.git\n`);
+    assert.deepEqual(gitCommon(byFile, home), []); assert.equal(hook(byFile), 'refused');
+    // .git/commondir pointing at the other repo: only its own folder.
+    const byCommon = repo(path.join(home, 'bycommon')); fs.writeFileSync(path.join(byCommon, '.git', 'commondir'), `${other}/.git\n`);
+    assert.deepEqual(gitCommon(byCommon, home), [path.join(byCommon, '.git')]); assert.equal(hook(byCommon), 'refused');
+    // A file pointing into the other repo's worktrees folder without its back-pointer, or a .git link: nothing.
+    const fake = path.join(home, 'fake'); fs.mkdirSync(path.join(other, '.git', 'worktrees', 'w'), { recursive: true }); fs.mkdirSync(fake);
+    fs.writeFileSync(path.join(fake, '.git'), `gitdir: ${other}/.git/worktrees/w\n`); assert.deepEqual(gitCommon(fake, home), []);
+    const linked = path.join(home, 'linked'); fs.mkdirSync(linked); fs.symlinkSync(path.join(other, '.git'), path.join(linked, '.git')); assert.deepEqual(gitCommon(linked, home), []);
+    // A real worktree gets its repo's git folder; a dotfiles repo at home gives nothing.
+    const wt = path.join(home, 'wt'); git(plain, 'worktree', 'add', '-q', wt); assert.deepEqual(gitCommon(wt, home), [path.join(plain, '.git')]);
+    repo(home); fs.mkdirSync(path.join(home, 'loose')); assert.deepEqual(gitCommon(path.join(home, 'loose'), home), []);
+    assert.equal(hook(path.join(home, 'loose')), 'refused');
+  } finally { fs.rmSync(t, { recursive: true, force: true }); }
+});
+
 test('a missing CLI refuses the turn; relative and PATH-found CLIs are jailed', async () => {
   const { sandboxed } = await import('../sandbox.mjs');
   assert.throws(() => sandboxed('/no/such/cli', ['-x'], '/w/data'), (e) => e.code === 'ENOENT' && /not found/.test(e.message));

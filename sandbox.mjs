@@ -3,7 +3,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { KEY_FILES, HOME_FENCE } from './fence.mjs';
 
 // Unreadable to the squiggle's commands: the room link key files in the data dir.
@@ -150,8 +149,29 @@ export function seatbelt(table, keep = [], cwd = '', only = false) {
 // TMPDIR counts as itself only.
 export const tempDirs = (tmp = os.tmpdir()) => { const t = real(tmp); return [real('/private/tmp'), /^\/private\/var\/folders\/[^/]+\/[^/]+\/T$/.test(t) ? path.dirname(t) : t]; };
 // The repo's shared git folder (a worktree's lives elsewhere), so commits work; [] when cwd isn't in a repo.
-export const gitCommon = (cwd) => {
-  try { const d = execFileSync('git', ['-C', cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim(); return d ? [d] : []; } catch { return []; }
+// The git folder a jailed turn may write, read from the files alone (never asking git, which follows pointers the
+// turn can write). The nearest folder at or above cwd with a `.git` entry is the repo, unless it holds the home
+// folder (a dotfiles repo). A real `.git` folder is allowed itself (`commondir` ignored). A `.git` file (a worktree)
+// is followed to `<common>/worktrees/<name>`, and `<common>` is allowed only if that folder's `gitdir` points back
+// here: a turn can't write that in a repo it has no access to. Anything else (a link, a submodule) allows nothing.
+export const gitCommon = (cwd, home = os.homedir()) => {
+  try {
+    const h = fs.realpathSync(home);
+    let root = fs.realpathSync(cwd);
+    while (!fs.existsSync(path.join(root, '.git')) && !isLink(path.join(root, '.git'))) { const up = path.dirname(root); if (up === root) return []; root = up; }
+    if (h === root || h.startsWith(root === '/' ? '/' : root + '/')) return [];
+    const dot = path.join(root, '.git'), st = fs.lstatSync(dot);
+    if (st.isDirectory()) return [dot];
+    if (!st.isFile()) return [];
+    const m = /^gitdir: (.+)$/m.exec(fs.readFileSync(dot, 'utf8'));
+    if (!m) return [];
+    const wt = fs.realpathSync(path.resolve(root, m[1].trim())), common = path.dirname(path.dirname(wt));
+    if (path.basename(path.dirname(wt)) !== 'worktrees') return [];
+    const back = fs.readFileSync(path.join(wt, 'gitdir'), 'utf8').trim();
+    if (fs.realpathSync(path.resolve(wt, back)) !== dot) return [];
+    if (h === common || h.startsWith(common + '/')) return [];
+    return [common];
+  } catch { return []; }
 };
 // The CLI runs under the Codex profile's table: the room's key files and `extra` (Claude's Read denies) denied,
 // except `own` (the CLI's own login, which it must read; never a room key file); `locked`, the room's `code` and
