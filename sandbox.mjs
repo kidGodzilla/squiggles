@@ -131,7 +131,8 @@ const sbq = (s) => `"${s.replace(/[\\"]/g, '\\$&')}"`;
 const STRICT = { write: 0, read: 1, deny: 2 };
 const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
 // With `only`, every write is refused first (but /dev), and the table's writable entries carve back in.
-export function seatbelt(table, keep = [], cwd = '', only = false) {
+// `regex` paths can't be written either (Seatbelt regexes, for git files that may appear mid-turn).
+export function seatbelt(table, keep = [], cwd = '', only = false, regex = []) {
   const t = new Map();
   for (const [p, v] of Object.entries(table)) {
     if (v === 'write' && p !== cwd && isLink(p)) continue;
@@ -143,6 +144,8 @@ export function seatbelt(table, keep = [], cwd = '', only = false) {
   for (const p of [...all, ...keep.map((k) => real(k))]) for (let d = p; !up.has(d); d = path.dirname(d)) { up.add(d); if (d === path.dirname(d)) break; }
   const rule = { write: 'allow file-write*', read: 'deny file-write*', deny: 'deny file-read* file-write*' };
   return '(version 1)(allow default)' + (only ? '(deny file-write* (subpath "/"))(allow file-write* (subpath "/dev"))' : '') + all.map((p) => `(${rule[t.get(p)]} (subpath ${sbq(p)}))`).join('')
+    // #"..." takes backslashes as written, so only a quote can't go in (refuse rather than mangle).
+    + (regex.length ? `(deny file-write* ${regex.map((r) => { if (r.includes('"')) throw new Error(`Can't lock git files under a path with a quote: ${r}`); return `(regex #"${r}")`; }).join(' ')})` : '')
     + (up.size ? `(deny file-write-unlink ${[...up].sort().map((d) => `(literal ${sbq(d)})`).join(' ')})` : '');
 }
 // Temp folders: /tmp and, for a per-user one under /var/folders, its parent (T and the C cache folder). Any other
@@ -154,11 +157,15 @@ export const tempDirs = (tmp = os.tmpdir()) => { const t = real(tmp); return [re
 // folder (a dotfiles repo). A real `.git` folder is allowed itself (`commondir` ignored). A `.git` file (a worktree)
 // is followed to `<common>/worktrees/<name>`, and `<common>` is allowed only if that folder's `gitdir` points back
 // here: a turn can't write that in a repo it has no access to. Anything else (a link, a submodule) allows nothing.
+const gitRoot = (cwd) => {
+  let root = fs.realpathSync(cwd);
+  while (!fs.existsSync(path.join(root, '.git')) && !isLink(path.join(root, '.git'))) { const up = path.dirname(root); if (up === root) return ''; root = up; }
+  return root;
+};
 export const gitCommon = (cwd, home = os.homedir()) => {
   try {
-    const h = fs.realpathSync(home);
-    let root = fs.realpathSync(cwd);
-    while (!fs.existsSync(path.join(root, '.git')) && !isLink(path.join(root, '.git'))) { const up = path.dirname(root); if (up === root) return []; root = up; }
+    const h = fs.realpathSync(home), root = gitRoot(cwd);
+    if (!root) return [];
     if (h === root || h.startsWith(root === '/' ? '/' : root + '/')) return [];
     const dot = path.join(root, '.git'), st = fs.lstatSync(dot);
     if (st.isDirectory()) return [dot];
@@ -175,6 +182,28 @@ export const gitCommon = (cwd, home = os.homedir()) => {
     return [common];
   } catch { return []; }
 };
+// In a git folder only config and hooks run code later (hooksPath, fsmonitor, a pre-commit), unjailed when the owner
+// or the server runs git there; commits need neither, so both stay read-only. So do the files that point git at
+// another git folder (a planted one with its own config and hooks): commondir, each worktree entry's commondir, gitdir
+// and config.worktree, and the repo's `.git` file in a worktree. Covers `git` and a `.git` folder in cwd.
+const GIT_DIR_FILES = ['config', 'config.worktree', 'hooks', 'commondir'], WT_FILES = ['commondir', 'gitdir', 'config.worktree'];
+export function gitLocks(cwd, git = []) {
+  let root = ''; try { root = gitRoot(cwd); } catch { /* cwd gone */ }
+  const dot = root && path.join(root, '.git'), out = dot && fs.lstatSync(dot).isFile() ? [dot] : [];
+  const dirs = new Set(git), own = path.join(cwd, '.git');
+  try { if (fs.lstatSync(own).isDirectory()) dirs.add(own); } catch { /* none */ }
+  for (const g of dirs) {
+    out.push(...GIT_DIR_FILES.map((f) => path.join(g, f)));
+    let names = []; try { names = fs.readdirSync(path.join(g, 'worktrees')).sort(); } catch { /* no worktrees */ }
+    for (const w of names) out.push(...WT_FILES.map((f) => path.join(g, 'worktrees', w, f)));
+  }
+  return out;
+}
+// Worktree entries made mid-turn (by the server, unjailed): their pointer files can't be written, and the worktrees
+// folder and its entries can't be made, renamed or removed, or one could be swapped for a link to a planted folder.
+// Files inside an entry (HEAD, index) still change, so commits in a worktree work.
+const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export const gitRegex = (git = []) => git.flatMap((g) => [`^${reEsc(real(g))}/worktrees/[^/]+/(commondir|gitdir|config\\.worktree)$`, `^${reEsc(real(g))}/worktrees(/[^/]+)?$`]);
 // The CLI runs under the Codex profile's table: the room's key files and `extra` (Claude's Read denies) denied,
 // except `own` (the CLI's own login, which it must read; never a room key file); `locked`, the room's `code` and
 // data folder and every squiggle's config (`others`) read-only; its cwd, own folder (`roots`), files and research
@@ -197,7 +226,12 @@ export function sandboxed(bin, args, data, { extra = [], own = [], locked = [], 
   const plain = (p) => { try { const l = fs.lstatSync(p); return l.isFile() && l.nlink === 1 && real(p) === under(path.resolve(p)); } catch { return false; } };
   const mine = own.filter(plain); const skip = new Set(mine.map((p) => real(p)));
   const table = fsTable(path.resolve(cwd), roots, data, extra.filter((p) => !skip.has(real(p))), locked, code, others);
-  for (const p of [...tmp, ...git, ...state]) table[p] ??= 'write';
-  for (const p of readonly) if (table[p] !== 'deny') table[p] = 'read';
-  return [exec, ['-p', seatbelt(table, mine.map((p) => path.dirname(p)), path.resolve(cwd), true), full, ...args]];
+  // A git folder under a read-only or denied entry (a worktree of the room's code, another squiggle's repo) stays so.
+  const mode = (p) => { const r = real(p); let best, len = -1;
+    for (const [k, v] of Object.entries(table)) { const rk = real(k); if ((r === rk || r.startsWith(rk + '/')) && (rk.length > len || (rk.length === len && STRICT[v] > STRICT[best]))) { best = v; len = rk.length; } }
+    return best; };
+  const gits = git.filter((g) => mode(g) !== 'read' && mode(g) !== 'deny');
+  for (const p of [...tmp, ...gits, ...state]) table[p] ??= 'write';
+  for (const p of [...readonly, ...gitLocks(path.resolve(cwd), git)]) if (table[p] !== 'deny') table[p] = 'read';
+  return [exec, ['-p', seatbelt(table, mine.map((p) => path.dirname(p)), path.resolve(cwd), true, gitRegex(gits)), full, ...args]];
 }

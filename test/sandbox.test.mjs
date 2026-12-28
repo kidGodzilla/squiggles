@@ -288,6 +288,37 @@ test("a turn can't point its cwd's git folder at another repo to make that repo 
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });
 
+test("a jailed turn commits but can't write git config, hooks or pointers; a read-only repo's worktree gets no git folder", async () => {
+  const { sandboxed, gitCommon } = await import('../sandbox.mjs');
+  const { execFileSync } = await import('node:child_process');
+  const t = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sblock-')));
+  const home = path.join(t, 'home'), data = path.join(home, 'data');
+  const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' });
+  const repo = (d) => { fs.mkdirSync(d, { recursive: true }); git(d, 'init', '-q'); git(d, 'commit', '-q', '--allow-empty', '-m', 'i'); return d; };
+  const run = (cwd, cmd, o = {}) => { const [b, a] = sandboxed('/bin/sh', ['-c', cmd], data, { home, cwd, tmp: [], git: gitCommon(cwd, home), ...o });
+    try { execFileSync(b, a, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }); return 'ok'; } catch { return 'refused'; } };
+  const commit = 'git -c user.name=t -c user.email=t@t commit -q --allow-empty -m j';
+  try {
+    fs.mkdirSync(data, { recursive: true });
+    const plain = repo(path.join(home, 'plain')), g = path.join(plain, '.git'), wt = path.join(home, 'wt');
+    git(plain, 'worktree', 'add', '-q', wt);
+    for (const f of ['hooks/x', 'config', 'commondir', 'config.worktree', 'worktrees/wt/gitdir', 'worktrees/wt/commondir']) assert.equal(run(plain, `echo x > ${g}/${f}`), 'refused', f);
+    assert.equal(run(plain, `mkdir ${g}/worktrees/new`), 'refused');
+    assert.equal(run(plain, commit), 'ok');
+    // From the worktree: its .git file and the repo's hooks stay locked; committing there still works.
+    for (const f of [`${wt}/.git`, `${g}/hooks/x`, `${g}/worktrees/wt/gitdir`]) assert.equal(run(wt, `echo x > ${f}`), 'refused', f);
+    assert.equal(run(wt, commit), 'ok');
+    // A worktree entry the server adds mid-turn: its pointer files are locked by pattern.
+    const [b, a] = sandboxed('/bin/sh', ['-c', `echo x > ${g}/worktrees/later/gitdir`], data, { home, cwd: plain, tmp: [], git: [g] });
+    git(plain, 'worktree', 'add', '-q', '--detach', path.join(home, 'later'));
+    assert.throws(() => execFileSync(b, a, { cwd: plain, stdio: 'ignore' })); assert.notEqual(fs.readFileSync(path.join(g, 'worktrees', 'later', 'gitdir'), 'utf8'), 'x\n');
+    // A worktree of a repo the turn may only read gets neither its refs nor its hooks writable.
+    const ro = repo(path.join(home, 'ro')), rowt = path.join(home, 'rowt'); git(ro, 'worktree', 'add', '-q', rowt);
+    assert.deepEqual(gitCommon(rowt, home), [path.join(ro, '.git')]);
+    for (const f of ['hooks/x', 'config', 'refs/heads/z']) assert.equal(run(rowt, `echo x > ${ro}/.git/${f}`, { locked: [ro] }), 'refused', f);
+  } finally { fs.rmSync(t, { recursive: true, force: true }); }
+});
+
 test('a missing CLI refuses the turn; relative and PATH-found CLIs are jailed', async () => {
   const { sandboxed } = await import('../sandbox.mjs');
   assert.throws(() => sandboxed('/no/such/cli', ['-x'], '/w/data'), (e) => e.code === 'ENOENT' && /not found/.test(e.message));
