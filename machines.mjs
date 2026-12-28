@@ -16,6 +16,10 @@ const hashOf = (k) => digest(k).toString('hex');
 const newKey = () => crypto.randomBytes(32).toString('base64url');
 const bearer = (auth) => /^Bearer\s+(.+)$/i.exec(String(auth || ''))?.[1]?.trim();
 const fail = (msg, kind) => Object.assign(new Error(msg), { kind });
+// The hub's proof on a call to a joined host: derived from the host key's hash, which the hub keeps and the host can
+// compute. A process on the host can forge x-forwarded-for; it can't make this without reading hub.json.
+export const HUB_TAG = 'x-hub-tag';
+export const hubTag = (hash) => crypto.createHmac('sha256', Buffer.from(String(hash), 'hex')).update('squiggles hub call').digest('base64url');
 
 export function decodeCode(code) {
   const s = String(code || '').trim();
@@ -130,13 +134,14 @@ export function createMachines({ hubFile, hostFile, now = Date.now, fetchFn = gl
     write(hostFile, { name: c.name, url: c.url, key: out.key, joined: iso() });
     return { name: c.name, url: c.url };
   }
-  // May this caller (callerAddr) do a hostOnly call here? This Mac, or the hub's own device by tailscale whois (its ts.net
+  // May this caller (callerAddr) do a hostOnly call here? This Mac, or the hub: its tag (hubTag) and its own device by tailscale whois (its ts.net
   // name or address in the hub URL, untagged). Any other tailnet device, your phone included, is refused: the page lives
   // on the hub. Not joined: { open } and the usual rules apply. -> { local } | { hub } | { open } | { error }
-  async function fromHub(caller = {}) {
+  async function fromHub(caller = {}, tag = '') {
     if (caller.error) return { error: caller.error };
     if (caller.local) return { local: true };
     const h = hub(); if (!h) return { open: true };
+    if (!tag || !same(String(tag), hubTag(hashOf(hubKey())))) return { error: `only ${h.name} can wake, message or run asks on this Mac` };
     let w; try { w = await whois(caller.ip); } catch { return { error: "can't tell which device this is (tailscale whois failed)" }; }
     const at = new URL(h.url).hostname.toLowerCase();
     if (!w.tags.length && (w.dns === at || (w.addrs || []).includes(at))) return { hub: true };
@@ -214,12 +219,13 @@ export function createMachines({ hubFile, hostFile, now = Date.now, fetchFn = gl
   }
   const hostOf = (id) => remote().find((x) => x.id === id)?.host || '';
   // Hub -> host: wake, message, stop or clear a squiggle living on a joined Mac. The host lets it in by the hub's tailnet
-  // identity (fromHub); b.via names who sent it here. -> { status, body }
+  // identity and its tag (fromHub); b.via names who sent it here. -> { status, body }
+  const tagFor = (machine) => { const m = load().find((x) => x.name === machine); return m ? { [HUB_TAG]: hubTag(m.hash) } : {}; };
   async function toHost(id, action, b) {
     const m = hostOf(id), url = m && reports.get(m)?.url;
     if (!m) return { status: 404, body: { error: 'no such squiggle' } };
     if (!url) return { status: 503, body: { error: `${m} hasn't said where to reach it: turn on Share the room there` } };
-    const r = await fetchFn(`${url}/api/squiggles/${id}/${action}`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(b.images ? 120000 : 15000), headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })
+    const r = await fetchFn(`${url}/api/squiggles/${id}/${action}`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(b.images ? 120000 : 15000), headers: { 'content-type': 'application/json', ...tagFor(m) }, body: JSON.stringify(b) })
       .catch((e) => ({ err: `Can't reach ${m}: ${e.cause?.code || e.message}` }));
     if (r.err) return { status: 502, body: { error: r.err } };
     return { status: r.status, body: await r.json().catch(() => ({ error: `${m} sent no JSON (${r.status})` })) };
@@ -229,7 +235,7 @@ export function createMachines({ hubFile, hostFile, now = Date.now, fetchFn = gl
   async function bundleFrom(machine, q) {
     const url = reports.get(machine)?.url;
     if (!url) return { status: 503, error: `${machine} hasn't said where to reach it: turn on Share the room there` };
-    const r = await fetchFn(`${url}/api/machine/bundle`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(300000), headers: { 'content-type': 'application/json' }, body: JSON.stringify(q) })
+    const r = await fetchFn(`${url}/api/machine/bundle`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(300000), headers: { 'content-type': 'application/json', ...tagFor(machine) }, body: JSON.stringify(q) })
       .catch((e) => ({ err: `Can't reach ${machine}: ${e.cause?.code || e.message}` }));
     if (r.err) return { status: 502, error: r.err };
     if (r.status === 200 && /octet-stream/.test(r.headers.get('content-type') || '')) {

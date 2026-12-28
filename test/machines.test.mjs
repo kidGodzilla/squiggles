@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createMachines, callerAddr, parseWhois, CODE_PREFIX } from '../machines.mjs';
+import { createMachines, callerAddr, parseWhois, CODE_PREFIX, HUB_TAG } from '../machines.mjs';
 import { BUNDLE_MAX } from '../branches.mjs';
 
 function rig({ tags = [], whoisFails = false } = {}) {
@@ -119,5 +119,25 @@ test("the hub reads at most BUNDLE_MAX of a host's bundle, even without a length
     lie = true; sent = 0;
     assert.equal((await hub.bundleFrom('laptop', { repo: '~/r', branch: 't1-x', have: [] })).status, 413);
     assert.ok(sent < 8 * chunk.length, 'a declared length over the cap is refused before reading');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a joined host takes a hostOnly call only with the tag the hub sends, from the hub's device", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'machines-'));
+  try {
+    let sentTag = null;
+    const hub = createMachines({ hubFile: path.join(dir, 'machines.json'), hostFile: path.join(dir, 'h.json'), whois: async () => ({ tags: [], host: 'laptop', dns: 'laptop.tail1.ts.net' }),
+      fetchFn: async (url, o) => { sentTag = o.headers[HUB_TAG]; return new Response('{}', { headers: { 'content-type': 'application/json' } }); } });
+    const host = createMachines({ hubFile: path.join(dir, 'u.json'), hostFile: path.join(dir, 'hub.json'), whois: async () => ({ tags: [], dns: 'studio.tail1.ts.net' }),
+      fetchFn: async (url, o) => { const r = await hub.redeem(o.headers.authorization, JSON.parse(o.body), { ip: '100.64.0.9' }); return { ok: !r.error, status: r.code || 200, json: async () => r }; } });
+    await host.join(hub.code('studio', 'https://studio.tail1.ts.net').code, 'laptop');
+    hub.report('laptop', [{ id: 'bo', name: 'Bo' }], () => false, 'https://laptop.tail1.ts.net');
+    await hub.toHost('bo', 'wake', { why: 'x' });
+    assert.ok(sentTag && sentTag.length >= 40, 'the hub tags its call');
+    const caller = { ip: '100.64.0.1' };
+    assert.deepEqual(await host.fromHub(caller, sentTag), { hub: true });
+    for (const t of [undefined, '', 'forged', sentTag.slice(1)]) assert.ok((await host.fromHub(caller, t)).error, `tag ${t} is refused`);
+    sentTag = null; await hub.bundleFrom('laptop', { repo: '~/r', branch: 't1-x', have: [] });
+    assert.ok(sentTag, 'a bundle call is tagged too');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

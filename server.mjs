@@ -74,7 +74,7 @@ import { makePasscode, publicVia } from './passcode.mjs';
 import { createTunnel, killStale, MIN_CODE } from './tunnel.mjs';
 import { createPeers, fence, checkName } from './peers.mjs';
 import { bundleOf, pullBranch } from './branches.mjs';
-import { createMachines, callerAddr, parseWhois, hubRoute, forwardedSquiggle, hostOnly, MIRROR_KEEP, EVENT_MAX } from './machines.mjs';
+import { createMachines, callerAddr, parseWhois, hubRoute, forwardedSquiggle, hostOnly, HUB_TAG, MIRROR_KEEP, EVENT_MAX } from './machines.mjs';
 import { callerChain, browserCaller } from './caller.mjs';
 import * as codexHook from './codex/guard.mjs';
 import { withHook as claudeFence } from './claude/guard.mjs';
@@ -2089,7 +2089,7 @@ const server = http.createServer(async (req, res) => {
     }
     // A joined Mac takes wakes, messages and asks from itself or its hub only.
     if (hostOnly(req.method, url.pathname) && machines.hub()) {
-      const g = await machines.fromHub(callerAddr(req)); if (g.error) return json(res, { error: g.error }, 403);
+      const g = await machines.fromHub(callerAddr(req), req.headers[HUB_TAG]); if (g.error) return json(res, { error: g.error }, 403);
       if (g.hub) req.fromHub = true;
     }
     if (!(url.pathname === '/' || p[0] === 'ui') && !req.machine && !req.fromHub && !pass.ok(req)) return json(res, { error: 'locked' }, 401);
