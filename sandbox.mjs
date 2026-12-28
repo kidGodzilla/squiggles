@@ -123,6 +123,8 @@ export const real = (p, realpath = fs.realpathSync) => {
   }
 };
 const sbq = (s) => `"${s.replace(/[\\"]/g, '\\$&')}"`;
+// #"..." takes backslashes as written, so only a quote can't go in (refuse rather than mangle).
+const rx = (list) => list.map((r) => { if (r.includes('"')) throw new Error(`Can't lock git files under a path with a quote: ${r}`); return `(regex #"${r}")`; }).join(' ');
 // A path table (fsTable) as a Seatbelt profile. Paths are resolved; rules go from least to most specific, so the
 // later, more specific one wins, as in a Codex profile. Two entries that resolve to the same path keep the stricter
 // (deny, then read, then write). A writable entry that is itself a link (cwd aside) is dropped: a turn could have
@@ -132,7 +134,8 @@ const STRICT = { write: 0, read: 1, deny: 2 };
 const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
 // With `only`, every write is refused first (but /dev), and the table's writable entries carve back in.
 // `regex` paths can't be written either (Seatbelt regexes, for git files that may appear mid-turn).
-export function seatbelt(table, keep = [], cwd = '', only = false, regex = []) {
+// `unlink` regexes can't be renamed or removed; `allow` paths (literal) stay writable despite `regex`.
+export function seatbelt(table, keep = [], cwd = '', only = false, regex = [], { unlink = [], allow = [] } = {}) {
   const t = new Map();
   for (const [p, v] of Object.entries(table)) {
     if (v === 'write' && p !== cwd && isLink(p)) continue;
@@ -147,8 +150,8 @@ export function seatbelt(table, keep = [], cwd = '', only = false, regex = []) {
   for (const p of [...all, ...keep.map((k) => real(k))]) for (let d = p; !up.has(d); d = path.dirname(d)) { up.add(d); if (d === path.dirname(d)) break; }
   const rule = { write: 'allow file-write*', read: 'deny file-write*', deny: 'deny file-read* file-write*' };
   return '(version 1)(allow default)' + (only ? '(deny file-write* (subpath "/"))(allow file-write* (subpath "/dev"))' : '') + all.map((p) => `(${rule[t.get(p)]} (subpath ${sbq(p)}))`).join('')
-    // #"..." takes backslashes as written, so only a quote can't go in (refuse rather than mangle).
-    + (regex.length ? `(deny file-write* ${regex.map((r) => { if (r.includes('"')) throw new Error(`Can't lock git files under a path with a quote: ${r}`); return `(regex #"${r}")`; }).join(' ')})` : '')
+    + (regex.length ? `(deny file-write* ${rx(regex)})` : '') + (allow.length ? `(allow file-write* ${allow.map((p) => `(literal ${sbq(p)})`).join(' ')})` : '')
+    + (unlink.length ? `(deny file-write-unlink ${rx(unlink)})` : '')
     + (up.size ? `(deny file-write-unlink ${[...up].sort().map((d) => `(literal ${sbq(d)})`).join(' ')})` : '');
 }
 // Temp folders: /tmp and, for a per-user one under /var/folders, its parent (T and the C cache folder). Any other
@@ -212,7 +215,9 @@ export const gitRegex = (git = []) => git.flatMap((g) => [`^${reEsc(real(g))}/wo
 // (no git init or clone there), and the run-code and pointer files of one already there can't be written; nor can
 // a submodule's, at any depth under `<git>/modules`, and its folder (and each folder above it there) can't be made,
 // renamed or removed, or a copy with its own config could be swapped in. Branches and tags (`refs/`, `logs/`) may
-// be named anything in the repo's own git folder; in a submodule's they fail closed. Case-blind, as the disk is.
+// be named anything in the repo's own git folder; in a submodule's they fail closed. Nor can a HEAD be made outside
+// a `.git` folder, or a planted bare repo in a subfolder would run its config when git is used there; inside one,
+// see headIn. Case-blind, as the disk is.
 const ci = (s) => s.replace(/[a-z]/gi, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`);
 const cc = (c) => (/[a-z]/i.test(c) ? c.toLowerCase() + c.toUpperCase() : c);
 // A path segment that is none of `words` (no lookahead in Seatbelt's regex): a word's prefix then another letter,
@@ -222,10 +227,12 @@ const notSeg = (words) => {
   for (const w of words) for (let i = 1; i < w.length; i++) pre.add(w.slice(0, i));
   for (const p of pre) {
     const next = [...new Set(words.filter((w) => w.startsWith(p) && w.length > p.length).map((w) => w[p.length]))];
-    alt.add(`${ci(p)}[^/${next.map(cc).join('')}][^/]*`);
-    if (p && !words.includes(p)) alt.add(ci(p));
+    // Seatbelt ignores a bare dot in a negated class, so a dot is excluded as the range `.-/`.
+    const not = next.map(cc).join('');
+    alt.add(`${ci(reEsc(p))}${not.includes('.') ? `[^.-/${not.replace('.', '')}]` : `[^/${not}]`}[^/]*`);
+    if (p && !words.includes(p)) alt.add(ci(reEsc(p)));
   }
-  for (const w of words) alt.add(`${ci(w)}[^/]+`);
+  for (const w of words) alt.add(`${ci(reEsc(w))}[^/]+`);
   return `(${[...alt].join('|')})`;
 };
 // Folders under a git folder; only a first refs/ or logs/ (branch and tag names) is skipped, anything deeper fails closed.
@@ -240,10 +247,26 @@ const subGits = (dir, out = [], depth = 0) => {
   }
   return out;
 };
+// In a git folder HEAD may sit only where git keeps one: <git>/HEAD, logs/HEAD, worktrees/<n>/HEAD and its logs/HEAD,
+// and a submodule's own two (`headKeep`). Elsewhere (refs/<x>/, objects/, a submodule's refs) a folder holding HEAD
+// could be built and renamed out of the git folder as a bare repo; the folders holding an allowed HEAD can't be.
+const H = ci('HEAD'), LOGS = ci('logs'), WT = ci('worktrees');
+const headIn = (G) => [`^${G}/${notSeg(['logs', 'worktrees'])}/(.+/)?${H}$`, `^${G}/${LOGS}/[^/]+/(.+/)?${H}$`,
+  `^${G}/${WT}/(${H}|[^/]+/${notSeg(['logs'])}/(.+/)?${H}|[^/]+/${LOGS}/[^/]+/(.+/)?${H})$`];
+const nested = (w) => `${reEsc(real(w))}/(.+/)?${ci('\\.git')}`;
 export const nestRegex = (writable = [], git = []) => [
-  ...writable.flatMap((w) => [`^${reEsc(real(w))}/(.+/)?${ci('\\.git')}$`, `^${reEsc(real(w))}/(.+/)?${ci('\\.git')}/${UNDER}${RUNS}`]),
+  ...writable.flatMap((w) => [`^${nested(w)}$`, `^${nested(w)}/${UNDER}${RUNS}`,
+    `^${reEsc(real(w))}/(${notSeg(['.git'])}/)*${H}$`, ...headIn(nested(w)), `^${nested(w)}/${WT}(/[^/]+)?$`]),
   ...git.flatMap((g) => { const m = `${reEsc(real(g))}/${ci('modules')}`;
-    return [`^${m}/(.+/)?${RUNS}`, `^${m}(/[^/]+)?$`, `^${m}/(.+/)?${ci('modules')}(/[^/]+)?$`, ...subGits(path.join(real(g), 'modules')).map((p) => `^${reEsc(p)}$`)]; })];
+    return [`^${m}/(.+/)?${RUNS}`, `^${m}(/[^/]+)?$`, `^${m}/(.+/)?${ci('modules')}(/[^/]+)?$`, ...subGits(path.join(real(g), 'modules')).map((p) => `^${reEsc(p)}$`),
+      ...headIn(reEsc(real(g)))]; })];
+// The logs folders that hold an allowed HEAD can't be renamed or removed (`unlink`), and a submodule's HEAD and
+// logs/HEAD, refused above with the rest of modules/, are let back in by name (`allow`).
+export const headKeep = (writable = [], git = []) => {
+  const subs = git.flatMap((g) => subGits(path.join(real(g), 'modules'))).filter((p) => fs.existsSync(path.join(p, 'HEAD')));
+  return { unlink: [...[...writable.map(nested), ...git.map((g) => reEsc(real(g)))].flatMap((G) => [`^${G}/${LOGS}$`, `^${G}/${WT}/[^/]+/${LOGS}$`]),
+    ...subs.map((p) => `^${reEsc(p)}/${LOGS}$`)], allow: subs.flatMap((p) => [path.join(p, 'HEAD'), path.join(p, 'logs', 'HEAD')]) };
+};
 // Git also takes a folder holding HEAD, objects and refs as a repo, so in cwd and each folder above it up to the repo
 // (or /) no HEAD can be made: the server's next git call there would run that folder's config.
 export const headRegex = (cwd) => {
@@ -284,5 +307,6 @@ export function sandboxed(bin, args, data, { extra = [], own = [], locked = [], 
   for (const p of [...tmp, ...gits, ...state]) table[p] ??= 'write';
   const writable = Object.keys(table).filter((p) => table[p] === 'write' && !gits.includes(p));
   for (const p of [...readonly, ...gitLocks(path.resolve(cwd), git)]) if (table[p] !== 'deny') table[p] = 'read';
-  return [exec, ['-p', seatbelt(table, mine.map((p) => path.dirname(p)), path.resolve(cwd), true, [...gitRegex(gits), ...nestRegex(writable, gits), ...headRegex(cwd)]), full, ...args]];
+  const keep = headKeep(writable, gits); keep.allow = keep.allow.filter((p) => mode(p) === 'write');
+  return [exec, ['-p', seatbelt(table, mine.map((p) => path.dirname(p)), path.resolve(cwd), true, [...gitRegex(gits), ...nestRegex(writable, gits), ...headRegex(cwd)], keep), full, ...args]];
 }
