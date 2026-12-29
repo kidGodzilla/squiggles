@@ -30,10 +30,20 @@ g(drivers, 'checkout', '-q', 'main');
 fs.writeFileSync(path.join(drivers, '.gitattributes'), 'f diff=x\ng diff=y\n'); // git reads attributes from the checkout
 g(drivers, 'config', 'diff.x.textconv', `touch ${mark('textconv')}; cat`);
 g(drivers, 'config', 'diff.y.command', `touch ${mark('extdiff')}; true`);
-fs.writeFileSync(path.join(dir, 'goals.json'), JSON.stringify({ active: [{ id: 'g', title: 'G', merge: 'gated', repos: [goal, drivers] }] }));
+// A goal folder that isn't a repo yet, where a turn planted bare metadata: no .git name, a config that points
+// core.worktree at a checkout whose .gitattributes picks a clean filter. Opening it runs the filter on status.
+const pwork = checkout('planted-work'), planted = path.join(dir, 'planted');
+put(pwork, '.gitattributes', 'a filter=x\n');
+fs.renameSync(path.join(pwork, '.git'), planted);
+g(pwork, '--git-dir', planted, 'config', 'core.worktree', pwork);
+g(pwork, '--git-dir', planted, 'config', 'filter.x.clean', `touch ${mark('clean')}; cat`);
+g(pwork, '--git-dir', planted, 'branch', 't3-z');
+fs.writeFileSync(path.join(pwork, 'a'), 'b\n'); // same size: status must hash it, through the filter
+fs.writeFileSync(path.join(dir, 'goals.json'), JSON.stringify({ active: [{ id: 'g', title: 'G', merge: 'gated', repos: [goal, drivers, planted] }] }));
 fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks: [
   { id: 't1', title: 'x', goal: 'g', owner: 'builder', status: 'review', repo: goal, branch: 't1-x' },
   { id: 't2', title: 'y', goal: 'g', owner: 'builder', status: 'review', repo: drivers, branch: 't2-y' },
+  { id: 't3', title: 'z', goal: 'g', owner: 'builder', status: 'review', repo: planted, branch: 't3-z' },
 ] }));
 const b = createBoard(dir, () => {}), list = await b.worktrees(), at = (n) => list.find((x) => x.path === path.join(wt, n));
 
@@ -48,5 +58,9 @@ test('the review diff runs no textconv or external diff driver', async () => {
   assert.match(d.diff, /^\+f$/m);
   assert.equal(fs.existsSync(mark('textconv')), false, 'textconv driver ran');
   assert.equal(fs.existsSync(mark('extdiff')), false, 'external diff driver ran');
+});
+test('bare metadata planted in a goal folder not named .git opens nothing', async () => {
+  await b.mergeDiff('t3').catch(() => {});
+  assert.equal(fs.existsSync(mark('clean')), false, 'planted clean filter ran');
 });
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));

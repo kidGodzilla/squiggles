@@ -72,9 +72,10 @@ function githubOfNow(repo) {
   return m ? `https://github.com/${m[1]}/${m[2]}` : '';
 }
 // Where git runs: -C for a checkout; --git-dir for a goal repo that is itself bare, which safe.bareRepository=explicit
-// refuses to find from -C. Only a goal's own repo: a bare repo planted in a worktree stays refused.
+// refuses to find from -C. Only a goal's own repo, and only one named *.git: a bare repo planted in a worktree, or in a
+// goal folder that isn't a repo yet (core.worktree and drivers in its config), stays refused.
 let goalRepos = () => [];
-const isBare = (p) => !fs.existsSync(path.join(p, '.git')) && fs.existsSync(path.join(p, 'HEAD')) && fs.existsSync(path.join(p, 'objects'));
+const isBare = (p) => /\.git$/i.test(realRepo(p)) && !fs.existsSync(path.join(p, '.git')) && fs.existsSync(path.join(p, 'HEAD')) && fs.existsSync(path.join(p, 'objects'));
 const at = (repo) => { const p = expand(repo); return isBare(p) && goalRepos().includes(realRepo(p)) ? [`--git-dir=${realRepo(p)}`] : ['-C', p]; };
 const git = (repo, args, opts = {}) => execFileSync('git', [...NO_BARE, ...at(repo), ...args], { stdio: 'pipe', encoding: 'utf8', maxBuffer: 32 << 20, env: { ...process.env, GIT_EDITOR: 'true', GIT_TERMINAL_PROMPT: '0' }, ...opts }).trim();
 // Async git for the merge listing: sync git per review branch froze the server for 17 s.
