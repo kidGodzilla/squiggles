@@ -387,7 +387,7 @@ test("a jailed turn commits but can't write git config, hooks or pointers; a rea
     assert.equal(run(plain, 'git fetch -q up && git remote set-head up -a'), 'ok');
     assert.equal(fs.existsSync(path.join(plain, '.git/refs/remotes/up/HEAD')), true);
     // Unless it held objects or a commondir at launch.
-    for (const [n, f] of [['ob', 'objects'], ['cd', 'commondir'], ['lg', 'Objects']]) {
+    for (const [n, f] of [['ob', 'objects'], ['cd', 'commondir'], ['lg', 'Objects'], ['sf', 'object\u017f']]) {
       const d = path.join(plain, '.git', n === 'lg' ? 'logs/refs/remotes' : 'refs/remotes', n); fs.mkdirSync(d, { recursive: true });
       if (f === 'commondir') fs.writeFileSync(path.join(d, f), '..'); else fs.mkdirSync(path.join(d, f));
       assert.equal(run(plain, `mkdir -p .git/refs/remotes/${n} && echo x > .git/refs/remotes/${n}/HEAD`), 'refused', n);
@@ -399,7 +399,7 @@ test("a jailed turn commits but can't write git config, hooks or pointers; a rea
       assert.equal(run(plain, `mkdir -p m${n}/objects m${n}/refs && echo x > m${n}/config && mv m${n} .git/${to}/${n} ; echo x > .git/${to}/${n}/HEAD`), 'refused', n);
       assert.equal(fs.existsSync(path.join(plain, '.git', to, n, 'HEAD')), false, n);
     }
-    for (const n of ['ob', 'cd', 'lg', 'z', 'y', 'rs', 'ls']) for (const f of ['refs/remotes', 'logs/refs/remotes']) fs.rmSync(path.join(plain, '.git', f, n), { recursive: true, force: true });
+    for (const n of ['ob', 'cd', 'lg', 'sf', 'z', 'y', 'rs', 'ls']) for (const f of ['refs/remotes', 'logs/refs/remotes']) fs.rmSync(path.join(plain, '.git', f, n), { recursive: true, force: true });
     fs.rmSync(path.join(plain, '.git/logs/refs/remotes/up'), { recursive: true }); fs.rmSync(path.join(plain, '.git/refs/remotes/up/HEAD'));
     // With the reflog folder gone at launch, fetch still works; set-head can't write the reflog that turn, so it fails.
     git(up, 'commit', '-q', '--allow-empty', '-m', 'u2');

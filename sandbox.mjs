@@ -271,10 +271,12 @@ export const nestRegex = (writable = [], git = []) => [
 // logs/HEAD, refused above with the rest of modules/, are let back in by name (`allow`), as is the HEAD and its reflog of each
 // remote, each side (refs, logs) only if its own folder was there at launch, neither holding objects or commondir (fetch updates
 // it; a side moved in later gets none).
-const NOREPO_NAME = /^(objects|commondir)$/i;
+// Clean is asked of the disk (lstat), not by name: a case-blind disk also opens e.g. 'object' + long s as objects. Any error
+// but ENOENT counts as not clean.
+const absent = (p) => { try { fs.lstatSync(p); return false; } catch (e) { return e.code === 'ENOENT'; } };
 const remotesAt = (g) => {
   const dirs = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return []; } };
-  const clean = (d) => { try { return !fs.readdirSync(d).some((n) => NOREPO_NAME.test(n)); } catch { return true; } };
+  const clean = (d) => ['objects', 'commondir'].every((n) => absent(path.join(d, n)));
   const ref = path.join(g, 'refs', 'remotes'), log = path.join(g, 'logs', 'refs', 'remotes');
   const ok = new Set([...dirs(ref), ...dirs(log)].filter((n) => clean(path.join(ref, n)) && clean(path.join(log, n))));
   return [[ref, dirs(ref)], [log, dirs(log)]].flatMap(([d, ns]) => ns.filter((n) => ok.has(n)).map((n) => path.join(d, n, 'HEAD')));
