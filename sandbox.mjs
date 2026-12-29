@@ -248,11 +248,17 @@ const subGits = (dir, out = [], depth = 0) => {
   return out;
 };
 // In a git folder HEAD may sit only where git keeps one: <git>/HEAD, logs/HEAD, worktrees/<n>/HEAD and its logs/HEAD,
-// and a submodule's own two (`headKeep`). Elsewhere (refs/<x>/, objects/, a submodule's refs) a folder holding HEAD
-// could be built and renamed out of the git folder as a bare repo; the folders holding an allowed HEAD can't be.
-const H = ci('HEAD'), LOGS = ci('logs'), WT = ci('worktrees');
-const headIn = (G) => [`^${G}/${notSeg(['logs', 'worktrees'])}/(.+/)?${H}$`, `^${G}/${LOGS}/[^/]+/(.+/)?${H}$`,
-  `^${G}/${WT}/(${H}|[^/]+/${notSeg(['logs'])}/(.+/)?${H}|[^/]+/${LOGS}/[^/]+/(.+/)?${H})$`];
+// and a submodule's own two, and a remote's refs/remotes/<r>/HEAD and its reflog for a remote already there at launch (`headKeep`).
+// Elsewhere (refs/, objects/, a submodule's refs, a remote added mid-turn) a folder holding HEAD could be built, or built
+// elsewhere and moved in, as a bare repo; the folders holding an allowed HEAD (logs, a remote's) can't be renamed.
+const H = ci('HEAD'), LOGS = ci('logs'), WT = ci('worktrees'), REFS = ci('refs');
+const headIn = (G) => [`^${G}/${notSeg(['logs', 'worktrees', 'refs'])}/(.+/)?${H}$`, `^${G}/${REFS}/(.+/)?${H}$`,
+  `^${G}/${LOGS}/${notSeg(['refs'])}/(.+/)?${H}$`, `^${G}/${LOGS}/${REFS}/(.+/)?${H}$`,
+  `^${G}/${WT}/(${H}|[^/]+/${notSeg(['logs'])}/(.+/)?${H}|[^/]+/${LOGS}/[^/]+/(.+/)?${H})$`,
+  // Nor can a folder holding an allowed HEAD get objects or a commondir, or it is a repo in place, run through a link to it.
+  ...[LOGS, `${WT}/[^/]+`, `${WT}/[^/]+/${LOGS}`, `${REFS}/${ci('remotes')}/[^/]+`, `${LOGS}/${REFS}/${ci('remotes')}/[^/]+`]
+    .map((f) => `^${G}/${f}/${NOREPO}`)];
+const NOREPO = `(${ci('objects')}|${ci('commondir')})(/|$)`;
 const nested = (w) => `${reEsc(real(w))}/(.+/)?${ci('\\.git')}`;
 export const nestRegex = (writable = [], git = []) => [
   ...writable.flatMap((w) => [`^${nested(w)}$`, `^${nested(w)}/${UNDER}${RUNS}`,
@@ -260,12 +266,26 @@ export const nestRegex = (writable = [], git = []) => [
   ...git.flatMap((g) => { const m = `${reEsc(real(g))}/${ci('modules')}`;
     return [`^${m}/(.+/)?${RUNS}`, `^${m}(/[^/]+)?$`, `^${m}/(.+/)?${ci('modules')}(/[^/]+)?$`, ...subGits(path.join(real(g), 'modules')).map((p) => `^${reEsc(p)}$`),
       ...headIn(reEsc(real(g)))]; })];
-// The logs folders that hold an allowed HEAD can't be renamed or removed (`unlink`), and a submodule's HEAD and
-// logs/HEAD, refused above with the rest of modules/, are let back in by name (`allow`).
+// The folders that hold an allowed HEAD, and each between it and the git folder, can't be renamed or removed
+// (`unlink`: a rename checks only its source, so moving refs/remotes would carry a remote's HEAD out); a submodule's HEAD and
+// logs/HEAD, refused above with the rest of modules/, are let back in by name (`allow`), as is the HEAD and its reflog of each
+// remote, each side (refs, logs) only if its own folder was there at launch, neither holding objects or commondir (fetch updates
+// it; a side moved in later gets none).
+// Clean is asked of the disk (lstat), not by name: a case-blind disk also opens e.g. 'object' + long s as objects. Any error
+// but ENOENT counts as not clean.
+const absent = (p) => { try { fs.lstatSync(p); return false; } catch (e) { return e.code === 'ENOENT'; } };
+const remotesAt = (g) => {
+  const dirs = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return []; } };
+  const clean = (d) => ['objects', 'commondir'].every((n) => absent(path.join(d, n)));
+  const ref = path.join(g, 'refs', 'remotes'), log = path.join(g, 'logs', 'refs', 'remotes');
+  const ok = new Set([...dirs(ref), ...dirs(log)].filter((n) => clean(path.join(ref, n)) && clean(path.join(log, n))));
+  return [[ref, dirs(ref)], [log, dirs(log)]].flatMap(([d, ns]) => ns.filter((n) => ok.has(n)).map((n) => path.join(d, n, 'HEAD')));
+};
 export const headKeep = (writable = [], git = []) => {
   const subs = git.flatMap((g) => subGits(path.join(real(g), 'modules'))).filter((p) => fs.existsSync(path.join(p, 'HEAD')));
-  return { unlink: [...[...writable.map(nested), ...git.map((g) => reEsc(real(g)))].flatMap((G) => [`^${G}/${LOGS}$`, `^${G}/${WT}/[^/]+/${LOGS}$`]),
-    ...subs.map((p) => `^${reEsc(p)}/${LOGS}$`)], allow: subs.flatMap((p) => [path.join(p, 'HEAD'), path.join(p, 'logs', 'HEAD')]) };
+  return { unlink: [...[...writable.map(nested), ...git.map((g) => reEsc(real(g)))].flatMap((G) => [`^${G}/${LOGS}$`, `^${G}/${WT}/[^/]+/${LOGS}$`,
+    `^${G}/${REFS}(/${ci('remotes')}(/[^/]+)?)?$`, `^${G}/${LOGS}/${REFS}(/${ci('remotes')}(/[^/]+)?)?$`]),
+    ...subs.map((p) => `^${reEsc(p)}/${LOGS}$`)], allow: [...subs.flatMap((p) => [path.join(p, 'HEAD'), path.join(p, 'logs', 'HEAD')]), ...git.flatMap((g) => remotesAt(real(g)))] };
 };
 // Git also takes a folder holding HEAD, objects and refs as a repo, so in cwd and each folder above it up to the repo
 // (or /) no HEAD can be made: the server's next git call there would run that folder's config.

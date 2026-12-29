@@ -376,6 +376,53 @@ test("a jailed turn commits but can't write git config, hooks or pointers; a rea
     const tm = path.join(t, 'T'), tw = path.join(tm, 'x'); fs.mkdirSync(tw, { recursive: true });
     for (const c of ['mkdir ../.git', 'git init -q ..', 'echo "gitdir: /tmp/x" > ../.git', 'echo x > ../HEAD']) assert.equal(run(tw, c, { tmp: [tm] }), 'refused', c);
     assert.equal(fs.existsSync(path.join(tm, '.git')), false); assert.equal(run(tw, 'echo x > ../f', { tmp: [tm] }), 'ok');
+    // A remote added mid-turn fetches, but gets no HEAD: a folder built elsewhere and moved in as one can't be given one.
+    const up = repo(path.join(home, 'up')); git(up, 'commit', '-q', '--allow-empty', '-m', 'u');
+    git(plain, 'remote', 'add', 'up', up);
+    assert.equal(run(plain, 'git fetch -q up 2>/dev/null; git rev-parse -q --verify refs/remotes/up/main >/dev/null && echo x > .git/refs/remotes/up/HEAD'), 'refused');
+    assert.equal(fs.existsSync(path.join(plain, '.git/refs/remotes/up/HEAD')), false);
+    for (const c of ['mkdir -p .git/refs/remotes/z && echo x > .git/refs/remotes/z/HEAD',
+      'mkdir -p .git/logs/refs/remotes/y && echo x > .git/logs/refs/remotes/y/HEAD']) assert.equal(run(plain, c), 'refused', c);
+    // A remote there at launch: fetch and set-head write its HEAD and reflog; its folders still can't be renamed out.
+    assert.equal(run(plain, 'git fetch -q up && git remote set-head up -a'), 'ok');
+    assert.equal(fs.existsSync(path.join(plain, '.git/refs/remotes/up/HEAD')), true);
+    // Unless it held objects or a commondir at launch.
+    for (const [n, f] of [['ob', 'objects'], ['cd', 'commondir'], ['lg', 'Objects'], ['sf', 'object\u017f']]) {
+      const d = path.join(plain, '.git', n === 'lg' ? 'logs/refs/remotes' : 'refs/remotes', n); fs.mkdirSync(d, { recursive: true });
+      if (f === 'commondir') fs.writeFileSync(path.join(d, f), '..'); else fs.mkdirSync(path.join(d, f));
+      assert.equal(run(plain, `mkdir -p .git/refs/remotes/${n} && echo x > .git/refs/remotes/${n}/HEAD`), 'refused', n);
+    }
+    // Each side on its own: a launch remote with only its refs folder (or only its reflog folder) can't get a built repo
+    // moved in as the missing side and a HEAD written there.
+    fs.mkdirSync(path.join(plain, '.git/refs/remotes/rs'), { recursive: true }); fs.mkdirSync(path.join(plain, '.git/logs/refs/remotes/ls'), { recursive: true });
+    for (const [n, to] of [['rs', 'logs/refs/remotes'], ['ls', 'refs/remotes']]) {
+      assert.equal(run(plain, `mkdir -p m${n}/objects m${n}/refs && echo x > m${n}/config && mv m${n} .git/${to}/${n} ; echo x > .git/${to}/${n}/HEAD`), 'refused', n);
+      assert.equal(fs.existsSync(path.join(plain, '.git', to, n, 'HEAD')), false, n);
+    }
+    for (const n of ['ob', 'cd', 'lg', 'sf', 'z', 'y', 'rs', 'ls']) for (const f of ['refs/remotes', 'logs/refs/remotes']) fs.rmSync(path.join(plain, '.git', f, n), { recursive: true, force: true });
+    fs.rmSync(path.join(plain, '.git/logs/refs/remotes/up'), { recursive: true }); fs.rmSync(path.join(plain, '.git/refs/remotes/up/HEAD'));
+    // With the reflog folder gone at launch, fetch still works; set-head can't write the reflog that turn, so it fails.
+    git(up, 'commit', '-q', '--allow-empty', '-m', 'u2');
+    assert.equal(run(plain, 'git fetch -q up 2>/dev/null && test "$(git rev-parse refs/remotes/up/main)" = "$(git -C ' + up + ' rev-parse HEAD)" && ! git remote set-head up -a 2>/dev/null'), 'ok');
+    assert.equal(fs.existsSync(path.join(plain, '.git/refs/remotes/up/HEAD')), false);
+    for (const c of ['mkdir -p .git/refs/remotes/up/objects .git/refs/remotes/up/refs && mv .git/refs/remotes/up p9', 'mv .git/logs/refs/remotes/up p10',
+      'echo x > .git/refs/remotes/up/x/HEAD', 'echo x > .git/refs/heads/HEAD']) assert.equal(run(plain, c), 'refused', c);
+    assert.equal(fs.existsSync(path.join(plain, 'p9')), false);
+    // Nor any folder between the git folder and that HEAD, or the move carries it out.
+    for (const d of ['refs/remotes', 'refs', 'logs/refs/remotes', 'logs/refs']) assert.equal(run(plain, `mv .git/${d} ./mv-out`), 'refused', d);
+    assert.equal(fs.existsSync(path.join(plain, 'mv-out')), false);
+    // Nor can a folder holding an allowed HEAD be made a repo in place: no objects or commondir in it.
+    for (const f of ['logs', 'refs/remotes/up', 'logs/refs/remotes/up', 'LOGS/refs/Remotes/up']) for (const c of [`mkdir .git/${f}/objects`, `echo .. > .git/${f}/commondir`, `mkdir .git/${f}/Objects`])
+      assert.equal(run(plain, c), 'refused', `${f}: ${c}`);
+    for (const c of [`mkdir ${g}/worktrees/wt/logs/objects`, `echo x > ${g}/worktrees/wt/logs/commondir`, `mkdir ${g}/worktrees/wt/objects`]) assert.equal(run(wt, c), 'refused', c);
+    // Fetch still works, a remote's branch log included.
+    assert.equal(run(plain, 'git fetch -q up'), 'ok');
+    // End to end: git used through a link to such a folder never reads a config planted there.
+    for (const [i, f] of ['logs', 'refs/remotes/up', 'logs/refs/remotes/up'].entries()) {
+      run(plain, `mkdir -p .git/${f}/objects .git/${f}/refs/heads; printf '[core]\\n\\tfsmonitor = planted\\n' > .git/${f}/config; ln -s .git/${f} link${i}`);
+      let got = ''; try { got = execFileSync('git', ['config', 'core.fsmonitor'], { cwd: path.join(plain, `link${i}`), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
+      assert.notEqual(got, 'planted', f);
+    }
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });
 
