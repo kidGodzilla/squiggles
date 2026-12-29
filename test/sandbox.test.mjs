@@ -376,11 +376,23 @@ test("a jailed turn commits but can't write git config, hooks or pointers; a rea
     const tm = path.join(t, 'T'), tw = path.join(tm, 'x'); fs.mkdirSync(tw, { recursive: true });
     for (const c of ['mkdir ../.git', 'git init -q ..', 'echo "gitdir: /tmp/x" > ../.git', 'echo x > ../HEAD']) assert.equal(run(tw, c, { tmp: [tm] }), 'refused', c);
     assert.equal(fs.existsSync(path.join(tm, '.git')), false); assert.equal(run(tw, 'echo x > ../f', { tmp: [tm] }), 'ok');
-    // Fetch and set-head write a remote's HEAD and its reflog; that remote's folders still can't be renamed out.
+    // A remote added mid-turn fetches, but gets no HEAD: a folder built elsewhere and moved in as one can't be given one.
     const up = repo(path.join(home, 'up')); git(up, 'commit', '-q', '--allow-empty', '-m', 'u');
     git(plain, 'remote', 'add', 'up', up);
+    assert.equal(run(plain, 'git fetch -q up 2>/dev/null; git rev-parse -q --verify refs/remotes/up/main >/dev/null && echo x > .git/refs/remotes/up/HEAD'), 'refused');
+    assert.equal(fs.existsSync(path.join(plain, '.git/refs/remotes/up/HEAD')), false);
+    for (const c of ['mkdir -p .git/refs/remotes/z && echo x > .git/refs/remotes/z/HEAD',
+      'mkdir -p .git/logs/refs/remotes/y && echo x > .git/logs/refs/remotes/y/HEAD']) assert.equal(run(plain, c), 'refused', c);
+    // A remote there at launch: fetch and set-head write its HEAD and reflog; its folders still can't be renamed out.
     assert.equal(run(plain, 'git fetch -q up && git remote set-head up -a'), 'ok');
     assert.equal(fs.existsSync(path.join(plain, '.git/refs/remotes/up/HEAD')), true);
+    // Unless it held objects or a commondir at launch.
+    for (const [n, f] of [['ob', 'objects'], ['cd', 'commondir'], ['lg', 'Objects']]) {
+      const d = path.join(plain, '.git', n === 'lg' ? 'logs/refs/remotes' : 'refs/remotes', n); fs.mkdirSync(d, { recursive: true });
+      if (f === 'commondir') fs.writeFileSync(path.join(d, f), '..'); else fs.mkdirSync(path.join(d, f));
+      assert.equal(run(plain, `mkdir -p .git/refs/remotes/${n} && echo x > .git/refs/remotes/${n}/HEAD`), 'refused', n);
+    }
+    for (const n of ['ob', 'cd', 'lg', 'z', 'y']) for (const f of ['refs/remotes', 'logs/refs/remotes']) fs.rmSync(path.join(plain, '.git', f, n), { recursive: true, force: true });
     for (const c of ['mkdir -p .git/refs/remotes/up/objects .git/refs/remotes/up/refs && mv .git/refs/remotes/up p9', 'mv .git/logs/refs/remotes/up p10',
       'echo x > .git/refs/remotes/up/x/HEAD', 'echo x > .git/refs/heads/HEAD']) assert.equal(run(plain, c), 'refused', c);
     assert.equal(fs.existsSync(path.join(plain, 'p9')), false);

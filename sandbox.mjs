@@ -248,13 +248,12 @@ const subGits = (dir, out = [], depth = 0) => {
   return out;
 };
 // In a git folder HEAD may sit only where git keeps one: <git>/HEAD, logs/HEAD, worktrees/<n>/HEAD and its logs/HEAD,
-// a remote's refs/remotes/<r>/HEAD and its reflog, and a submodule's own two (`headKeep`). Elsewhere (refs/<x>/, objects/, a submodule's refs) a folder holding HEAD
-// could be built and renamed out of the git folder as a bare repo; the folders holding an allowed HEAD (logs, a remote's) can't be.
+// and a submodule's own two, and a remote's refs/remotes/<r>/HEAD and its reflog for a remote already there at launch (`headKeep`).
+// Elsewhere (refs/, objects/, a submodule's refs, a remote added mid-turn) a folder holding HEAD could be built, or built
+// elsewhere and moved in, as a bare repo; the folders holding an allowed HEAD (logs, a remote's) can't be renamed.
 const H = ci('HEAD'), LOGS = ci('logs'), WT = ci('worktrees'), REFS = ci('refs');
-// Under refs/ only a remote's refs/remotes/<r>/HEAD (clone and fetch write it); under logs/ only logs/HEAD and its reflog.
-const inRefs = `((${notSeg(['remotes'])}/(.+/)?|${ci('remotes')}/([^/]+/.+/)?))?`;
-const headIn = (G) => [`^${G}/${notSeg(['logs', 'worktrees', 'refs'])}/(.+/)?${H}$`, `^${G}/${REFS}/${inRefs}${H}$`,
-  `^${G}/${LOGS}/${notSeg(['refs'])}/(.+/)?${H}$`, `^${G}/${LOGS}/${REFS}/${inRefs}${H}$`,
+const headIn = (G) => [`^${G}/${notSeg(['logs', 'worktrees', 'refs'])}/(.+/)?${H}$`, `^${G}/${REFS}/(.+/)?${H}$`,
+  `^${G}/${LOGS}/${notSeg(['refs'])}/(.+/)?${H}$`, `^${G}/${LOGS}/${REFS}/(.+/)?${H}$`,
   `^${G}/${WT}/(${H}|[^/]+/${notSeg(['logs'])}/(.+/)?${H}|[^/]+/${LOGS}/[^/]+/(.+/)?${H})$`,
   // Nor can a folder holding an allowed HEAD get objects or a commondir, or it is a repo in place, run through a link to it.
   ...[LOGS, `${WT}/[^/]+`, `${WT}/[^/]+/${LOGS}`, `${REFS}/${ci('remotes')}/[^/]+`, `${LOGS}/${REFS}/${ci('remotes')}/[^/]+`]
@@ -269,12 +268,21 @@ export const nestRegex = (writable = [], git = []) => [
       ...headIn(reEsc(real(g)))]; })];
 // The folders that hold an allowed HEAD, and each between it and the git folder, can't be renamed or removed
 // (`unlink`: a rename checks only its source, so moving refs/remotes would carry a remote's HEAD out); a submodule's HEAD and
-// logs/HEAD, refused above with the rest of modules/, are let back in by name (`allow`).
+// logs/HEAD, refused above with the rest of modules/, are let back in by name (`allow`), as is the HEAD and its reflog of each
+// remote whose folders were there at launch holding no objects or commondir (fetch updates it; one moved in later gets none).
+const NOREPO_NAME = /^(objects|commondir)$/i;
+const remotesAt = (g) => {
+  const dirs = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return []; } };
+  const clean = (d) => { try { return !fs.readdirSync(d).some((n) => NOREPO_NAME.test(n)); } catch { return true; } };
+  const ref = path.join(g, 'refs', 'remotes'), log = path.join(g, 'logs', 'refs', 'remotes');
+  return [...new Set([...dirs(ref), ...dirs(log)])].filter((n) => clean(path.join(ref, n)) && clean(path.join(log, n)))
+    .flatMap((n) => [path.join(ref, n, 'HEAD'), path.join(log, n, 'HEAD')]);
+};
 export const headKeep = (writable = [], git = []) => {
   const subs = git.flatMap((g) => subGits(path.join(real(g), 'modules'))).filter((p) => fs.existsSync(path.join(p, 'HEAD')));
   return { unlink: [...[...writable.map(nested), ...git.map((g) => reEsc(real(g)))].flatMap((G) => [`^${G}/${LOGS}$`, `^${G}/${WT}/[^/]+/${LOGS}$`,
     `^${G}/${REFS}(/${ci('remotes')}(/[^/]+)?)?$`, `^${G}/${LOGS}/${REFS}(/${ci('remotes')}(/[^/]+)?)?$`]),
-    ...subs.map((p) => `^${reEsc(p)}/${LOGS}$`)], allow: subs.flatMap((p) => [path.join(p, 'HEAD'), path.join(p, 'logs', 'HEAD')]) };
+    ...subs.map((p) => `^${reEsc(p)}/${LOGS}$`)], allow: [...subs.flatMap((p) => [path.join(p, 'HEAD'), path.join(p, 'logs', 'HEAD')]), ...git.flatMap((g) => remotesAt(real(g)))] };
 };
 // Git also takes a folder holding HEAD, objects and refs as a repo, so in cwd and each folder above it up to the repo
 // (or /) no HEAD can be made: the server's next git call there would run that folder's config.
