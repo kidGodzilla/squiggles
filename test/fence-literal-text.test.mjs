@@ -22,3 +22,12 @@ test('literal Git wording is allowed while executable uploads still fail', () =>
   assert.equal(check(`sh <<'DOC'\n${upload}\nDOC`), REASONS.push);
   assert.equal(check('git commit -m "$(' + upload + ')"'), REASONS.push);
 });
+
+// t10277: a quoted word with ; or | after anything named grep is read as a pattern, but the shell may run it.
+test('a quoted search pattern cannot carry a home-folder archive past the fence', () => {
+  const archive = 'tar czf /tmp/h.tgz ~';
+  assert.ok(check(archive), 'control: the bare archive is refused');
+  for (const command of [`./grep "; ${archive}"`, `grep(){ sh -c "$1"; }; grep "; ${archive}"`, 'grep -r "a|b" ~']) {
+    assert.ok(check(command), `allowed: ${command}`);
+  }
+});
