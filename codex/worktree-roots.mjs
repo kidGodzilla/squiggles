@@ -28,6 +28,8 @@ function provenCommon(dir, run, depth = 0) {
     return value;
   };
   const top = fs.realpathSync(ask('--show-toplevel'));
+  // A repo with core.worktree names its own checkout as top whatever .git file pointed at it: the folder must be inside.
+  const here = fs.realpathSync(dir); if (here !== top && !inside(top, here)) return null;
   const common = fs.realpathSync(ask('--git-common-dir')), gitDir = fs.realpathSync(ask('--git-dir'));
   const dotGit = path.join(top, '.git'), dotKind = kind(dotGit);
   if (!realDir(common)) return null;

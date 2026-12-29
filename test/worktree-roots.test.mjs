@@ -128,6 +128,14 @@ test('a planted .git file, commondir folder, link or sub/.git grants Codex no ot
   cases.fakeAdmin = path.join(cases.fakeAdmin, 'sub');
   for (const [name, cwd] of Object.entries(cases)) assert.deepEqual(leaks(cwd), [], name);
 
+  // A repo that sets core.worktree reports its own checkout as top for any .git file pointing at it.
+  const other = p('other'), otherGit = p('other', '.git');
+  g(root, 'init', '-q', other);
+  g(other, 'config', 'core.worktree', other);
+  const viaWorktree = plant('gitfile-core-worktree', (d) => fs.writeFileSync(path.join(d, '.git'), `gitdir: ${otherGit}\n`));
+  assert.deepEqual(worktreeRoots(viaWorktree, wt), [], 'coreWorktree');
+  assert.deepEqual(worktreeRoots(other, wt), [otherGit]);
+
   // The real repo, its real linked worktree and a real submodule still get their own git folders.
   assert.deepEqual(worktreeRoots(target, wt), [targetGit, p('wt', 'real'), realAdmin]);
   assert.deepEqual(worktreeRoots(p('wt', 'real'), wt)[0], targetGit);
