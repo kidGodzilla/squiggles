@@ -98,7 +98,7 @@ export function bashEnd(useId, data = dataDir(), done = () => {}) {
           fs.appendFile(wrotePath(b.id, data), rows.map((r) => JSON.stringify(r)).join('\n') + '\n', () => done(rows)));
       };
       if (!tracked.length) return finish('');
-      execFile('git', [...SAFE, '-C', top, 'diff', 'HEAD', '-U0', '--no-color', '--no-ext-diff', '--', ...tracked], { maxBuffer: 64 << 20 }, (e3, d) => finish(e3 ? '' : d));
+      execFile('git', [...SAFE, '-C', top, 'diff', 'HEAD', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--', ...tracked], { maxBuffer: 64 << 20 }, (e3, d) => finish(e3 ? '' : d));
     });
   });
 }
@@ -147,7 +147,7 @@ export function snapshot(id, cwd, data = dataDir(), done = () => {}) {
     if (e) { fs.rm(file, { force: true }, () => done()); return; }
     top = top.trim();
     pruneWrites(id, data);
-    execFile('git', [...SAFE, '-C', top, 'diff', 'HEAD', '-U0', '--no-color', '--no-ext-diff'], { maxBuffer: 64 << 20 }, (e2, diff) => {
+    execFile('git', [...SAFE, '-C', top, 'diff', 'HEAD', '-U0', '--no-color', '--no-ext-diff', '--no-textconv'], { maxBuffer: 64 << 20 }, (e2, diff) => {
       if (e2) { fs.rm(file, { force: true }, () => done()); return; }
       fs.mkdirSync(dirty(data), { recursive: true });
       fs.writeFile(file, JSON.stringify({ repo: top, at: Date.now(), diff }), () => done());
@@ -207,7 +207,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   }
   let snap = null; try { snap = JSON.parse(fs.readFileSync(snapPath(id), 'utf8')); } catch {}
   if (snap?.repo === top && !process.env.AGENTS_MINE) {
-    const staged = git('diff', '--cached', '-U0', '--no-color', '--no-ext-diff');
+    const staged = git('diff', '--cached', '-U0', '--no-color', '--no-ext-diff', '--no-textconv');
     const peer = peerWrites(id, staged, top, snap.at);
     if (peer.length) msgs.push(`staged lines another squiggle wrote during this turn:\n${peer.map((h) => `  ${h.file}: ${h.n} line${h.n > 1 ? 's' : ''} by ${h.peers.join(', ')}`).join('\n')}\n${fix}`);
     const hits = foreign(staged, snap.diff);
