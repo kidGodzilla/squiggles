@@ -269,14 +269,15 @@ export const nestRegex = (writable = [], git = []) => [
 // The folders that hold an allowed HEAD, and each between it and the git folder, can't be renamed or removed
 // (`unlink`: a rename checks only its source, so moving refs/remotes would carry a remote's HEAD out); a submodule's HEAD and
 // logs/HEAD, refused above with the rest of modules/, are let back in by name (`allow`), as is the HEAD and its reflog of each
-// remote whose folders were there at launch holding no objects or commondir (fetch updates it; one moved in later gets none).
+// remote, each side (refs, logs) only if its own folder was there at launch, neither holding objects or commondir (fetch updates
+// it; a side moved in later gets none).
 const NOREPO_NAME = /^(objects|commondir)$/i;
 const remotesAt = (g) => {
   const dirs = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return []; } };
   const clean = (d) => { try { return !fs.readdirSync(d).some((n) => NOREPO_NAME.test(n)); } catch { return true; } };
   const ref = path.join(g, 'refs', 'remotes'), log = path.join(g, 'logs', 'refs', 'remotes');
-  return [...new Set([...dirs(ref), ...dirs(log)])].filter((n) => clean(path.join(ref, n)) && clean(path.join(log, n)))
-    .flatMap((n) => [path.join(ref, n, 'HEAD'), path.join(log, n, 'HEAD')]);
+  const ok = new Set([...dirs(ref), ...dirs(log)].filter((n) => clean(path.join(ref, n)) && clean(path.join(log, n))));
+  return [[ref, dirs(ref)], [log, dirs(log)]].flatMap(([d, ns]) => ns.filter((n) => ok.has(n)).map((n) => path.join(d, n, 'HEAD')));
 };
 export const headKeep = (writable = [], git = []) => {
   const subs = git.flatMap((g) => subGits(path.join(real(g), 'modules'))).filter((p) => fs.existsSync(path.join(p, 'HEAD')));

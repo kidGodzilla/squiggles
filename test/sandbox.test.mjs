@@ -392,7 +392,19 @@ test("a jailed turn commits but can't write git config, hooks or pointers; a rea
       if (f === 'commondir') fs.writeFileSync(path.join(d, f), '..'); else fs.mkdirSync(path.join(d, f));
       assert.equal(run(plain, `mkdir -p .git/refs/remotes/${n} && echo x > .git/refs/remotes/${n}/HEAD`), 'refused', n);
     }
-    for (const n of ['ob', 'cd', 'lg', 'z', 'y']) for (const f of ['refs/remotes', 'logs/refs/remotes']) fs.rmSync(path.join(plain, '.git', f, n), { recursive: true, force: true });
+    // Each side on its own: a launch remote with only its refs folder (or only its reflog folder) can't get a built repo
+    // moved in as the missing side and a HEAD written there.
+    fs.mkdirSync(path.join(plain, '.git/refs/remotes/rs'), { recursive: true }); fs.mkdirSync(path.join(plain, '.git/logs/refs/remotes/ls'), { recursive: true });
+    for (const [n, to] of [['rs', 'logs/refs/remotes'], ['ls', 'refs/remotes']]) {
+      assert.equal(run(plain, `mkdir -p m${n}/objects m${n}/refs && echo x > m${n}/config && mv m${n} .git/${to}/${n} ; echo x > .git/${to}/${n}/HEAD`), 'refused', n);
+      assert.equal(fs.existsSync(path.join(plain, '.git', to, n, 'HEAD')), false, n);
+    }
+    for (const n of ['ob', 'cd', 'lg', 'z', 'y', 'rs', 'ls']) for (const f of ['refs/remotes', 'logs/refs/remotes']) fs.rmSync(path.join(plain, '.git', f, n), { recursive: true, force: true });
+    fs.rmSync(path.join(plain, '.git/logs/refs/remotes/up'), { recursive: true }); fs.rmSync(path.join(plain, '.git/refs/remotes/up/HEAD'));
+    // With the reflog folder gone at launch, fetch still works; set-head can't write the reflog that turn, so it fails.
+    git(up, 'commit', '-q', '--allow-empty', '-m', 'u2');
+    assert.equal(run(plain, 'git fetch -q up 2>/dev/null && test "$(git rev-parse refs/remotes/up/main)" = "$(git -C ' + up + ' rev-parse HEAD)" && ! git remote set-head up -a 2>/dev/null'), 'ok');
+    assert.equal(fs.existsSync(path.join(plain, '.git/refs/remotes/up/HEAD')), false);
     for (const c of ['mkdir -p .git/refs/remotes/up/objects .git/refs/remotes/up/refs && mv .git/refs/remotes/up p9', 'mv .git/logs/refs/remotes/up p10',
       'echo x > .git/refs/remotes/up/x/HEAD', 'echo x > .git/refs/heads/HEAD']) assert.equal(run(plain, c), 'refused', c);
     assert.equal(fs.existsSync(path.join(plain, 'p9')), false);
