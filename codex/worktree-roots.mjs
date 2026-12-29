@@ -13,6 +13,42 @@ function inside(root, child) {
     !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
+const kind = (p) => { try { const s = fs.lstatSync(p); return s.isSymbolicLink() ? 'link' : s.isDirectory() ? 'dir' : s.isFile() ? 'file' : 'other'; } catch (e) { return e.code === 'ENOENT' ? 'none' : 'error'; } };
+// A real folder, reached by its own name (no link on the way), that isn't itself a worktree's admin folder.
+const realDir = (p) => kind(p) === 'dir' && fs.realpathSync(p) === p && kind(path.join(p, 'commondir')) === 'none';
+
+// The common dir git reports for dir, only when the repo side proves the checkout belongs to it: a .git folder
+// in the checkout, a linked worktree whose admin folder lives in the common dir and points back, or a submodule
+// whose git folder lives in a proven superproject's modules. A .git file, link or commondir a turn planted in a
+// folder it can write names whatever it likes, so it proves nothing.
+function provenCommon(dir, run, depth = 0) {
+  const ask = (option) => {
+    const value = run(dir, 'rev-parse', '--path-format=absolute', option).trimEnd();
+    if (!path.isAbsolute(value)) throw new Error('Git did not return an absolute directory');
+    return value;
+  };
+  const top = fs.realpathSync(ask('--show-toplevel'));
+  const common = fs.realpathSync(ask('--git-common-dir')), gitDir = fs.realpathSync(ask('--git-dir'));
+  const dotGit = path.join(top, '.git'), dotKind = kind(dotGit);
+  if (!realDir(common)) return null;
+  if (gitDir === common && dotKind === 'dir') return common === dotGit ? common : null;
+  if (dotKind !== 'file') return null;
+  if (gitDir !== common) {
+    const worktrees = path.join(common, 'worktrees');
+    if (kind(worktrees) !== 'dir' || fs.realpathSync(worktrees) !== worktrees) return null;
+    if (path.dirname(gitDir) !== worktrees || kind(gitDir) !== 'dir') return null;
+    const back = fs.readFileSync(path.join(gitDir, 'gitdir'), 'utf8').trim();
+    return fs.realpathSync(path.resolve(gitDir, back)) === fs.realpathSync(dotGit) ? common : null;
+  }
+  if (depth > 8) return null;
+  const sup = run(dir, 'rev-parse', '--show-superproject-working-tree').trimEnd();
+  if (!sup || !path.isAbsolute(sup)) return null;
+  const supCommon = provenCommon(sup, run, depth + 1);
+  if (!supCommon) return null;
+  const modules = path.join(supCommon, 'modules');
+  return kind(modules) === 'dir' && fs.realpathSync(modules) === modules && inside(modules, common) ? common : null;
+}
+
 export function worktreeRoots(cwd, worktreeHome, { run = git } = {}) {
   const gitDir = (dir, option) => {
     const value = run(dir, 'rev-parse', '--path-format=absolute', option).trimEnd();
@@ -20,7 +56,8 @@ export function worktreeRoots(cwd, worktreeHome, { run = git } = {}) {
     return fs.realpathSync(value);
   };
   let common;
-  try { common = gitDir(cwd, '--git-common-dir'); } catch { return []; }
+  try { common = provenCommon(cwd, run); } catch { return []; }
+  if (!common) return [];
   const roots = new Set([common]);
   let listing, base, metadata;
   try {
