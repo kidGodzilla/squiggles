@@ -73,3 +73,16 @@ test('unchanged cwd and model reuse Codex only while the root set matches', asyn
   assert.equal(freshServer(s, serverSig(s, base)), null);
   assert.equal(stops, 2);
 });
+
+test('a bare repo planted in the working folder grants Codex no folder it names', (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'worktree-roots-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cwd = path.join(root, 'cwd'), target = path.join(root, 'other-repo.git');
+  for (const dir of ['objects', 'refs']) {
+    fs.mkdirSync(path.join(cwd, dir), { recursive: true });
+    fs.mkdirSync(path.join(target, dir), { recursive: true });
+  }
+  fs.writeFileSync(path.join(cwd, 'HEAD'), 'ref: refs/heads/main\n');
+  fs.writeFileSync(path.join(cwd, 'commondir'), target + '\n');
+  assert.deepEqual(worktreeRoots(cwd, path.join(root, 'wt')), []);
+});

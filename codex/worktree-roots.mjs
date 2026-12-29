@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { NO_BARE } from '../gitsafe.mjs';
 
-const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], {
+const git = (cwd, ...args) => execFileSync('git', [...NO_BARE, '-C', cwd, ...args], {
   encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000,
 });
 
