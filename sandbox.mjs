@@ -255,7 +255,11 @@ const H = ci('HEAD'), LOGS = ci('logs'), WT = ci('worktrees'), REFS = ci('refs')
 const inRefs = `((${notSeg(['remotes'])}/(.+/)?|${ci('remotes')}/([^/]+/.+/)?))?`;
 const headIn = (G) => [`^${G}/${notSeg(['logs', 'worktrees', 'refs'])}/(.+/)?${H}$`, `^${G}/${REFS}/${inRefs}${H}$`,
   `^${G}/${LOGS}/${notSeg(['refs'])}/(.+/)?${H}$`, `^${G}/${LOGS}/${REFS}/${inRefs}${H}$`,
-  `^${G}/${WT}/(${H}|[^/]+/${notSeg(['logs'])}/(.+/)?${H}|[^/]+/${LOGS}/[^/]+/(.+/)?${H})$`];
+  `^${G}/${WT}/(${H}|[^/]+/${notSeg(['logs'])}/(.+/)?${H}|[^/]+/${LOGS}/[^/]+/(.+/)?${H})$`,
+  // Nor can a folder holding an allowed HEAD get objects or a commondir, or it is a repo in place, run through a link to it.
+  ...[LOGS, `${WT}/[^/]+`, `${WT}/[^/]+/${LOGS}`, `${REFS}/${ci('remotes')}/[^/]+`, `${LOGS}/${REFS}/${ci('remotes')}/[^/]+`]
+    .map((f) => `^${G}/${f}/${NOREPO}`)];
+const NOREPO = `(${ci('objects')}|${ci('commondir')})(/|$)`;
 const nested = (w) => `${reEsc(real(w))}/(.+/)?${ci('\\.git')}`;
 export const nestRegex = (writable = [], git = []) => [
   ...writable.flatMap((w) => [`^${nested(w)}$`, `^${nested(w)}/${UNDER}${RUNS}`,

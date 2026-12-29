@@ -387,6 +387,18 @@ test("a jailed turn commits but can't write git config, hooks or pointers; a rea
     // Nor any folder between the git folder and that HEAD, or the move carries it out.
     for (const d of ['refs/remotes', 'refs', 'logs/refs/remotes', 'logs/refs']) assert.equal(run(plain, `mv .git/${d} ./mv-out`), 'refused', d);
     assert.equal(fs.existsSync(path.join(plain, 'mv-out')), false);
+    // Nor can a folder holding an allowed HEAD be made a repo in place: no objects or commondir in it.
+    for (const f of ['logs', 'refs/remotes/up', 'logs/refs/remotes/up', 'LOGS/refs/Remotes/up']) for (const c of [`mkdir .git/${f}/objects`, `echo .. > .git/${f}/commondir`, `mkdir .git/${f}/Objects`])
+      assert.equal(run(plain, c), 'refused', `${f}: ${c}`);
+    for (const c of [`mkdir ${g}/worktrees/wt/logs/objects`, `echo x > ${g}/worktrees/wt/logs/commondir`, `mkdir ${g}/worktrees/wt/objects`]) assert.equal(run(wt, c), 'refused', c);
+    // Fetch still works, a remote's branch log included.
+    assert.equal(run(plain, 'git fetch -q up'), 'ok');
+    // End to end: git used through a link to such a folder never reads a config planted there.
+    for (const [i, f] of ['logs', 'refs/remotes/up', 'logs/refs/remotes/up'].entries()) {
+      run(plain, `mkdir -p .git/${f}/objects .git/${f}/refs/heads; printf '[core]\\n\\tfsmonitor = planted\\n' > .git/${f}/config; ln -s .git/${f} link${i}`);
+      let got = ''; try { got = execFileSync('git', ['config', 'core.fsmonitor'], { cwd: path.join(plain, `link${i}`), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
+      assert.notEqual(got, 'planted', f);
+    }
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });
 
