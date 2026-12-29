@@ -376,6 +376,14 @@ test("a jailed turn commits but can't write git config, hooks or pointers; a rea
     const tm = path.join(t, 'T'), tw = path.join(tm, 'x'); fs.mkdirSync(tw, { recursive: true });
     for (const c of ['mkdir ../.git', 'git init -q ..', 'echo "gitdir: /tmp/x" > ../.git', 'echo x > ../HEAD']) assert.equal(run(tw, c, { tmp: [tm] }), 'refused', c);
     assert.equal(fs.existsSync(path.join(tm, '.git')), false); assert.equal(run(tw, 'echo x > ../f', { tmp: [tm] }), 'ok');
+    // Fetch and set-head write a remote's HEAD and its reflog; that remote's folders still can't be renamed out.
+    const up = repo(path.join(home, 'up')); git(up, 'commit', '-q', '--allow-empty', '-m', 'u');
+    git(plain, 'remote', 'add', 'up', up);
+    assert.equal(run(plain, 'git fetch -q up && git remote set-head up -a'), 'ok');
+    assert.equal(fs.existsSync(path.join(plain, '.git/refs/remotes/up/HEAD')), true);
+    for (const c of ['mkdir -p .git/refs/remotes/up/objects .git/refs/remotes/up/refs && mv .git/refs/remotes/up p9', 'mv .git/logs/refs/remotes/up p10',
+      'echo x > .git/refs/remotes/up/x/HEAD', 'echo x > .git/refs/heads/HEAD']) assert.equal(run(plain, c), 'refused', c);
+    assert.equal(fs.existsSync(path.join(plain, 'p9')), false);
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });
 

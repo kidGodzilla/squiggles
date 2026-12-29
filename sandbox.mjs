@@ -248,10 +248,13 @@ const subGits = (dir, out = [], depth = 0) => {
   return out;
 };
 // In a git folder HEAD may sit only where git keeps one: <git>/HEAD, logs/HEAD, worktrees/<n>/HEAD and its logs/HEAD,
-// and a submodule's own two (`headKeep`). Elsewhere (refs/<x>/, objects/, a submodule's refs) a folder holding HEAD
-// could be built and renamed out of the git folder as a bare repo; the folders holding an allowed HEAD can't be.
-const H = ci('HEAD'), LOGS = ci('logs'), WT = ci('worktrees');
-const headIn = (G) => [`^${G}/${notSeg(['logs', 'worktrees'])}/(.+/)?${H}$`, `^${G}/${LOGS}/[^/]+/(.+/)?${H}$`,
+// a remote's refs/remotes/<r>/HEAD and its reflog, and a submodule's own two (`headKeep`). Elsewhere (refs/<x>/, objects/, a submodule's refs) a folder holding HEAD
+// could be built and renamed out of the git folder as a bare repo; the folders holding an allowed HEAD (logs, a remote's) can't be.
+const H = ci('HEAD'), LOGS = ci('logs'), WT = ci('worktrees'), REFS = ci('refs'), REM = `${ci('remotes')}/[^/]+`;
+// Under refs/ only a remote's refs/remotes/<r>/HEAD (clone and fetch write it); under logs/ only logs/HEAD and its reflog.
+const inRefs = `((${notSeg(['remotes'])}/(.+/)?|${ci('remotes')}/([^/]+/.+/)?))?`;
+const headIn = (G) => [`^${G}/${notSeg(['logs', 'worktrees', 'refs'])}/(.+/)?${H}$`, `^${G}/${REFS}/${inRefs}${H}$`,
+  `^${G}/${LOGS}/${notSeg(['refs'])}/(.+/)?${H}$`, `^${G}/${LOGS}/${REFS}/${inRefs}${H}$`,
   `^${G}/${WT}/(${H}|[^/]+/${notSeg(['logs'])}/(.+/)?${H}|[^/]+/${LOGS}/[^/]+/(.+/)?${H})$`];
 const nested = (w) => `${reEsc(real(w))}/(.+/)?${ci('\\.git')}`;
 export const nestRegex = (writable = [], git = []) => [
@@ -264,7 +267,8 @@ export const nestRegex = (writable = [], git = []) => [
 // logs/HEAD, refused above with the rest of modules/, are let back in by name (`allow`).
 export const headKeep = (writable = [], git = []) => {
   const subs = git.flatMap((g) => subGits(path.join(real(g), 'modules'))).filter((p) => fs.existsSync(path.join(p, 'HEAD')));
-  return { unlink: [...[...writable.map(nested), ...git.map((g) => reEsc(real(g)))].flatMap((G) => [`^${G}/${LOGS}$`, `^${G}/${WT}/[^/]+/${LOGS}$`]),
+  return { unlink: [...[...writable.map(nested), ...git.map((g) => reEsc(real(g)))].flatMap((G) => [`^${G}/${LOGS}$`, `^${G}/${WT}/[^/]+/${LOGS}$`,
+    `^${G}/${REFS}/${REM}$`, `^${G}/${LOGS}/${REFS}/${REM}$`]),
     ...subs.map((p) => `^${reEsc(p)}/${LOGS}$`)], allow: subs.flatMap((p) => [path.join(p, 'HEAD'), path.join(p, 'logs', 'HEAD')]) };
 };
 // Git also takes a folder holding HEAD, objects and refs as a repo, so in cwd and each folder above it up to the repo
