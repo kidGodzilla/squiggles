@@ -5,6 +5,7 @@ import os from 'node:os';
 import { execFile, execFileSync as cpSync } from 'node:child_process';
 import { timedSync } from './slow.mjs';
 import { refSha, symRef, branchNames, remotesOf, badRefName } from './gitrefs.mjs';
+import { NO_BARE } from './gitsafe.mjs';
 const execFileSync = timedSync(cpSync);
 import { promisify } from 'node:util';
 import { hisStep, lineGap, toRewrite, lineRule, triedGap, withLead } from './needs.mjs';
@@ -27,7 +28,7 @@ export const realRepo = (p) => { try { return fs.realpathSync(expand(p)); } catc
 const tipOf = (repo, branch) => {
   if (badBranch(branch)) return '';
   try { return refSha(expand(repo), `refs/heads/${branch}`); } catch {}
-  try { return execFileSync('git', ['-C', expand(repo), 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { stdio: 'pipe' }).toString().trim(); } catch { return ''; }
+  try { return execFileSync('git', [...NO_BARE, '-C', expand(repo), 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { stdio: 'pipe' }).toString().trim(); } catch { return ''; }
 };
 // A branch named after its task (t12-x, me/t12) is that task's alone, so every goal's repos are searched for it.
 const ownBranch = (task) => !!task.branch && new RegExp(`(^|/)${task.id}(-|$)`).test(task.branch);
@@ -70,10 +71,10 @@ function githubOfNow(repo) {
   const m = u.match(/^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/(?:[^@/]+@)?github\.com\/)([^/]+)\/(.+?)(?:\.git)?\/?$/);
   return m ? `https://github.com/${m[1]}/${m[2]}` : '';
 }
-const git = (repo, args, opts = {}) => execFileSync('git', ['-C', expand(repo), ...args], { stdio: 'pipe', encoding: 'utf8', maxBuffer: 32 << 20, env: { ...process.env, GIT_EDITOR: 'true', GIT_TERMINAL_PROMPT: '0' }, ...opts }).trim();
+const git = (repo, args, opts = {}) => execFileSync('git', [...NO_BARE, '-C', expand(repo), ...args], { stdio: 'pipe', encoding: 'utf8', maxBuffer: 32 << 20, env: { ...process.env, GIT_EDITOR: 'true', GIT_TERMINAL_PROMPT: '0' }, ...opts }).trim();
 // Async git for the merge listing: sync git per review branch froze the server for 17 s.
 const pexec = promisify(execFile);
-const gitA = async (repo, args) => (await pexec('git', ['-C', expand(repo), ...args], { encoding: 'utf8', maxBuffer: 32 << 20, env: { ...process.env, GIT_EDITOR: 'true', GIT_TERMINAL_PROMPT: '0' } })).stdout.trim();
+const gitA = async (repo, args) => (await pexec('git', [...NO_BARE, '-C', expand(repo), ...args], { encoding: 'utf8', maxBuffer: 32 << 20, env: { ...process.env, GIT_EDITOR: 'true', GIT_TERMINAL_PROMPT: '0' } })).stdout.trim();
 const okA = (p) => p.then(() => true, () => false);
 // Files that would conflict merging branch into base, [] if clean. merge-tree exits 1 on conflicts, file names after the tree id.
 const conflictsA = (repo, base, branch) => gitA(repo, ['merge-tree', '--write-tree', '--name-only', base, branch]).then(() => [],
@@ -131,7 +132,7 @@ const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 export const WT = process.env.AGENTS_WT || path.join(os.homedir(), 'wt');
 const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
 // Uncommitted changes in a worktree, not counting an untracked node_modules symlink (the usual way to share installs).
-const dirtyOfA = async (p) => (await gitA(p, ['status', '--porcelain'])).split('\n').filter(Boolean).filter((l) => !(/^\?\? node_modules\/?$/.test(l) && isLink(path.join(p, 'node_modules'))));
+export const dirtyOfA = async (p) => (await gitA(p, ['status', '--porcelain'])).split('\n').filter(Boolean).filter((l) => !(/^\?\? node_modules\/?$/.test(l) && isLink(path.join(p, 'node_modules'))));
 // Extra worktrees of a repo (not its main checkout): { path, branch, head, locked }.
 const worktreesOfA = async (repo) => { try { return parseWorktrees(await gitA(repo, ['worktree', 'list', '--porcelain'])); } catch { return []; } };
 const parseWorktrees = (list) => {

@@ -6,9 +6,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { badBranch } from './board.mjs';
+import { NO_BARE } from './gitsafe.mjs';
 
 const run = (args, input) => new Promise((ok, no) => {
-  const p = execFile('git', args, { maxBuffer: 256 * 1024 * 1024, encoding: 'buffer' }, (e, out, err) => e ? no(Object.assign(e, { stderr: String(err || '') })) : ok(out));
+  const p = execFile('git', [...NO_BARE, ...args], { maxBuffer: 256 * 1024 * 1024, encoding: 'buffer' }, (e, out, err) => e ? no(Object.assign(e, { stderr: String(err || '') })) : ok(out));
   if (input !== undefined) p.stdin.end(input);
 });
 const text = async (args, input) => String(await run(args, input)).trim();
