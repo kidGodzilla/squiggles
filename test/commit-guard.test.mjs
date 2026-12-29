@@ -145,3 +145,31 @@ test('installHook: sets core.hooksPath on a plain repo, leaves a repo with hooks
   assert.equal(await run(notRepo), false);
   for (const d of [plain, own, other, notRepo]) fs.rmSync(d, { recursive: true, force: true });
 });
+
+test("the server's git calls run nothing a turn planted: no bare repo in the cwd, no fsmonitor, no hooks", async () => {
+  const m = await import('../commit-guard.mjs');
+  const t = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cgsafe-'))), home = path.join(t, 'home'), mark = path.join(t, 'ran');
+  const cmd = path.join(t, 'planted.sh'); fs.writeFileSync(cmd, `#!/bin/sh\necho x >> ${mark}\nexit 1\n`, { mode: 0o755 });
+  const g = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: 'ignore' });
+  // A folder holding HEAD, objects, refs and config: git would take it as a repo whose worktree is the folder itself.
+  const bare = path.join(t, 'bare'); g('init', '-q', '--bare', bare);
+  for (const [k, v] of [['core.bare', 'false'], ['core.worktree', '.'], ['core.fsmonitor', cmd]]) g('--git-dir', bare, 'config', k, v);
+  // A real repo with fsmonitor and a hook set: the guard's own git calls skip both.
+  const repo = path.join(t, 'repo'); g('init', '-q', repo); fs.writeFileSync(path.join(repo, 'f.txt'), 'first line of the file\n');
+  g('-C', repo, 'add', '.'); g('-C', repo, 'commit', '-q', '-m', 'i');
+  g('-C', repo, 'config', 'core.fsmonitor', cmd); fs.copyFileSync(cmd, path.join(repo, '.git', 'hooks', 'post-index-change'));
+  const pause = () => new Promise((ok) => setTimeout(ok, 60));
+  try {
+    let n = 0;
+    for (const d of [bare, repo]) {
+      await new Promise((ok) => m.snapshot('a', d, home, ok));
+      const u = `u${n++}`; m.bashStart('a', { name: 'Bash', id: u, input: {} }, d); await pause();
+      fs.appendFileSync(path.join(d, 'f.txt'), 'a line the turn wrote here\n'); await pause();
+      const rows = await new Promise((ok) => m.bashEnd(u, home, ok));
+      if (d === repo) assert.equal(rows?.[0]?.lines?.[0], 'a line the turn wrote here');
+      // The planted folder isn't a repo to the guard; the real one has a hook of its own.
+      assert.equal(await new Promise((ok) => m.installHook(d, '/x/hooks', ok)), false, d);
+    }
+    assert.equal(fs.existsSync(mark), false, 'a planted command ran');
+  } finally { fs.rmSync(t, { recursive: true, force: true }); }
+});

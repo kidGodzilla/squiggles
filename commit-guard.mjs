@@ -14,6 +14,11 @@ const dirty = (data) => path.join(data, 'runs', 'dirty');
 export const snapPath = (id, data = dataDir()) => path.join(dirty(data), `${id}.json`);
 export const wrotePath = (id, data = dataDir()) => path.join(dirty(data), `${id}.wrote.jsonl`);
 const DAY = 864e5;
+// A turn can write its cwd, and git runs what a repo's config names (fsmonitor, hooks) and takes a folder holding HEAD,
+// objects, refs and config as a bare repo. So the server's git calls here, run outside the jail, find only a real
+// .git and skip hooks and fsmonitor.
+const NOBARE = ['-c', 'safe.bareRepository=explicit'];
+const SAFE = [...NOBARE, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
 const keep = (l) => l.trim().length >= 12; // short lines (braces, blanks) say nothing about who wrote them
 
 // Added lines per file from a `git diff -U0` patch.
@@ -65,9 +70,9 @@ export function bashEnd(useId, data = dataDir(), done = () => {}) {
   const clash = [...bashOpen.values(), ...bashDone].some((o) => o.id !== b.id && o.cwd === b.cwd && o.at <= end && (o.end ?? end) >= b.at);
   bashDone.push(b);
   if (clash) return done(null);
-  execFile('git', ['-C', b.cwd, 'rev-parse', '--show-toplevel'], (e, top) => {
+  execFile('git', [...SAFE, '-C', b.cwd, 'rev-parse', '--show-toplevel'], (e, top) => {
     if (e) return done(null); top = top.trim();
-    execFile('git', ['-C', top, 'status', '--porcelain', '-z', '--untracked-files=all'], { maxBuffer: 16 << 20 }, (e2, st) => {
+    execFile('git', [...SAFE, '-C', top, 'status', '--porcelain', '-z', '--untracked-files=all'], { maxBuffer: 16 << 20 }, (e2, st) => {
       if (e2) return done(null);
       const tracked = [], fresh = [];
       for (const r of st.split('\0')) {
@@ -93,7 +98,7 @@ export function bashEnd(useId, data = dataDir(), done = () => {}) {
           fs.appendFile(wrotePath(b.id, data), rows.map((r) => JSON.stringify(r)).join('\n') + '\n', () => done(rows)));
       };
       if (!tracked.length) return finish('');
-      execFile('git', ['-C', top, 'diff', 'HEAD', '-U0', '--no-color', '--no-ext-diff', '--', ...tracked], { maxBuffer: 64 << 20 }, (e3, d) => finish(e3 ? '' : d));
+      execFile('git', [...SAFE, '-C', top, 'diff', 'HEAD', '-U0', '--no-color', '--no-ext-diff', '--', ...tracked], { maxBuffer: 64 << 20 }, (e3, d) => finish(e3 ? '' : d));
     });
   });
 }
@@ -137,12 +142,12 @@ export function peerWrites(id, staged, top, since, data = dataDir()) {
 
 // Turn start: record what was already uncommitted in the squiggle's repo. Async: never blocks the server.
 export function snapshot(id, cwd, data = dataDir(), done = () => {}) {
-  execFile('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], (e, top) => {
+  execFile('git', [...SAFE, '-C', cwd, 'rev-parse', '--show-toplevel'], (e, top) => {
     const file = snapPath(id, data);
     if (e) { fs.rm(file, { force: true }, () => done()); return; }
     top = top.trim();
     pruneWrites(id, data);
-    execFile('git', ['-C', top, 'diff', 'HEAD', '-U0', '--no-color', '--no-ext-diff'], { maxBuffer: 64 << 20 }, (e2, diff) => {
+    execFile('git', [...SAFE, '-C', top, 'diff', 'HEAD', '-U0', '--no-color', '--no-ext-diff'], { maxBuffer: 64 << 20 }, (e2, diff) => {
       if (e2) { fs.rm(file, { force: true }, () => done()); return; }
       fs.mkdirSync(dirty(data), { recursive: true });
       fs.writeFile(file, JSON.stringify({ repo: top, at: Date.now(), diff }), () => done());
@@ -161,13 +166,13 @@ function pruneWrites(id, data) {
 
 // Point a repo's hooks at ours, unless it has hooks of its own: another core.hooksPath, or a live hook in .git/hooks.
 export function installHook(repo, hooks = path.join(ROOT, 'bin', 'hooks'), done = () => {}) {
-  execFile('git', ['-C', repo, 'config', '--get', 'core.hooksPath'], (_, cur) => {
+  execFile('git', [...NOBARE, '-C', repo, 'config', '--get', 'core.hooksPath'], (_, cur) => {
     if (String(cur || '').trim()) return done(false);
-    execFile('git', ['-C', repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'], (e, gd) => {
+    execFile('git', [...NOBARE, '-C', repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'], (e, gd) => {
       if (e) return done(false);
       let own = []; try { own = fs.readdirSync(path.join(gd.trim(), 'hooks')).filter((f) => !f.endsWith('.sample')); } catch {}
       if (own.length) return done(false);
-      execFile('git', ['-C', repo, 'config', 'core.hooksPath', hooks], (e2) => done(!e2));
+      execFile('git', [...NOBARE, '-C', repo, 'config', 'core.hooksPath', hooks], (e2) => done(!e2));
     });
   });
 }
