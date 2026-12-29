@@ -28,7 +28,7 @@ export const realRepo = (p) => { try { return fs.realpathSync(expand(p)); } catc
 const tipOf = (repo, branch) => {
   if (badBranch(branch)) return '';
   try { return refSha(expand(repo), `refs/heads/${branch}`); } catch {}
-  try { return execFileSync('git', [...NO_BARE, '-C', expand(repo), 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { stdio: 'pipe' }).toString().trim(); } catch { return ''; }
+  try { return execFileSync('git', [...NO_BARE, ...at(repo), 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { stdio: 'pipe' }).toString().trim(); } catch { return ''; }
 };
 // A branch named after its task (t12-x, me/t12) is that task's alone, so every goal's repos are searched for it.
 const ownBranch = (task) => !!task.branch && new RegExp(`(^|/)${task.id}(-|$)`).test(task.branch);
@@ -71,10 +71,15 @@ function githubOfNow(repo) {
   const m = u.match(/^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/(?:[^@/]+@)?github\.com\/)([^/]+)\/(.+?)(?:\.git)?\/?$/);
   return m ? `https://github.com/${m[1]}/${m[2]}` : '';
 }
-const git = (repo, args, opts = {}) => execFileSync('git', [...NO_BARE, '-C', expand(repo), ...args], { stdio: 'pipe', encoding: 'utf8', maxBuffer: 32 << 20, env: { ...process.env, GIT_EDITOR: 'true', GIT_TERMINAL_PROMPT: '0' }, ...opts }).trim();
+// Where git runs: -C for a checkout; --git-dir for a goal repo that is itself bare, which safe.bareRepository=explicit
+// refuses to find from -C. Only a goal's own repo: a bare repo planted in a worktree stays refused.
+let goalRepos = () => [];
+const isBare = (p) => !fs.existsSync(path.join(p, '.git')) && fs.existsSync(path.join(p, 'HEAD')) && fs.existsSync(path.join(p, 'objects'));
+const at = (repo) => { const p = expand(repo); return isBare(p) && goalRepos().includes(realRepo(p)) ? [`--git-dir=${realRepo(p)}`] : ['-C', p]; };
+const git = (repo, args, opts = {}) => execFileSync('git', [...NO_BARE, ...at(repo), ...args], { stdio: 'pipe', encoding: 'utf8', maxBuffer: 32 << 20, env: { ...process.env, GIT_EDITOR: 'true', GIT_TERMINAL_PROMPT: '0' }, ...opts }).trim();
 // Async git for the merge listing: sync git per review branch froze the server for 17 s.
 const pexec = promisify(execFile);
-const gitA = async (repo, args) => (await pexec('git', [...NO_BARE, '-C', expand(repo), ...args], { encoding: 'utf8', maxBuffer: 32 << 20, env: { ...process.env, GIT_EDITOR: 'true', GIT_TERMINAL_PROMPT: '0' } })).stdout.trim();
+const gitA = async (repo, args) => (await pexec('git', [...NO_BARE, ...at(repo), ...args], { encoding: 'utf8', maxBuffer: 32 << 20, env: { ...process.env, GIT_EDITOR: 'true', GIT_TERMINAL_PROMPT: '0' } })).stdout.trim();
 const okA = (p) => p.then(() => true, () => false);
 // Files that would conflict merging branch into base, [] if clean. merge-tree exits 1 on conflicts, file names after the tree id.
 const conflictsA = (repo, base, branch) => gitA(repo, ['merge-tree', '--write-tree', '--name-only', base, branch]).then(() => [],
@@ -134,7 +139,8 @@ const isLink = (p) => { try { return fs.lstatSync(p).isSymbolicLink(); } catch {
 // Uncommitted changes in a worktree, not counting an untracked node_modules symlink (the usual way to share installs).
 export const dirtyOfA = async (p) => (await gitA(p, ['status', '--porcelain'])).split('\n').filter(Boolean).filter((l) => !(/^\?\? node_modules\/?$/.test(l) && isLink(path.join(p, 'node_modules'))));
 // Extra worktrees of a repo (not its main checkout): { path, branch, head, locked }.
-const worktreesOfA = async (repo) => { try { return parseWorktrees(await gitA(repo, ['worktree', 'list', '--porcelain'])); } catch { return []; } };
+// gitDir: repo is a git dir already resolved from a worktree's .git (a bare repo's), named outright. worktree list runs no driver.
+const worktreesOfA = async (repo, gitDir) => { try { return parseWorktrees(gitDir ? (await pexec('git', [...NO_BARE, `--git-dir=${repo}`, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', maxBuffer: 32 << 20 })).stdout : await gitA(repo, ['worktree', 'list', '--porcelain'])); } catch { return []; } };
 const parseWorktrees = (list) => {
   return list.split(/\n\n+/).slice(1).map((b) => ({ path: b.match(/^worktree (.+)$/m)?.[1], branch: b.match(/^branch refs\/heads\/(.+)$/m)?.[1] || '', head: b.match(/^HEAD (\w+)/m)?.[1]?.slice(0, 8) || '', locked: /^locked/m.test(b), prunable: /^prunable/m.test(b) })).filter((w) => w.path);
 };
@@ -187,6 +193,7 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
   const GOALS = path.join(root, 'goals.json'), TASKS = path.join(root, 'tasks.json');
   const read = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
   const goals = () => { const g = read(GOALS, {}); for (const t of TIERS) { g[t] = g[t] || []; for (const x of g[t]) x.merge = x.merge === 'open' ? 'open' : 'gated'; } return g; };
+  goalRepos = () => TIERS.flatMap((x) => goals()[x]).flatMap((g) => g.repos || []).map(realRepo);
   let lastNum = 0; // tasks.json `last` as of the newest read or write: saveTasks needn't parse the file again for it
   const tasks = () => { const d = read(TASKS, { tasks: [] }); lastNum = Math.max(lastNum, Number(d.last) || 0); return d.tasks; };
   // Read-only tasks: parsed once per change of tasks.json and frozen, so a wake or a tick over every squiggle
@@ -551,10 +558,10 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
     const temp = (p) => /\/(merge-t\d+-|branch-d-)[^/]+$/.test(p); // the Review tab's own temp worktrees, gone in a moment
     const check = []; // rows whose dirty count is read at the end, several at once (one at a time, 134 took 9-43 s)
     const lists = new Map(); // real repo -> its worktree list, fetched several at once
-    const fetch = (repo) => { let real; try { real = fs.realpathSync(expand(repo)); } catch { return; } if (!lists.has(real)) lists.set(real, worktreesOfA(repo)); }; // off the loop
-    const scan = async (repo) => {
+    const fetch = (repo, gitDir) => { let real; try { real = fs.realpathSync(expand(repo)); } catch { return; } if (!lists.has(real)) lists.set(real, worktreesOfA(gitDir ? real : repo, gitDir)); }; // off the loop
+    const scan = async (repo, gitDir) => {
       let real; try { real = fs.realpathSync(expand(repo)); } catch { return; } if (seen.has(real)) return; seen.add(real);
-      fetch(repo);
+      fetch(repo, gitDir);
       for (const w of await lists.get(real)) {
         if (temp(w.path)) continue;
         const task = t.find((x) => x.status !== 'done' && ((x.worktrees || []).includes(w.path) || (w.branch && x.branch === w.branch && realOf(x.repo) === real))) || null;
@@ -565,14 +572,14 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
       }
     };
     const repos = TIERS.flatMap((x) => goals()[x]).flatMap((g) => g.repos || []);
-    repos.forEach(fetch); // all lists start now; scan still walks them in goal order, so rows keep their order
+    repos.forEach((r) => fetch(r)); // all lists start now; scan still walks them in goal order, so rows keep their order
     for (const repo of repos) await scan(repo);
     let folders = []; try { folders = fs.readdirSync(wtReal, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('.')).map((d) => path.join(wtReal, d.name)); } catch {}
     const listed = (p) => out.some((w) => w.path === p);
     for (const p of folders) {
       if (listed(p) || temp(p)) continue;
       if (fs.existsSync(path.join(p, '.git'))) { // the .git check: a bare folder must not resolve to a repo above the worktree dir
-        try { const c = await gitA(p, ['rev-parse', '--path-format=absolute', '--git-common-dir']); await scan(path.basename(c) === '.git' ? path.dirname(c) : c); } catch {}
+        try { const c = await gitA(p, ['rev-parse', '--path-format=absolute', '--git-common-dir']); await (path.basename(c) === '.git' ? scan(path.dirname(c)) : scan(c, true)); } catch {}
         if (listed(p)) continue;
       }
       const task = t.find((x) => x.status !== 'done' && (x.worktrees || []).includes(p)) || null;
@@ -739,7 +746,7 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
   async function mergeDiff(id) {
     const r = await mergeInfo(mergeTask(id), memo());
     if (r.error) throw new Error(r.error);
-    const [stat, diff] = await Promise.all([['diff', '--stat'], ['diff']].map((a) => gitA(r.repo, [...a, `${r.base}...${r.branch}`])));
+    const [stat, diff] = await Promise.all([['diff', '--stat'], ['diff']].map((a) => gitA(r.repo, [...a, '--no-ext-diff', '--no-textconv', `${r.base}...${r.branch}`])));
     return { ...r, stat, diff };
   }
   // Merge into the base branch without touching the user's checkout. Where the base is checked out (their checkout or a
