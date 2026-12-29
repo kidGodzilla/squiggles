@@ -384,6 +384,9 @@ test("a jailed turn commits but can't write git config, hooks or pointers; a rea
     for (const c of ['mkdir -p .git/refs/remotes/up/objects .git/refs/remotes/up/refs && mv .git/refs/remotes/up p9', 'mv .git/logs/refs/remotes/up p10',
       'echo x > .git/refs/remotes/up/x/HEAD', 'echo x > .git/refs/heads/HEAD']) assert.equal(run(plain, c), 'refused', c);
     assert.equal(fs.existsSync(path.join(plain, 'p9')), false);
+    // Nor any folder between the git folder and that HEAD, or the move carries it out.
+    for (const d of ['refs/remotes', 'refs', 'logs/refs/remotes', 'logs/refs']) assert.equal(run(plain, `mv .git/${d} ./mv-out`), 'refused', d);
+    assert.equal(fs.existsSync(path.join(plain, 'mv-out')), false);
   } finally { fs.rmSync(t, { recursive: true, force: true }); }
 });
 
