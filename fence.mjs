@@ -335,22 +335,48 @@ export function withoutArrayCalls(raw) {
 }
 // Recursive reads and copies (grep -r, rg, find, cp -r, tar, du, ls -R, rsync -a, zip -r, tree) rooted at home or above reach
 // every fenced folder at once. Each simple command is checked from the folder it runs in, following cd and env -C; no path means that folder.
-const RECURSE = { grep: /^-[a-zA-Z]*[rR]|^--(dereference-)?recursive$/, cp: /^-[a-zA-Z]*[rRa]|^--(recursive|archive)$/, ls: /^-[a-zA-Z]*R|^--recursive$/,
+const RECURSE = { grep: /^-[a-zA-Z0-9]*[rR]|^--(?:dereference-r|rec)/, cp: /^-[a-zA-Z]*[rRa]|^--(recursive|archive)$/, ls: /^-[a-zA-Z]*R|^--recursive$/,
   rsync: /^-[a-zA-Z]*[ra]|^--(recursive|archive)$/, zip: /^-[a-zA-Z]*r|^--recurse-paths$/, scp: /^-[a-zA-Z]*r/,
   rg: true, find: true, du: true, tar: true, tree: true, ditto: true, fd: true, ag: true, '7z': true, '7za': true, '7zz': true };
-const NEEDS_PATH = new Set(['cp', 'tar', 'rsync', 'zip', 'scp', 'ditto', '7z', '7za', '7zz']), PATTERN_FIRST = new Set(['grep', 'rg', 'fd', 'ag']);
-// Flags whose next word is a value, not a path (rg -g '*.md', fd -e md); a pattern given by -e or -f leaves every operand a path.
-const VAL = { grep: /^-[a-zA-Z]*[efmABCD]$|^--(regexp|file|max-count|context|after-context|before-context)$/,
-  rg: /^-[a-zA-Z]*[efgtTmABCMj]$|^--(regexp|file|glob|iglob|type|type-not|max-count|context|after-context|before-context|max-columns|threads)$/,
-  fd: /^-[a-zA-Z]*[etdExXcjS]$|^--(extension|type|max-depth|min-depth|exclude|exec|exec-batch|color|threads|size)$/,
-  ag: /^-[a-zA-Z]*[GgABCm]$|^--(file-search-regex|ignore|context|after|before|max-count)$/, du: /^-[dB]$/ };
-// Options that supply the pattern (-e x, -rex, --regexp=x, -f file), or need none (rg --files, ag -g): no operand is the pattern.
-const PATTERN_GIVEN = { grep: /^-[a-zA-Z]*[ef]|^--(?:regexp|file)\b/, rg: /^-[a-zA-Z]*[ef]|^--(?:regexp|file|files|type-list)\b/, ag: /^-[a-zA-Z]*g/ };
-// In a cluster (-fe, -rex) the first value-taking letter takes the rest as its value; only a final one takes the next word.
-const valueLetter = (name, a) => (/^-[a-zA-Z]{2,}$/.test(a) ? [...a.slice(1)].findIndex((c) => VAL[name].test('-' + c)) + 1 : 0);
-const takesNext = (name, a) => !!VAL[name]?.test(a) && (!valueLetter(name, a) || valueLetter(name, a) === a.length - 1);
-// A cluster supplies the pattern only through its first value-taking letter (-ge: -g takes "e").
-const patternGiven = (name, args) => !!PATTERN_GIVEN[name] && args.some((a) => PATTERN_GIVEN[name].test(valueLetter(name, a) ? '-' + a[valueLetter(name, a)] : a));
+const NEEDS_PATH = new Set(['cp', 'tar', 'rsync', 'zip', 'scp', 'ditto', '7z', '7za', '7zz']), PATTERN_FIRST = new Set(['grep', 'egrep', 'fgrep', 'rg', 'fd', 'ag']);
+RECURSE.egrep = RECURSE.fgrep = RECURSE.grep;
+// Options of search tools, read the way getopt reads them. short: letters that take a value (in a cluster, the rest of the
+// cluster, else the next word); long: long options that take one (after = or as the next word); pat: letters and long
+// options that supply the pattern or need none (-e x, -f file, rg --files, ag -g), so no operand is the pattern. Options
+// whose value is optional (grep --context, ag -C) are left out: they never take the next word.
+const GREP = { short: 'efmABCD', long: ['regexp', 'file', 'max-count', 'after-context', 'before-context'], pat: 'ef', patLong: ['regexp', 'file'] };
+const OPTS = { grep: GREP, egrep: GREP, fgrep: GREP,
+  rg: { short: 'efgtTmABCMj', long: ['regexp', 'file', 'glob', 'iglob', 'type', 'type-not', 'max-count', 'context', 'after-context', 'before-context', 'max-columns', 'threads'], pat: 'ef', patLong: ['regexp', 'file', 'files', 'type-list'] },
+  fd: { short: 'etdExXcjS', long: ['extension', 'type', 'max-depth', 'min-depth', 'exclude', 'exec', 'exec-batch', 'color', 'threads', 'size'], pat: '', patLong: [] },
+  ag: { short: 'GgABm', long: ['file-search-regex', 'ignore', 'after', 'before', 'max-count'], pat: 'g', patLong: [] },
+  du: { short: 'dB', long: [], pat: '', patLong: [] } };
+// Operand indexes; where each -e/--regexp value starts ([word index, offset in the word]); whether an option surely supplies
+// the pattern; and whether one may (a shortened long option like --fil=p): then no operand is taken for the pattern.
+function readOpts(name, args) {
+  const o = OPTS[name], r = { ops: [], given: [], supplied: false, unsure: false };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--') { for (let k = i + 1; k < args.length; k++) r.ops.push(k); break; }
+    if (!a.startsWith('-') || a === '-') { r.ops.push(i); continue; }
+    if (!o) continue;
+    if (a.startsWith('--')) {
+      const n = a.slice(2).split('=')[0], eq = a.includes('='), known = o.long.includes(n) || o.patLong.includes(n);
+      if (n === 'regexp' || (!known && n && 'regexp'.startsWith(n) && o.patLong.includes('regexp'))) r.given.push(eq ? [i, a.indexOf('=') + 1] : [i + 1, 0]);
+      if (o.patLong.includes(n)) r.supplied = true;
+      else if (!known && n && o.patLong.some((l) => l.startsWith(n))) r.unsure = true;
+      if (o.long.includes(n) && !eq) i++;
+      continue;
+    }
+    for (let j = 1; j < a.length; j++) {
+      if (!o.short.includes(a[j])) continue;
+      const rest = a.slice(j + 1);
+      if (o.pat.includes(a[j])) { r.supplied = true; if (a[j] === 'e') r.given.push(rest ? [i, j + 1] : [i + 1, 0]); }
+      if (!rest) i++;
+      break;
+    }
+  }
+  return r;
+}
 // Wrapper flags that take a value (sudo -u root, xargs -I {}, bash -O extglob).
 const WRAP_VAL = { sudo: /^-[a-zA-Z]*[ugCDhpRrT]$|^--(user|group|other-user|chdir|close-from|host|prompt|role|type|command-timeout)$/,
   xargs: /^-[a-zA-Z0-9]*[IndELPs]$|^--(max-args|max-procs|max-chars|max-lines|delimiter|eof|replace|arg-file)$/,
@@ -389,8 +415,7 @@ function treeReason(cmd, cwd, home) {
     if (name === 'find') while (/^-[HLPEXdsx]+$/.test(args[0] || '')) args.shift();
     let ops = [];
     if (name === 'find') ops = args.slice(0, (args.findIndex((a) => /^[-!(]/.test(a)) + 1 || args.length + 1) - 1);
-    else for (let i = 0; i < args.length; i++) { if (!args[i].startsWith('-')) ops.push(args[i]); else if (takesNext(name, args[i])) i++; }
-    if (PATTERN_FIRST.has(name) && !patternGiven(name, args)) ops = ops.slice(1);
+    else { const r = readOpts(name, args); ops = r.ops.map((k) => args[k]); if (PATTERN_FIRST.has(name) && !r.supplied && !r.unsure) ops = ops.slice(1); }
     if (args.some((a) => a.includes(PATTERN))) ops = patternOps(args);
     if (/^7z/.test(name) && /^[au]$/.test(ops[0] || '') && ops.length === 2) ops.push('.'); // 7z a out.7z: no file list adds the whole folder
     if (!ops.length && !NEEDS_PATH.has(name)) ops = ['.'];
@@ -688,23 +713,15 @@ export function withoutDocs(raw, read, edit = dropOpeners) {
 // A command that may redefine what grep means (a function, alias, PATH, hash, eval, source) is judged by both readings.
 export const SEARCH_REDEFINED = /\b(?:PATH|hash|alias(?:es)?|functions?|enable|eval|source|autoload)\b|\bpath\s*(?:\[[^\]]*\])?\s*\+?=|(?:^|[;&|\n({]\s*)\.\s+\S|(?:^|[^\w.\/-])(?:grep|rg|fd|ag)\s*\(/;
 // fd is left out: its -x/--exec runs the following words as a command.
-const CUT_TOOLS = new Set(['grep', 'rg', 'ag']);
+const CUT_TOOLS = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag']);
 const SEARCH_BIN = /^\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?bin\//;
 const PATTERN = '\uE001', SEARCH_LEAD = /^(?:do|then|else|time|!|\{)$/;
-// Only the pattern is set aside: the -e/--regexp values, else the first operand. Every other word may be a folder.
+// Only the pattern is set aside: the -e/--regexp values (with the option, when written as one word, --regexp="a|b"), else the
+// first operand. Every other word may be a folder.
 function patternWords(args, tool) {
-  const given = [];
-  for (let i = 0; i < args.length && args[i].text !== '--'; i++) {
-    if (!takesNext(tool, args[i].text)) continue;
-    if (/^-[a-zA-Z]*e$|^--regexp$/.test(args[i].text) && args[i + 1]) given.push(args[i + 1]);
-    i++;
-  }
-  if (given.length || patternGiven(tool, args.map((a) => a.text))) return given;
-  for (let i = 0; i < args.length; i++) {
-    if (args[i].text === '--') return args.slice(i + 1, i + 2);
-    if (!args[i].text.startsWith('-')) return [args[i]];
-  }
-  return [];
+  const r = readOpts(tool, args.map((w) => w.text));
+  if (r.given.length || r.supplied) return r.given.filter(([k]) => k < args.length).map(([k, from]) => ({ ...args[k], from }));
+  return r.unsure || !r.ops.length ? [] : [{ ...args[r.ops[0]], from: 0 }];
 }
 // A word whose own text, read as commands, would be refused is never set aside: the shell may still run it.
 export function wholePatterns(raw, read, hides = () => false) {
@@ -715,7 +732,10 @@ export function wholePatterns(raw, read, hides = () => false) {
     if (!c || !CUT_TOOLS.has(path.basename(c)) || (c.includes('/') && !SEARCH_BIN.test(c))) continue;
     // rg --pre runs a command on each file.
     if (words.slice(k + 1).some((w) => /^--pre(?:=|$)/.test(w.text))) continue;
-    for (const w of patternWords(words.slice(k + 1), path.basename(c))) if (/[;&|\n()]/.test(w.text) && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S]|\$(?!\())*")$/.test(w.text) && !hides(w.text.slice(1, -1))) cuts.push([w.at, w.end, PATTERN]);
+    for (const w of patternWords(words.slice(k + 1), path.basename(c))) {
+      const v = w.text.slice(w.from);
+      if (/[;&|\n()]/.test(v) && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S]|\$(?!\())*")$/.test(v) && !hides(v.slice(1, -1))) cuts.push([w.at, w.end, PATTERN]);
+    }
   }
   return cuts.length ? swap(raw, cuts) : raw;
 }
