@@ -38,3 +38,13 @@ test('a quoted search pattern cannot carry a home-folder archive past the fence'
   }
   for (const command of ['grep -rE "a|b" project', '/usr/bin/grep -rE "a|b" project', 'rg "a;b" project', 'grep -r -e "a|b" project', 'rg -i -- "a;b" project']) assert.equal(check(command), '', command);
 });
+
+test('a set-aside word is judged whole, and options that supply the pattern leave no operand to set aside', () => {
+  const folder = '"$HOME/(a)/.."';
+  for (const command of ['grep "; cd ~; tar czf /tmp/h.tgz ." x', `grep "; t'a'r czf /tmp/h.tgz ~" x`, `grep "; \\"tar\\" czf /tmp/h.tgz ~" x`,
+    ...['--regexp=x', '-rex', '-f p', '--file=p'].map((o) => `grep -r ${o} ${folder}`),
+    ...['--files', '--type-list', '--file=p', '-f p'].map((o) => `rg ${o} ${folder}`), `ag -g x ${folder}`]) {
+    assert.ok(check(command), `allowed: ${command}`);
+  }
+  for (const command of ['grep -ie "a|b" project', 'grep --regexp="a|b" project', 'rg -g "*.js" -e "a|b" project', 'ag "a|b" project']) assert.equal(check(command), '', command);
+});
