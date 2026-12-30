@@ -30,8 +30,11 @@ test('a quoted search pattern cannot carry a home-folder archive past the fence'
   for (const command of [`./grep "; ${archive}"`, `grep(){ sh -c "$1"; }; grep "; ${archive}"`, 'grep -r "a|b" ~',
     `grep "a;\`${archive}\`" x`, `PATH=.:$PATH; grep "; ${archive}"`, `eval 'grep(){ sh -c "$1"; }'; grep "; ${archive}"`, `grep -r "a|b" ~; alias x=y`,
     ...['-x', '-X', '--exec', '--exec-batch'].map((f) => `fd . project ${f} sh -c "; ${archive}"`),
-    `rg --pre "; ${archive}" x project`, `rg --pre="; ${archive}" x project`]) {
+    `rg --pre "; ${archive}" x project`, `rg --pre="; ${archive}" x project`,
+    `rg "--pre" "; ${archive}" x project`, `rg --p\\re "; ${archive}" x project`, `rg --hostname-bin "; ${archive}" x project`,
+    `ag --pager "; ${archive}" x project`, `grep "; ${archive}" x; sh -c "$_"`, `grep -h "; ${archive}" x | sh`,
+    `/usr/bin/../../tmp/grep "; ${archive}" x`, 'grep -r x "$HOME/(a)/.."', 'grep -r -e x "$HOME/(a)/.."']) {
     assert.ok(check(command), `allowed: ${command}`);
   }
-  for (const command of ['grep -rE "a|b" project', '/usr/bin/grep -rE "a|b" project', 'rg "a;b" project']) assert.equal(check(command), '', command);
+  for (const command of ['grep -rE "a|b" project', '/usr/bin/grep -rE "a|b" project', 'rg "a;b" project', 'grep -r -e "a|b" project', 'rg -i -- "a;b" project']) assert.equal(check(command), '', command);
 });

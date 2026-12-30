@@ -685,7 +685,19 @@ export const SEARCH_REDEFINED = /\b(?:PATH|hash|alias(?:es)?|functions?|enable|e
 const CUT_TOOLS = new Set(['grep', 'rg', 'ag']);
 const SEARCH_BIN = /^\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?bin\//;
 const PATTERN = '\uE001', SEARCH_LEAD = /^(?:do|then|else|time|!|\{)$/;
-export function wholePatterns(raw, read) {
+// Only the pattern is set aside: the -e/--regexp values, else the first operand. Every other word may be a folder.
+function patternWords(args) {
+  const given = [];
+  for (let i = 0; i < args.length; i++) if (/^(?:-e|--regexp)$/.test(args[i].text) && args[i + 1]) given.push(args[++i]);
+  if (given.length) return given;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i].text === '--') return args.slice(i + 1, i + 2);
+    if (!args[i].text.startsWith('-')) return [args[i]];
+  }
+  return [];
+}
+// A word whose own text, read as commands, would be refused is never set aside: the shell may still run it.
+export function wholePatterns(raw, read, hides = () => false) {
   const cuts = [];
   for (const { words } of read?.cmds || []) {
     let k = 0; while (words[k] && SEARCH_LEAD.test(words[k].text)) k++;
@@ -693,7 +705,7 @@ export function wholePatterns(raw, read) {
     if (!c || !CUT_TOOLS.has(path.basename(c)) || (c.includes('/') && !SEARCH_BIN.test(c))) continue;
     // rg --pre runs a command on each file.
     if (words.slice(k + 1).some((w) => /^--pre(?:=|$)/.test(w.text))) continue;
-    for (const w of words.slice(k + 1)) if (/[;&|\n()]/.test(w.text) && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S]|\$(?!\())*")$/.test(w.text)) cuts.push([w.at, w.end, PATTERN]);
+    for (const w of patternWords(words.slice(k + 1))) if (/[;&|\n()]/.test(w.text) && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S]|\$(?!\())*")$/.test(w.text) && !hides(w.text.slice(1, -1))) cuts.push([w.at, w.end, PATTERN]);
   }
   return cuts.length ? swap(raw, cuts) : raw;
 }
@@ -799,7 +811,7 @@ export function commandReason(cmd, cwd = process.cwd(), home = os.homedir()) {
   if (mentionsSsh(cmd, home) || (startsHome(cmd, cwd, home) && /(^|[\s=;&|(`])\.ssh\b/i.test(cmd)) || relReason(cmd, cwd, home) === REASONS.ssh) return REASONS.ssh;
   const dirs = cdDirs(cmd, cwd, home);
   const checked = literalGitText(raw);
-  const plain = treeReason(cmd, cwd, home) && treeReason(unquote(paths), cwd, home), searched = wholePatterns(paths, pathRead);
+  const plain = treeReason(cmd, cwd, home) && treeReason(unquote(paths), cwd, home), searched = wholePatterns(paths, pathRead, (t) => t.split(/[;&|\n()]+/).some((x) => treeReason(x.trim(), cwd, home)));
   const whole = searched !== paths && treeReason(unquote(searched), cwd, home);
   return (searched === paths ? plain : SEARCH_REDEFINED.test(raw) ? plain || whole : whole)
     || (uploads(checked, dirs, checked === raw ? read : readShell(checked)) ? REASONS.push : '') || ownedWrite(cmd) || hookSkipReason(checked, dirs);
