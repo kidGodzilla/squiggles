@@ -342,17 +342,19 @@ const NEEDS_PATH = new Set(['cp', 'tar', 'rsync', 'zip', 'scp', 'ditto', '7z', '
 RECURSE.egrep = RECURSE.fgrep = RECURSE.grep;
 // Options of search tools, read the way getopt reads them. short: letters that take a value (in a cluster, the rest of the
 // cluster, else the next word); long: long options that take one (after = or as the next word); pat: letters and long
-// options that supply the pattern or need none (-e x, -f file, rg --files, ag -g), so no operand is the pattern. Options
-// whose value is optional (grep --context, ag -A -B -C) are left out: they never take the next word.
+// options that supply the pattern or need none (-e x, -f file, rg --files, ag -g), so no operand is the pattern; num: letters
+// that take the next word only when it is a number (ag -A 3; ag -A x leaves x as the pattern); read only from raw text
+// (raw), since unquoted text has lost the backslash that makes ag -A '\3' a pattern. Not taking it only refuses more.
+// Options whose value is optional (grep --context, ag --after --before --context) are left out: they never take the next word.
 const GREP = { short: 'efmABCD', long: ['regexp', 'file', 'max-count', 'after-context', 'before-context'], pat: 'ef', patLong: ['regexp', 'file'] };
 const OPTS = { grep: GREP, egrep: GREP, fgrep: GREP,
   rg: { short: 'efgtTmABCMj', long: ['regexp', 'file', 'glob', 'iglob', 'type', 'type-not', 'max-count', 'context', 'after-context', 'before-context', 'max-columns', 'threads'], pat: 'ef', patLong: ['regexp', 'file', 'files', 'type-list'] },
   fd: { short: 'etdExXcjS', long: ['extension', 'type', 'max-depth', 'min-depth', 'exclude', 'exec', 'exec-batch', 'color', 'threads', 'size'], pat: '', patLong: [] },
-  ag: { short: 'Ggm', long: ['file-search-regex', 'ignore', 'max-count'], pat: 'g', patLong: [] },
+  ag: { short: 'Ggm', long: ['file-search-regex', 'ignore', 'max-count'], pat: 'g', patLong: [], num: 'ABC' },
   du: { short: 'dB', long: [], pat: '', patLong: [] } };
 // Operand indexes; where each -e/--regexp value starts ([word index, offset in the word]); whether an option surely supplies
 // the pattern; and whether one may (a shortened long option like --fil=p): then no operand is taken for the pattern.
-function readOpts(name, args) {
+function readOpts(name, args, raw = false) {
   const o = OPTS[name], r = { ops: [], given: [], supplied: false, unsure: false };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -368,6 +370,7 @@ function readOpts(name, args) {
       continue;
     }
     for (let j = 1; j < a.length; j++) {
+      if (o.num?.includes(a[j])) { if (raw && j + 1 === a.length && !(args[i + 1] ?? '').includes('\\') && /^\s*[+-]?\d{1,18}$/.test((args[i + 1] ?? '').replace(/["']/g, ''))) i++; break; }
       if (!o.short.includes(a[j])) continue;
       const rest = a.slice(j + 1);
       if (o.pat.includes(a[j])) { r.supplied = true; if (a[j] === 'e') r.given.push(rest ? [i, j + 1] : [i + 1, 0]); }
@@ -719,7 +722,7 @@ const PATTERN = '\uE001', SEARCH_LEAD = /^(?:do|then|else|time|!|\{)$/;
 // Only the pattern is set aside: the -e/--regexp values (with the option, when written as one word, --regexp="a|b"), else the
 // first operand. Every other word may be a folder.
 function patternWords(args, tool) {
-  const r = readOpts(tool, args.map((w) => w.text));
+  const r = readOpts(tool, args.map((w) => w.text), true);
   if (r.given.length || r.supplied) return r.given.filter(([k]) => k < args.length).map(([k, from]) => ({ ...args[k], from }));
   return r.unsure || !r.ops.length ? [] : [{ ...args[r.ops[0]], from: 0 }];
 }
