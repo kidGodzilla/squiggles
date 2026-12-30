@@ -346,6 +346,9 @@ const VAL = { grep: /^-[a-zA-Z]*[efmABCD]$|^--(regexp|file|max-count|context|aft
   ag: /^-[a-zA-Z]*[GgABCm]$|^--(file-search-regex|ignore|context|after|before|max-count)$/, du: /^-[dB]$/ };
 // Options that supply the pattern (-e x, -rex, --regexp=x, -f file), or need none (rg --files, ag -g): no operand is the pattern.
 const PATTERN_GIVEN = { grep: /^-[a-zA-Z]*[ef]|^--(?:regexp|file)\b/, rg: /^-[a-zA-Z]*[ef]|^--(?:regexp|file|files|type-list)\b/, ag: /^-[a-zA-Z]*g/ };
+// In a cluster (-fe, -rex) the first value-taking letter takes the rest as its value; only a final one takes the next word.
+const valueLetter = (name, a) => (/^-[a-zA-Z]{2,}$/.test(a) ? [...a.slice(1)].findIndex((c) => VAL[name].test('-' + c)) + 1 : 0);
+const takesNext = (name, a) => !!VAL[name]?.test(a) && (!valueLetter(name, a) || valueLetter(name, a) === a.length - 1);
 const patternGiven = (name, args) => !!PATTERN_GIVEN[name] && args.some((a) => PATTERN_GIVEN[name].test(a));
 // Wrapper flags that take a value (sudo -u root, xargs -I {}, bash -O extglob).
 const WRAP_VAL = { sudo: /^-[a-zA-Z]*[ugCDhpRrT]$|^--(user|group|other-user|chdir|close-from|host|prompt|role|type|command-timeout)$/,
@@ -385,7 +388,7 @@ function treeReason(cmd, cwd, home) {
     if (name === 'find') while (/^-[HLPEXdsx]+$/.test(args[0] || '')) args.shift();
     let ops = [];
     if (name === 'find') ops = args.slice(0, (args.findIndex((a) => /^[-!(]/.test(a)) + 1 || args.length + 1) - 1);
-    else for (let i = 0; i < args.length; i++) { if (!args[i].startsWith('-')) ops.push(args[i]); else if (VAL[name]?.test(args[i])) i++; }
+    else for (let i = 0; i < args.length; i++) { if (!args[i].startsWith('-')) ops.push(args[i]); else if (takesNext(name, args[i])) i++; }
     if (PATTERN_FIRST.has(name) && !patternGiven(name, args)) ops = ops.slice(1);
     if (args.some((a) => a.includes(PATTERN))) ops = patternOps(args);
     if (/^7z/.test(name) && /^[au]$/.test(ops[0] || '') && ops.length === 2) ops.push('.'); // 7z a out.7z: no file list adds the whole folder
@@ -690,7 +693,11 @@ const PATTERN = '\uE001', SEARCH_LEAD = /^(?:do|then|else|time|!|\{)$/;
 // Only the pattern is set aside: the -e/--regexp values, else the first operand. Every other word may be a folder.
 function patternWords(args, tool) {
   const given = [];
-  for (let i = 0; i < args.length && args[i].text !== '--'; i++) if (/^-[a-zA-Z]*e$|^--regexp$/.test(args[i].text) && args[i + 1]) given.push(args[++i]);
+  for (let i = 0; i < args.length && args[i].text !== '--'; i++) {
+    if (!takesNext(tool, args[i].text)) continue;
+    if (/^-[a-zA-Z]*e$|^--regexp$/.test(args[i].text) && args[i + 1]) given.push(args[i + 1]);
+    i++;
+  }
   if (given.length || patternGiven(tool, args.map((a) => a.text))) return given;
   for (let i = 0; i < args.length; i++) {
     if (args[i].text === '--') return args.slice(i + 1, i + 2);
