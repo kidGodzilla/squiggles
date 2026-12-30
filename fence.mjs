@@ -678,13 +678,18 @@ export function withoutDocs(raw, read, edit = dropOpeners) {
   return cuts.length ? swap(raw, cuts) : raw;
 }
 // A quoted search pattern is one word: the | in grep -rE "a|b" admin isn't a pipe, so the folders named after it are what is searched.
+// Only for the real tool, named bare or from a system bin folder (./grep may be anything), and with no backtick in the word (it runs).
+// A command that may redefine what grep means (a function, alias, PATH, hash, eval, source) is judged by both readings.
+export const SEARCH_REDEFINED = /\b(?:PATH|hash|alias(?:es)?|functions?|enable|eval|source|autoload)\b|\bpath\s*(?:\[[^\]]*\])?\s*\+?=|(?:^|[;&|\n({]\s*)\.\s+\S|(?:^|[^\w.\/-])(?:grep|rg|fd|ag)\s*\(/;
+const SEARCH_BIN = /^\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?bin\//;
 const PATTERN = '\uE001', SEARCH_LEAD = /^(?:do|then|else|time|!|\{)$/;
 export function wholePatterns(raw, read) {
   const cuts = [];
   for (const { words } of read?.cmds || []) {
     let k = 0; while (words[k] && SEARCH_LEAD.test(words[k].text)) k++;
-    if (!words[k] || !PATTERN_FIRST.has(path.basename(words[k].text))) continue;
-    for (const w of words.slice(k + 1)) if (/[;&|\n()]/.test(w.text) && /^(?:'[^']*'|"(?:[^"\\$]|\\[\s\S]|\$(?!\())*")$/.test(w.text)) cuts.push([w.at, w.end, PATTERN]);
+    const c = words[k]?.text;
+    if (!c || !PATTERN_FIRST.has(path.basename(c)) || (c.includes('/') && !SEARCH_BIN.test(c))) continue;
+    for (const w of words.slice(k + 1)) if (/[;&|\n()]/.test(w.text) && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S]|\$(?!\())*")$/.test(w.text)) cuts.push([w.at, w.end, PATTERN]);
   }
   return cuts.length ? swap(raw, cuts) : raw;
 }
@@ -790,7 +795,9 @@ export function commandReason(cmd, cwd = process.cwd(), home = os.homedir()) {
   if (mentionsSsh(cmd, home) || (startsHome(cmd, cwd, home) && /(^|[\s=;&|(`])\.ssh\b/i.test(cmd)) || relReason(cmd, cwd, home) === REASONS.ssh) return REASONS.ssh;
   const dirs = cdDirs(cmd, cwd, home);
   const checked = literalGitText(raw);
-  return (treeReason(cmd, cwd, home) && treeReason(unquote(wholePatterns(paths, pathRead)), cwd, home))
+  const plain = treeReason(cmd, cwd, home) && treeReason(unquote(paths), cwd, home), searched = wholePatterns(paths, pathRead);
+  const whole = searched !== paths && treeReason(unquote(searched), cwd, home);
+  return (searched === paths ? plain : SEARCH_REDEFINED.test(raw) ? plain || whole : whole)
     || (uploads(checked, dirs, checked === raw ? read : readShell(checked)) ? REASONS.push : '') || ownedWrite(cmd) || hookSkipReason(checked, dirs);
 }
 
