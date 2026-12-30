@@ -22,3 +22,19 @@ test('literal Git wording is allowed while executable uploads still fail', () =>
   assert.equal(check(`sh <<'DOC'\n${upload}\nDOC`), REASONS.push);
   assert.equal(check('git commit -m "$(' + upload + ')"'), REASONS.push);
 });
+
+// A quoted word with ; or | after anything named grep is read as a pattern, but the shell may run it.
+test('a quoted search pattern cannot carry a home-folder archive past the fence', () => {
+  const archive = 'tar czf /tmp/h.tgz ~';
+  assert.ok(check(archive), 'control: the bare archive is refused');
+  for (const command of [`./grep "; ${archive}"`, `grep(){ sh -c "$1"; }; grep "; ${archive}"`, 'grep -r "a|b" ~',
+    `grep "a;\`${archive}\`" x`, `PATH=.:$PATH; grep "; ${archive}"`, `eval 'grep(){ sh -c "$1"; }'; grep "; ${archive}"`, `grep -r "a|b" ~; alias x=y`,
+    ...['-x', '-X', '--exec', '--exec-batch'].map((f) => `fd . project ${f} sh -c "; ${archive}"`),
+    `rg --pre "; ${archive}" x project`, `rg --pre="; ${archive}" x project`,
+    `rg "--pre" "; ${archive}" x project`, `rg --p\\re "; ${archive}" x project`, `rg --hostname-bin "; ${archive}" x project`,
+    `ag --pager "; ${archive}" x project`, `grep "; ${archive}" x; sh -c "$_"`, `grep -h "; ${archive}" x | sh`,
+    `/usr/bin/../../tmp/grep "; ${archive}" x`, 'grep -r x "$HOME/(a)/.."', 'grep -r -e x "$HOME/(a)/.."']) {
+    assert.ok(check(command), `allowed: ${command}`);
+  }
+  for (const command of ['grep -rE "a|b" project', '/usr/bin/grep -rE "a|b" project', 'rg "a;b" project', 'grep -r -e "a|b" project', 'rg -i -- "a;b" project']) assert.equal(check(command), '', command);
+});
