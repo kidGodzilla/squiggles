@@ -349,7 +349,8 @@ const PATTERN_GIVEN = { grep: /^-[a-zA-Z]*[ef]|^--(?:regexp|file)\b/, rg: /^-[a-
 // In a cluster (-fe, -rex) the first value-taking letter takes the rest as its value; only a final one takes the next word.
 const valueLetter = (name, a) => (/^-[a-zA-Z]{2,}$/.test(a) ? [...a.slice(1)].findIndex((c) => VAL[name].test('-' + c)) + 1 : 0);
 const takesNext = (name, a) => !!VAL[name]?.test(a) && (!valueLetter(name, a) || valueLetter(name, a) === a.length - 1);
-const patternGiven = (name, args) => !!PATTERN_GIVEN[name] && args.some((a) => PATTERN_GIVEN[name].test(a));
+// A cluster supplies the pattern only through its first value-taking letter (-ge: -g takes "e").
+const patternGiven = (name, args) => !!PATTERN_GIVEN[name] && args.some((a) => PATTERN_GIVEN[name].test(valueLetter(name, a) ? '-' + a[valueLetter(name, a)] : a));
 // Wrapper flags that take a value (sudo -u root, xargs -I {}, bash -O extglob).
 const WRAP_VAL = { sudo: /^-[a-zA-Z]*[ugCDhpRrT]$|^--(user|group|other-user|chdir|close-from|host|prompt|role|type|command-timeout)$/,
   xargs: /^-[a-zA-Z0-9]*[IndELPs]$|^--(max-args|max-procs|max-chars|max-lines|delimiter|eof|replace|arg-file)$/,

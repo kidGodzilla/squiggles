@@ -44,7 +44,8 @@ test('a set-aside word is judged whole, and options that supply the pattern leav
   for (const command of ['grep "; cd ~; tar czf /tmp/h.tgz ." x', `grep "; t'a'r czf /tmp/h.tgz ~" x`, `grep "; \\"tar\\" czf /tmp/h.tgz ~" x`,
     ...['--regexp=x', '-rex', '-f p', '--file=p'].map((o) => `grep -r ${o} ${folder}`),
     ...['--files', '--type-list', '--file=p', '-f p'].map((o) => `rg ${o} ${folder}`), `ag -g x ${folder}`,
-    `grep -r -fe ${folder}`, `grep -rfe ${folder}`, `rg -fe ${folder}`, `ag -ge ${folder}`]) {
+    `grep -r -fe ${folder}`, `grep -rfe ${folder}`, `rg -fe ${folder}`, `ag -ge ${folder}`,
+    `rg -ge "a|b" ${folder}`, `grep -r -De "a|b" ${folder}`]) {
     assert.ok(check(command), `allowed: ${command}`);
   }
   for (const command of ['grep -ie "a|b" project', 'grep --regexp="a|b" project', 'rg -g "*.js" -e "a|b" project', 'ag "a|b" project', 'grep -rie "a|b" project', 'grep -A 3 -e "a|b" project']) assert.equal(check(command), '', command);
