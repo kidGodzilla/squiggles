@@ -72,7 +72,8 @@ test('cutting an attached pattern keeps its option letters; egrep and fgrep func
 
 test('ag -A, -B and -C take the next word only when it is a number', () => {
   for (const command of ['ag -A 3 "a|b" ~', 'ag -B 3 "a|b" ~', 'ag -C 3 "a|b" ~', 'ag -iA 3 "a|b" ~', 'ag -A3 "a|b" ~', 'ag -C x ~',
-    'ag -A 99999999999999999999 ~', 'ag -C 99999999999999999999 ~', 'ag -A "3" "a|b" ~', 'ag -A +3 "a|b" ~', 'ag -A " 3" "a|b" ~']) {
+    'ag -A 99999999999999999999 ~', 'ag -C 99999999999999999999 ~', 'ag -A "3" "a|b" ~', 'ag -A +3 "a|b" ~', 'ag -A " 3" "a|b" ~',
+    "ag -A '\\3' ~ project", 'ag -A "\\3" ~ project', 'ag -A \\3 ~ project']) {
     assert.ok(check(command), `allowed: ${command}`);
   }
   for (const command of ['ag -A 3 "a|b" project', 'ag -C 2 x project', 'ag -A x project', 'ag -A "3" "a|b" project']) assert.equal(check(command), '', command);
