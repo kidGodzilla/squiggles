@@ -343,12 +343,12 @@ RECURSE.egrep = RECURSE.fgrep = RECURSE.grep;
 // Options of search tools, read the way getopt reads them. short: letters that take a value (in a cluster, the rest of the
 // cluster, else the next word); long: long options that take one (after = or as the next word); pat: letters and long
 // options that supply the pattern or need none (-e x, -f file, rg --files, ag -g), so no operand is the pattern. Options
-// whose value is optional (grep --context, ag -C) are left out: they never take the next word.
+// whose value is optional (grep --context, ag -A -B -C) are left out: they never take the next word.
 const GREP = { short: 'efmABCD', long: ['regexp', 'file', 'max-count', 'after-context', 'before-context'], pat: 'ef', patLong: ['regexp', 'file'] };
 const OPTS = { grep: GREP, egrep: GREP, fgrep: GREP,
   rg: { short: 'efgtTmABCMj', long: ['regexp', 'file', 'glob', 'iglob', 'type', 'type-not', 'max-count', 'context', 'after-context', 'before-context', 'max-columns', 'threads'], pat: 'ef', patLong: ['regexp', 'file', 'files', 'type-list'] },
   fd: { short: 'etdExXcjS', long: ['extension', 'type', 'max-depth', 'min-depth', 'exclude', 'exec', 'exec-batch', 'color', 'threads', 'size'], pat: '', patLong: [] },
-  ag: { short: 'GgABm', long: ['file-search-regex', 'ignore', 'after', 'before', 'max-count'], pat: 'g', patLong: [] },
+  ag: { short: 'Ggm', long: ['file-search-regex', 'ignore', 'max-count'], pat: 'g', patLong: [] },
   du: { short: 'dB', long: [], pat: '', patLong: [] } };
 // Operand indexes; where each -e/--regexp value starts ([word index, offset in the word]); whether an option surely supplies
 // the pattern; and whether one may (a shortened long option like --fil=p): then no operand is taken for the pattern.
@@ -711,7 +711,7 @@ export function withoutDocs(raw, read, edit = dropOpeners) {
 // A quoted search pattern is one word: the | in grep -rE "a|b" admin isn't a pipe, so the folders named after it are what is searched.
 // Only for the real tool, named bare or from a system bin folder (./grep may be anything), and with no backtick in the word (it runs).
 // A command that may redefine what grep means (a function, alias, PATH, hash, eval, source) is judged by both readings.
-export const SEARCH_REDEFINED = /\b(?:PATH|hash|alias(?:es)?|functions?|enable|eval|source|autoload)\b|\bpath\s*(?:\[[^\]]*\])?\s*\+?=|(?:^|[;&|\n({]\s*)\.\s+\S|(?:^|[^\w.\/-])(?:grep|rg|fd|ag)\s*\(/;
+export const SEARCH_REDEFINED = new RegExp(String.raw`\b(?:PATH|hash|alias(?:es)?|functions?|enable|eval|source|autoload)\b|\bpath\s*(?:\[[^\]]*\])?\s*\+?=|(?:^|[;&|\n({]\s*)\.\s+\S|(?:^|[^\w.\/-])(?:${[...PATTERN_FIRST].join('|')})\s*\(`);
 // fd is left out: its -x/--exec runs the following words as a command.
 const CUT_TOOLS = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag']);
 const SEARCH_BIN = /^\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?bin\//;
@@ -734,7 +734,7 @@ export function wholePatterns(raw, read, hides = () => false) {
     if (words.slice(k + 1).some((w) => /^--pre(?:=|$)/.test(w.text))) continue;
     for (const w of patternWords(words.slice(k + 1), path.basename(c))) {
       const v = w.text.slice(w.from);
-      if (/[;&|\n()]/.test(v) && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S]|\$(?!\())*")$/.test(v) && !hides(v.slice(1, -1))) cuts.push([w.at, w.end, PATTERN]);
+      if (/[;&|\n()]/.test(v) && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S]|\$(?!\())*")$/.test(v) && !hides(v.slice(1, -1))) cuts.push([w.at + w.from, w.end, PATTERN]);
     }
   }
   return cuts.length ? swap(raw, cuts) : raw;
