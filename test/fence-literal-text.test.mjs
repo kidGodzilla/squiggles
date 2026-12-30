@@ -29,7 +29,8 @@ test('a quoted search pattern cannot carry a home-folder archive past the fence'
   assert.ok(check(archive), 'control: the bare archive is refused');
   for (const command of [`./grep "; ${archive}"`, `grep(){ sh -c "$1"; }; grep "; ${archive}"`, 'grep -r "a|b" ~',
     `grep "a;\`${archive}\`" x`, `PATH=.:$PATH; grep "; ${archive}"`, `eval 'grep(){ sh -c "$1"; }'; grep "; ${archive}"`, `grep -r "a|b" ~; alias x=y`,
-    ...['-x', '-X', '--exec', '--exec-batch'].map((f) => `fd . project ${f} sh -c "; ${archive}"`)]) {
+    ...['-x', '-X', '--exec', '--exec-batch'].map((f) => `fd . project ${f} sh -c "; ${archive}"`),
+    `rg --pre "; ${archive}" x project`, `rg --pre="; ${archive}" x project`]) {
     assert.ok(check(command), `allowed: ${command}`);
   }
   for (const command of ['grep -rE "a|b" project', '/usr/bin/grep -rE "a|b" project', 'rg "a;b" project']) assert.equal(check(command), '', command);

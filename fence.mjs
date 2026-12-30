@@ -691,6 +691,8 @@ export function wholePatterns(raw, read) {
     let k = 0; while (words[k] && SEARCH_LEAD.test(words[k].text)) k++;
     const c = words[k]?.text;
     if (!c || !CUT_TOOLS.has(path.basename(c)) || (c.includes('/') && !SEARCH_BIN.test(c))) continue;
+    // rg --pre runs a command on each file.
+    if (words.slice(k + 1).some((w) => /^--pre(?:=|$)/.test(w.text))) continue;
     for (const w of words.slice(k + 1)) if (/[;&|\n()]/.test(w.text) && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S]|\$(?!\())*")$/.test(w.text)) cuts.push([w.at, w.end, PATTERN]);
   }
   return cuts.length ? swap(raw, cuts) : raw;
