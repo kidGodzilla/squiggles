@@ -50,3 +50,22 @@ test('a set-aside word is judged whole, and options that supply the pattern leav
   }
   for (const command of ['grep -ie "a|b" project', 'grep --regexp="a|b" project', 'rg -g "*.js" -e "a|b" project', 'ag "a|b" project', 'grep -rie "a|b" project', 'grep -A 3 -e "a|b" project']) assert.equal(check(command), '', command);
 });
+
+test('search options are read the way getopt reads them: digit clusters, shortened long options, egrep and fgrep', () => {
+  const folder = '"$HOME/(a)/.."';
+  for (const o of ['-r -2ex', '-r2ex', '-r --regex=x', '-r --reg=x', '-r --fil=p', '-r --context x', '--rec x', '-r -- -e', '-r --regexp="a|b"', '-r --reg="a|b"', '-r -e"a|b"']) {
+    assert.ok(check(`grep ${o} ${folder}`), `allowed: grep ${o}`);
+  }
+  for (const command of ['rg -.ex', 'rg -0ex', 'egrep -r -ex', 'fgrep -r -ex', 'egrep -r "a|b"']) assert.ok(check(`${command} ${folder}`), `allowed: ${command}`);
+  for (const command of ['grep -r -C 2 "a|b" project', 'egrep -r "a|b" project', 'grep -r2e "a|b" project', 'rg -.e "a|b" project', 'grep --rec x project',
+    'grep -r --context x project', 'rg -gfoo "a|b" project', 'grep -r --regexp="a|b" project', 'grep -r -e"a|b" project']) assert.equal(check(command), '', command);
+});
+
+test('cutting an attached pattern keeps its option letters; egrep and fgrep functions count as redefinitions; ag -A and -B never take the next word', () => {
+  for (const command of ['cd ~; grep -re"a|b" .', 'cd ~ && grep -re"a|b"', 'grep -re"a|b" ~', 'grep -Re"a|b" ~', 'grep -rie"a|b" ~', 'egrep -re"a|b" ~',
+    'egrep() { sh -c "cd ~; $1"; }; egrep "true; tar c ."', 'egrep() { sh -c "$1 $2"; }; egrep "true; tar c" "~"',
+    'fgrep() { sh -c "cd ~; $1"; }; fgrep "true; tar c ."', 'ag -A x ~', 'ag --after x ~', 'ag -B x ~', 'ag --before x ~']) {
+    assert.ok(check(command), `allowed: ${command}`);
+  }
+  for (const command of ['grep -re"a|b" project', 'egrep -ie"a|b" project', 'ag -A 2 "a|b" project']) assert.equal(check(command), '', command);
+});
