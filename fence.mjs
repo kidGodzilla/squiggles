@@ -681,6 +681,8 @@ export function withoutDocs(raw, read, edit = dropOpeners) {
 // Only for the real tool, named bare or from a system bin folder (./grep may be anything), and with no backtick in the word (it runs).
 // A command that may redefine what grep means (a function, alias, PATH, hash, eval, source) is judged by both readings.
 export const SEARCH_REDEFINED = /\b(?:PATH|hash|alias(?:es)?|functions?|enable|eval|source|autoload)\b|\bpath\s*(?:\[[^\]]*\])?\s*\+?=|(?:^|[;&|\n({]\s*)\.\s+\S|(?:^|[^\w.\/-])(?:grep|rg|fd|ag)\s*\(/;
+// fd is left out: its -x/--exec runs the following words as a command.
+const CUT_TOOLS = new Set(['grep', 'rg', 'ag']);
 const SEARCH_BIN = /^\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?bin\//;
 const PATTERN = '\uE001', SEARCH_LEAD = /^(?:do|then|else|time|!|\{)$/;
 export function wholePatterns(raw, read) {
@@ -688,7 +690,7 @@ export function wholePatterns(raw, read) {
   for (const { words } of read?.cmds || []) {
     let k = 0; while (words[k] && SEARCH_LEAD.test(words[k].text)) k++;
     const c = words[k]?.text;
-    if (!c || !PATTERN_FIRST.has(path.basename(c)) || (c.includes('/') && !SEARCH_BIN.test(c))) continue;
+    if (!c || !CUT_TOOLS.has(path.basename(c)) || (c.includes('/') && !SEARCH_BIN.test(c))) continue;
     for (const w of words.slice(k + 1)) if (/[;&|\n()]/.test(w.text) && /^(?:'[^']*'|"(?:[^"\\$`]|\\[\s\S]|\$(?!\())*")$/.test(w.text)) cuts.push([w.at, w.end, PATTERN]);
   }
   return cuts.length ? swap(raw, cuts) : raw;
