@@ -369,7 +369,7 @@ function readOpts(name, args) {
       continue;
     }
     for (let j = 1; j < a.length; j++) {
-      if (o.num?.includes(a[j])) { if (j + 1 === a.length && /^\d+$/.test(args[i + 1] ?? '')) i++; break; }
+      if (o.num?.includes(a[j])) { if (j + 1 === a.length && /^\s*[+-]?\d{1,18}$/.test((args[i + 1] ?? '').replace(/["'\\]/g, ''))) i++; break; }
       if (!o.short.includes(a[j])) continue;
       const rest = a.slice(j + 1);
       if (o.pat.includes(a[j])) { r.supplied = true; if (a[j] === 'e') r.given.push(rest ? [i, j + 1] : [i + 1, 0]); }
