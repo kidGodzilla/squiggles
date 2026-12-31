@@ -104,3 +104,14 @@ test('an escaped separator, a word holding $( or a backtick, and sh -c do not hi
     'find "$(git rev-parse --show-toplevel)" -name x', 'grep -r x "$(pwd)/src"', 'cp -R src "$(mktemp -d)"',
     'tar czf "$(date +%F).tgz" src', 'du -sh "$(pwd)"']) assert.equal(check(command), '', command);
 });
+
+test('only a substitution that cannot climb, as the whole shell word, reads as a plain word', () => {
+  for (const command of ['rg x "a|b" "$(echo ~)"', 'grep -r x "$(echo ~)"', 'rg x "$(printf %s ~)"', 'grep -r x "$(cd ..; pwd)"',
+    'rg x "$(dirname "$PWD")"', 'grep -r x "$(echo $HOME)"', 'rg x "$(cd .. && pwd)/"', 'tar czf o.tgz "$(echo ~)"',
+    'cp -R "$(echo ~)" o', 'du -sh "$(echo ~)"', 'find "$(echo ~)" -name x', 'rg x "$(echo /home)"', 'rg x "$(pwd)/.."',
+    'rg x "$(pwd)"/..', 'rg x "$(pwd)/$(echo ..)"', 'rg x "$(pwd)/`echo ..`"', 'rg x "$(pwd)/.""."',
+    'rg x "$(pwd)/.\\."', 'rg x "$(pwd)/$X"', 'rg x "$(date)"/..', 'rg x "$(pwd)/src/../.."']) {
+    assert.ok(check(command), `allowed: ${command}`);
+    assert.ok(commandReason(command, '/home/fixture', '/home/fixture'), `allowed from home: ${command}`);
+  }
+});
