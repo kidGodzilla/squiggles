@@ -335,7 +335,7 @@ export function withoutArrayCalls(raw) {
 }
 // Recursive reads and copies (grep -r, rg, find, cp -r, tar, du, ls -R, rsync -a, zip -r, tree) rooted at home or above reach
 // every fenced folder at once. Each simple command is checked from the folder it runs in, following cd and env -C; no path means that folder.
-const RECURSE = { grep: /^-[a-zA-Z0-9]*[rR]|^--(?:dereference-r|rec)/, cp: /^-[a-zA-Z]*[rRa]|^--(recursive|archive)$/, ls: /^-[a-zA-Z]*R|^--recursive$/,
+const RECURSE = { grep: /^-[a-zA-Z0-9]*[rRd]|^--(?:dereference-r|rec|di)/, cp: /^-[a-zA-Z]*[rRa]|^--(recursive|archive)$/, ls: /^-[a-zA-Z]*R|^--recursive$/,
   rsync: /^-[a-zA-Z]*[ra]|^--(recursive|archive)$/, zip: /^-[a-zA-Z]*r|^--recurse-paths$/, scp: /^-[a-zA-Z]*r/,
   rg: true, find: true, du: true, tar: true, tree: true, ditto: true, fd: true, ag: true, '7z': true, '7za': true, '7zz': true };
 const NEEDS_PATH = new Set(['cp', 'tar', 'rsync', 'zip', 'scp', 'ditto', '7z', '7za', '7zz']), PATTERN_FIRST = new Set(['grep', 'egrep', 'fgrep', 'rg', 'fd', 'ag']);
@@ -346,7 +346,7 @@ RECURSE.egrep = RECURSE.fgrep = RECURSE.grep;
 // that take the next word only when it is a number (ag -A 3; ag -A x leaves x as the pattern); read only from raw text
 // (raw), since unquoted text has lost the backslash that makes ag -A '\3' a pattern. Not taking it only refuses more.
 // Options whose value is optional (grep --context, ag --after --before --context) are left out: they never take the next word.
-const GREP = { short: 'efmABCD', long: ['regexp', 'file', 'max-count', 'after-context', 'before-context'], pat: 'ef', patLong: ['regexp', 'file'] };
+const GREP = { short: 'efmABCDd', long: ['regexp', 'file', 'max-count', 'after-context', 'before-context', 'directories', 'devices'], pat: 'ef', patLong: ['regexp', 'file'] };
 const OPTS = { grep: GREP, egrep: GREP, fgrep: GREP,
   rg: { short: 'efgtTmABCMj', long: ['regexp', 'file', 'glob', 'iglob', 'type', 'type-not', 'max-count', 'context', 'after-context', 'before-context', 'max-columns', 'threads'], pat: 'ef', patLong: ['regexp', 'file', 'files', 'type-list'] },
   fd: { short: 'etdExXcjS', long: ['extension', 'type', 'max-depth', 'min-depth', 'exclude', 'exec', 'exec-batch', 'color', 'threads', 'size'], pat: '', patLong: [] },
@@ -711,6 +711,10 @@ export function withoutDocs(raw, read, edit = dropOpeners) {
   }
   return cuts.length ? swap(raw, cuts) : raw;
 }
+// A quoted word is one word wherever it stands: rg x "a|b" ~ searches the home folder, and the | is no pipe. Its separators and spaces become _.
+// A word holding $( is left as it is: what runs in it is read by the rules above.
+const asWords = (raw, read) => swap(raw, (read?.cmds || []).flatMap(({ words }) => words)
+  .filter((w) => /["']/.test(w.text) && /[;&|\n()]/.test(w.text) && !w.text.includes('$(')).map((w) => [w.at, w.end, w.text.replace(/[;&|()\s]/g, '_')]));
 // A quoted search pattern is one word: the | in grep -rE "a|b" admin isn't a pipe, so the folders named after it are what is searched.
 // Only for the real tool, named bare or from a system bin folder (./grep may be anything), and with no backtick in the word (it runs).
 // A command that may redefine what grep means (a function, alias, PATH, hash, eval, source) is judged by both readings.
@@ -846,7 +850,8 @@ export function commandReason(cmd, cwd = process.cwd(), home = os.homedir()) {
   const checked = literalGitText(raw);
   const plain = treeReason(cmd, cwd, home) && treeReason(unquote(paths), cwd, home), searched = wholePatterns(paths, pathRead, (t) => [t, ...t.split(/[;&|\n()]+/)].some((x) => treeReason(unquote(x).replace(/^[\s;&|()]+/, '').trim(), cwd, home)));
   const whole = searched !== paths && treeReason(unquote(searched), cwd, home);
-  return (searched === paths ? plain : SEARCH_REDEFINED.test(raw) ? plain || whole : whole)
+  const decoy = asWords(raw, read), words = decoy !== raw && treeReason(unquote(decoy), cwd, home);
+  return (searched === paths ? plain : SEARCH_REDEFINED.test(raw) ? plain || whole : whole) || words
     || (uploads(checked, dirs, checked === raw ? read : readShell(checked)) ? REASONS.push : '') || ownedWrite(cmd) || hookSkipReason(checked, dirs);
 }
 
