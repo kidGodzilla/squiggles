@@ -100,5 +100,7 @@ test('an escaped separator, a word holding $( or a backtick, and sh -c do not hi
     assert.ok(check(command), `allowed: ${command}`);
   }
   for (const command of ['rg x a\\|b project', 'grep -r "$(echo a)|b" src', `sh -c 'rg x "a|b" project'`,
-    `bash -c 'git status'`, 'echo "`date`|x" ~', `cd src && sh -c 'rg needle ..'`]) assert.equal(check(command), '', command);
+    `bash -c 'git status'`, 'echo "`date`|x" ~', `cd src && sh -c 'rg needle ..'`,
+    'find "$(git rev-parse --show-toplevel)" -name x', 'grep -r x "$(pwd)/src"', 'cp -R src "$(mktemp -d)"',
+    'tar czf "$(date +%F).tgz" src', 'du -sh "$(pwd)"']) assert.equal(check(command), '', command);
 });

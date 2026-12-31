@@ -717,7 +717,7 @@ export function withoutDocs(raw, read, edit = dropOpeners) {
 const asWords = (raw, blank) => {
   const flat = blank ? raw.replace(/`[^`]*`/g, (m) => '_'.repeat(m.length)) : raw, read = readShell(flat);
   return swap(flat, (read?.cmds || []).flatMap(({ words }) => words)
-    .filter((w) => /["'\\]/.test(w.text) && /[;&|\n()]/.test(w.text)).map((w) => [w.at, w.end, w.text.replace(/[;&|()\s]/g, '_')]));
+    .filter((w) => /["'\\]/.test(w.text) && /[;&|\n()]/.test(w.text)).map((w) => [w.at, w.end, w.text.replace(/\$\(/g, '__').replace(/[;&|()\s]/g, '_')]));
 };
 // The script a shell runs with -c (sh -c 'rg x "a|b" ~'), outer quotes taken off, and where its command starts; judged as a
 // command of its own, from the folder the command has cd'd to by then.
