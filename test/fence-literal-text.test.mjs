@@ -78,3 +78,15 @@ test('ag -A, -B and -C take the next word only when it is a number', () => {
   }
   for (const command of ['ag -A 3 "a|b" project', 'ag -C 2 x project', 'ag -A x project', 'ag -A "3" "a|b" project']) assert.equal(check(command), '', command);
 });
+
+test('a quoted word is one word wherever it stands, and grep -d recurse is recursive', () => {
+  const folder = '"$HOME/(a)/.."';
+  for (const command of ['rg x "a|b" ~', 'grep -r x "a;b" ~', 'grep -r -e x "a|b" ~', 'ag x "a|b" ~', 'tar czf /tmp/o.tgz "a;b" ~',
+    'grep -d recurse x ~', 'grep --dir recurse x ~', 'grep --directories=recurse x ~', 'grep -drecurse x ~',
+    'ag -A x "a|b" ~', 'ag -A $N "a|b" ~', 'ag --after 3 "a|b" ~',
+    ...[`'-re'"a|b"`, '"-re" "a|b"', `'-r'e"a|b"`, `-r'e'"a|b"`].map((o) => `grep ${o} ${folder}`)]) {
+    assert.ok(check(command), `allowed: ${command}`);
+  }
+  for (const command of ['grep -r "a|b" src', 'grep -rE "a|b" project', 'grep -d skip x project', 'grep -r "a | b" project',
+    'git commit -m "fix (a|b); ok" && git status']) assert.equal(check(command), '', command);
+});
