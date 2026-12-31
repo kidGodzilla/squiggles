@@ -90,3 +90,17 @@ test('a quoted word is one word wherever it stands, and grep -d recurse is recur
   for (const command of ['grep -r "a|b" src', 'grep -rE "a|b" project', 'grep -d skip x project', 'grep -r "a | b" project',
     'git commit -m "fix (a|b); ok" && git status']) assert.equal(check(command), '', command);
 });
+
+test('an escaped separator, a word holding $( or a backtick, and sh -c do not hide a home search', () => {
+  for (const command of ['rg x a\\|b ~', 'rg x a\\;b ~', 'grep -r x a\\|b ~', 'grep -r x a\\;b ~',
+    'rg x "a|$(b)" ~', 'rg x "$(echo a)|b" ~', 'rg "`echo`|b" x ~', 'rg x "`echo a`|b" ~',
+    `sh -c 'rg x "a|b" ~'`, `bash -lc "rg x 'a|b' ~"`, `/bin/zsh -c 'grep -r x a ~'`,
+    "echo '`'; rg x \"a|b\" ~ '`'", "echo '`'; tar cf o \"a|b\" ~ '`'", "echo '`'; cp -R '(a)' ~ '`'",
+    `cd .. && cd project && sh -c 'rg x "a|b" ..'`]) {
+    assert.ok(check(command), `allowed: ${command}`);
+  }
+  for (const command of ['rg x a\\|b project', 'grep -r "$(echo a)|b" src', `sh -c 'rg x "a|b" project'`,
+    `bash -c 'git status'`, 'echo "`date`|x" ~', `cd src && sh -c 'rg needle ..'`,
+    'find "$(git rev-parse --show-toplevel)" -name x', 'grep -r x "$(pwd)/src"', 'cp -R src "$(mktemp -d)"',
+    'tar czf "$(date +%F).tgz" src', 'du -sh "$(pwd)"']) assert.equal(check(command), '', command);
+});

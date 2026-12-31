@@ -711,10 +711,26 @@ export function withoutDocs(raw, read, edit = dropOpeners) {
   }
   return cuts.length ? swap(raw, cuts) : raw;
 }
-// A quoted word is one word wherever it stands: rg x "a|b" ~ searches the home folder, and the | is no pipe. Its separators and spaces become _.
-// A word holding $( is left as it is: what runs in it is read by the rules above.
-const asWords = (raw, read) => swap(raw, (read?.cmds || []).flatMap(({ words }) => words)
-  .filter((w) => /["']/.test(w.text) && /[;&|\n()]/.test(w.text) && !w.text.includes('$(')).map((w) => [w.at, w.end, w.text.replace(/[;&|()\s]/g, '_')]));
+// A quoted or escaped word is one word wherever it stands: rg x "a|b" ~ and rg x a\|b ~ search the home folder; that | is no pipe.
+// Its separators and spaces become _. Read as written, and again with backtick spans blanked so the shell reader can split the rest.
+// Only ever refuses more: what runs inside $( ) or backticks is judged by the other readings.
+const asWords = (raw, blank) => {
+  const flat = blank ? raw.replace(/`[^`]*`/g, (m) => '_'.repeat(m.length)) : raw, read = readShell(flat);
+  return swap(flat, (read?.cmds || []).flatMap(({ words }) => words)
+    .filter((w) => /["'\\]/.test(w.text) && /[;&|\n()]/.test(w.text)).map((w) => [w.at, w.end, w.text.replace(/\$\(/g, '__').replace(/[;&|()\s]/g, '_')]));
+};
+// The script a shell runs with -c (sh -c 'rg x "a|b" ~'), outer quotes taken off, and where its command starts; judged as a
+// command of its own, from the folder the command has cd'd to by then.
+const SHELL_NAME = /^(?:\/usr)?(?:\/bin\/)?(?:ba|z|da|k)?sh$/;
+const shellScripts = (read) => (read?.cmds || []).flatMap(({ words }) => {
+  const k = envPrefix(words);
+  if (!SHELL_NAME.test(unquote(words[k]?.text || ''))) return [];
+  const c = words.findIndex((w, j) => j > k && /^-[a-z]*c[a-z]*$/.test(w.text)), t = c > 0 ? words[c + 1]?.text : '';
+  const m = /^'([^']*)'$/.exec(t || '') || /^"((?:[^"\\]|\\.)*)"$/s.exec(t || '');
+  const at = words[0].at;
+  return m ? [[m[0][0] === '"' ? m[1].replace(/\\(["\\$`])/g, '$1') : m[1], at]] : t ? [[t, at]] : [];
+});
+let shellDepth = 0;
 // A quoted search pattern is one word: the | in grep -rE "a|b" admin isn't a pipe, so the folders named after it are what is searched.
 // Only for the real tool, named bare or from a system bin folder (./grep may be anything), and with no backtick in the word (it runs).
 // A command that may redefine what grep means (a function, alias, PATH, hash, eval, source) is judged by both readings.
@@ -850,8 +866,10 @@ export function commandReason(cmd, cwd = process.cwd(), home = os.homedir()) {
   const checked = literalGitText(raw);
   const plain = treeReason(cmd, cwd, home) && treeReason(unquote(paths), cwd, home), searched = wholePatterns(paths, pathRead, (t) => [t, ...t.split(/[;&|\n()]+/)].some((x) => treeReason(unquote(x).replace(/^[\s;&|()]+/, '').trim(), cwd, home)));
   const whole = searched !== paths && treeReason(unquote(searched), cwd, home);
-  const decoy = asWords(raw, read), words = decoy !== raw && treeReason(unquote(decoy), cwd, home);
-  return (searched === paths ? plain : SEARCH_REDEFINED.test(raw) ? plain || whole : whole) || words
+  const words = [...new Set([asWords(raw, false), asWords(raw, true)])].map((d) => d !== raw && treeReason(unquote(d), cwd, home)).find(Boolean);
+  let inner = '';
+  if (shellDepth < 4) { shellDepth++; try { inner = shellScripts(read).map(([s, at]) => commandReason(s, cdDirs(unquote(raw.slice(0, at)), cwd, home).at(-1), home)).find(Boolean) || ''; } finally { shellDepth--; } }
+  return (searched === paths ? plain : SEARCH_REDEFINED.test(raw) ? plain || whole : whole) || words || inner
     || (uploads(checked, dirs, checked === raw ? read : readShell(checked)) ? REASONS.push : '') || ownedWrite(cmd) || hookSkipReason(checked, dirs);
 }
 
