@@ -90,3 +90,13 @@ test('a quoted word is one word wherever it stands, and grep -d recurse is recur
   for (const command of ['grep -r "a|b" src', 'grep -rE "a|b" project', 'grep -d skip x project', 'grep -r "a | b" project',
     'git commit -m "fix (a|b); ok" && git status']) assert.equal(check(command), '', command);
 });
+
+test('an escaped separator, a word holding $( or a backtick, and sh -c do not hide a home search', () => {
+  for (const command of ['rg x a\\|b ~', 'rg x a\\;b ~', 'grep -r x a\\|b ~', 'grep -r x a\\;b ~',
+    'rg x "a|$(b)" ~', 'rg x "$(echo a)|b" ~', 'rg "`echo`|b" x ~', 'rg x "`echo a`|b" ~',
+    `sh -c 'rg x "a|b" ~'`, `bash -lc "rg x 'a|b' ~"`, `/bin/zsh -c 'grep -r x a ~'`]) {
+    assert.ok(check(command), `allowed: ${command}`);
+  }
+  for (const command of ['rg x a\\|b project', 'grep -r "$(echo a)|b" src', `sh -c 'rg x "a|b" project'`,
+    `bash -c 'git status'`, 'echo "`date`|x" ~']) assert.equal(check(command), '', command);
+});
