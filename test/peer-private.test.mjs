@@ -50,7 +50,9 @@ test('owner, lead and no squiggle pass', () => {
 });
 
 test('a peer\'s ordinary work passes: walks from above, its own files, the Glob tool', () => {
-  for (const c of ['grep -r x .', 'grep -r x squiggles', 'ls squiggles/sam', 'git status', 'cat squiggles/ann/journal.md', 'cat squiggles/ann/private/note.md']) assert.equal(sh(c), '', c);
+  // The data folder itself holds the keys, so a recursive read of it is refused; no squiggle starts there.
+  assert.equal(sh('grep -r x .'), REASONS.keys);
+  for (const c of ['grep -r x squiggles', 'ls squiggles/sam', 'git status', 'cat squiggles/ann/journal.md', 'cat squiggles/ann/private/note.md']) assert.equal(sh(c), '', c);
   assert.equal(peer({ path: 'squiggles' }), '');
   assert.equal(check({ tool_name: 'Glob', tool_input: { pattern: '**/*.md' }, cwd: root }, 'ann'), '');
 });
