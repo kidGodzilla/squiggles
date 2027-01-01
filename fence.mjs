@@ -1431,8 +1431,24 @@ function peerCheck(tool, input, o) {
     if (!kdSeen.has(m)) kdSeen.set(m, keyDir(abs, v));
     return kdSeen.get(m);
   });
-  const keyDirRead = (cmd) => kd.length > 0 && !!eachCommand(cmd, cwd, home, (name, args, cur) =>
-    ((walked(name, args) ?? (FILE_READERS.has(name) ? args.filter((w) => !w.startsWith('-')) : [])).some((w) => atKeyDir(w, cur)) ? REASONS.keys : ''));
+  // $(...) naming the folder ($(echo ~/k), $(cd ~/k && pwd)) stands for it, and $D for every value the command gives D.
+  const subbed = (cmd) => cmd.replace(/\$\(([^()]*)\)/g, (m, s) => s.split(/[\s;&|<>]+/).find((w) => atKeyDir(w, cwd)) ?? m);
+  const valSeen = new Map(), values = (w, cmd) => {
+    const m = w.match(/^\$(?:(\w+)|\{(\w+)\})(\/.*)?$/); if (!m) return [w];
+    const n = m[1] || m[2];
+    if (!valSeen.has(n)) valSeen.set(n, [...cmd.matchAll(new RegExp(`(?:^|[\\s;&|(])${n}=([^\\s;&|()<>]*)`, 'g'))].map((a) => a[1]));
+    return [w, ...valSeen.get(n).map((v) => v + (m[3] || ''))];
+  };
+  const keyDirRead = (cmd) => kd.length > 0 && !valSeen.clear() && !!eachCommand(subbed(cmd), cwd, home, (name, args, cur) =>
+    ((walked(name, args) ?? (FILE_READERS.has(name) ? args.filter((w) => !w.startsWith('-')) : [])).some((w) => values(w, cmd).some((v) => atKeyDir(v, cur))) ? REASONS.keys : ''));
+  // Glob lists what its pattern matches: a wildcard whose fixed part is the folder, or a folder part globbing it, lists the keys.
+  const globKeys = () => {
+    if (tool !== 'Glob' || typeof input.pattern !== 'string' || !/[*?[{]/.test(input.pattern)) return false;
+    const base = typeof input.path === 'string' && input.path.trim() ? homeWord(input.path.trim(), home) : cwd;
+    const parts = path.resolve(base, homeWord(input.pattern, home)).split('/'), i = parts.findIndex((p) => /[*?[{]/.test(p));
+    return atKeyDir(parts.slice(0, i).join('/') || '/', cwd) || atKeyDir(parts.slice(0, -1).join('/') || '/', cwd);
+  };
+  if (globKeys()) return REASONS.keys;
   let why = '';
   // only: 'keys' or 'peer' counts just that kind.
   const hit = (p, from, only) => {

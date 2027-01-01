@@ -19,9 +19,12 @@ const bash = (command) => peerReason('Bash', { command }, opt);
 test('a recursive read or copy of the key folder is refused', () => {
   for (const c of [`grep -r x ${D}`, 'grep -rn token ~/.sqd', 'grep -r x ~/.sqd/', 'rg token ~/.sqd', 'rg -uu x "$HOME/.sqd"', 'tar czf /tmp/k.tgz ~/.sqd',
 'cp -r ~/.sqd /tmp/k', 'cp -a ~/.sqd/. /tmp/k', 'rsync -a ~/.sqd/ /tmp/k', 'zip -r /tmp/k.zip ~/.sqd', 'cd ~/.sqd && tar c .',
-    'cd ~ && grep -r x .sqd', 'tar c ~/.sq*', 'grep -r x ~/.s?d', 'cat ~/.sqd/$f', 'cat ~/.sqd/`ls ~/.sqd | head -1`', 'cat "$HOME/.sqd/${F}"'])
+    'cd ~ && grep -r x .sqd', 'tar c ~/.sq*', 'grep -r x ~/.s?d', 'cat ~/.sqd/$f', 'cat ~/.sqd/`ls ~/.sqd | head -1`', 'cat "$HOME/.sqd/${F}"',
+    'K=~/.sqd; grep -r x $K', 'grep -r x $(echo ~/.sqd)', 'tar c $(cd ~/.sqd && pwd)'])
     assert.equal(bash(c), REASONS.keys, c);
   assert.equal(peerReason('Grep', { pattern: 'x', path: D }, opt), REASONS.keys);
+  for (const g of [{ pattern: '*', path: D }, { pattern: '~/.sqd/*' }, { pattern: '**/*.json', path: D }, { pattern: '~/.sq?/*' }])
+    assert.equal(peerReason('Glob', g, opt), REASONS.keys, JSON.stringify(g));
 });
 
 test('named files and subfolders in it, and home globs, pass', () => {
@@ -32,8 +35,10 @@ test('named files and subfolders in it, and home globs, pass', () => {
 
 test('ordinary commands in or about the key folder pass', () => {
   for (const c of [`git -C ${D} status`, `cd ${D} && git status`, `ls ${D}`, 'echo "keys live in ~/.sqd"', 'git commit -m "docs: ~/.sqd holds the keys"',
-    'printf "%s\\n" ~/.sqd', 'grep -n sqd README.md', 'grep -r "~/.sqd" docs'])
+    'printf "%s\\n" ~/.sqd', 'grep -n sqd README.md', 'grep -r "~/.sqd" docs', 'K=~/.sqd; ls $K', 'echo $(echo ~/.sqd)'])
     assert.equal(bash(c), '', c);
+  for (const g of [{ pattern: 'config.json', path: D }, { pattern: '~/.sqd/squiggles/*' }, { pattern: 'src/*' }])
+    assert.equal(peerReason('Glob', g, opt), '', JSON.stringify(g));
   // Run from inside it, as when the data folder is the checkout.
   for (const c of ['git status', 'git add .', 'git log -- .', 'node --check $f', 'ls', 'cat config.json'])
     assert.equal(peerReason('Bash', { command: c }, { ...opt, cwd: D }), '', c);
@@ -44,4 +49,7 @@ test('checking many folders costs about what naming them does', () => {
   time('echo warm');
   const plain = time(`echo ${dirs}`), walked = time(`grep -r x ${dirs}`);
   assert.ok(walked < plain * 4 + 100, `grep -r ${Math.round(walked)} ms, echo ${Math.round(plain)} ms`);
+  // A variable or $(echo ...) is read once per name, not once per use.
+  const v = time('V=src; grep -r x ' + Array(4000).fill('$V').join(' ')), s = time('grep -r x ' + Array.from({ length: 4000 }, (_, i) => `$(echo src/a${i})`).join(' '));
+  assert.ok(v < plain * 4 + 100 && s < plain * 4 + 100, `$V ${Math.round(v)} ms, $(echo) ${Math.round(s)} ms, echo ${Math.round(plain)} ms`);
 });
