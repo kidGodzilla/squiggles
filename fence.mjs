@@ -399,11 +399,14 @@ function varPaths(op, cmd, home) {
   else if (!cmd.match(new RegExp(`(?:^|[\\s;&|(])${n}=`))) return null;
   return vals.every(literal) ? vals.map((v) => v + more) : null;
 }
-// Each simple command with the folder it runs in: fn(name, args, folder) gives a reason or ''.
+// Each simple command with the folder it runs in: fn(name, args, folder, where it ends in cmd) gives a reason or ''.
 function eachCommand(cmd, cwd, home, fn) {
-  let cur = path.resolve(cwd);
-  for (const seg of cmd.split(/[;&|\n()`]|\$\(/)) {
+  let cur = path.resolve(cwd), at = 0;
+  const parts = cmd.split(/([;&|\n()`]|\$\()/);
+  for (let p = 0; p < parts.length; at += parts[p].length + (parts[p + 1]?.length || 0), p += 2) {
+    const seg = parts[p], off = at + seg.length; // its end: inside any group or substitution it opens with
     const w = seg.trim().split(/\s+/).filter(Boolean);
+    while (/^(\{|!|then|do|else|elif)$/.test(w[0] || '')) w.shift(); // { ls; }, if x; then ls: the command follows
     while (w.length && WRAP.test(path.basename(w[0]))) {
       const c0 = path.basename(w.shift()), flags = (arg) => { while (/^[-+]/.test(w[0] || '')) if (arg.test(w.shift())) w.shift(); };
       if (/^(bash|sh|zsh|dash)$/.test(c0)) { if (!w.some((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a))) { w.unshift(c0); break; } flags(/^[-+][oO]$|^--(rcfile|init-file)$/); continue; }
@@ -414,7 +417,7 @@ function eachCommand(cmd, cwd, home, fn) {
     const [c, ...args] = w; if (!c) continue;
     const name = path.basename(c);
     if (name === 'cd' || name === 'pushd') { const t = args[0] ? args[0].replace(homeArg(home), home) : home; cur = /^[-~]|\$/.test(t) ? home : path.resolve(cur, t); continue; }
-    const r = fn(name, args, cur); if (r) return r;
+    const r = fn(name, args, cur, off); if (r) return r;
   }
   return '';
 }
@@ -444,8 +447,56 @@ const namesOnly = (name, args) => /^(ls|du|tree)$/.test(name) || (name === 'find
   || (name === 'fd' && !args.some((a) => /^-[a-zA-Z]*[xX]|^--exec/.test(a))) || (name === 'rg' && args.includes('--files') && !args.some((a) => /^--pre/.test(a)));
 // A listing piped on stays names only if every later stage is a plain filter: xargs, parallel or a read loop would open the names.
 const NAME_FILTERS = new Set(['grep', 'egrep', 'fgrep', 'sort', 'uniq', 'head', 'tail', 'wc', 'cut', 'tr', 'column', 'nl', 'cat', 'less', 'more']);
-// In backticks or <( ), or written to a file, the names can be opened later in the same command.
-const namesPipedOn = (cmd) => /`|<\(/.test(cmd) || /(?:^|[^2>])>>?(?!&)\s*(?!\/dev\/null\b)[^\s>&]/.test(cmd) || cmd.split(/(?<!\|)\|&?(?!\|)/).slice(1).some((s) => !NAME_FILTERS.has(path.basename(s.trim().split(/\s+/).find((w) => !/^\w+=/.test(w)) || '')));
+// sed and awk rewrite names when given only a program that can't run, read or write anything.
+const SED_NAMES = /^(?:\s*(?:\d+|\$)?\s*(?:s(.)(?:\\.|(?!\1)[^\\\n])*\1(?:\\.|(?!\1)[^\\\n])*\1[gpiI\d]*|[pdq])\s*;?)+$/;
+const nameFilter = (stage) => {
+  const w = [...stage.matchAll(/'[^']*'|"(?:[^"\\]|\\.)*"|\S+/g)].map((m) => m[0]).filter((x, i, a) => i > 0 || !/^\w+=/.test(x)), n = path.basename(w[0] || '');
+  if (NAME_FILTERS.has(n)) return true;
+  if (n !== 'sed' && n !== 'awk') return false;
+  const ops = [];
+  for (let i = 1; i < w.length; i++) {
+    if (n === 'sed' && /^-[nEr]+$/.test(w[i])) continue;
+    if (n === 'awk' && /^-F./.test(w[i])) continue;
+    if (n === 'awk' && /^-[Fv]$/.test(w[i])) { i++; continue; }
+    ops.push(w[i].replace(/^(['"])([\s\S]*)\1$/, '$2'));
+  }
+  return ops.length === 1 && (n === 'sed' ? SED_NAMES.test(ops[0]) : !/getline|system|[>|]/.test(ops[0]));
+};
+// Whether a listing starting at off in s has its names opened: inside backticks, $( ), <( ) or >( ); piped on to anything but a
+// name filter; or written to a file (or fd 3+) that the rest of the command could read. Only the listing's own pipeline counts,
+// so 'npm test > log; ls' stays a plain listing. In a ( ) or { } group, the whole command is judged.
+const namesOpened = (s) => {
+  let ctx = null, seps, all;
+  const whole = () => all ??= /`|[<>$]\(/.test(s) || s.split(/(?<!\|)\|&?(?!\|)/).slice(1).some((t) => !nameFilter(t)) || writes(s) !== null;
+  const writes = (t) => { const m = t.match(/(?:^|[^2>])>>?(?!&)\s*(?!\/dev\/null\b)([^\s>&;|]+)|>&\s*[3-9]/); return m ? (m[1] ?? '') : null; };
+  return (off) => {
+    if (!ctx) { // one pass: for each index, 2 when inside a substitution, 1 in a plain group
+      seps = [...s.matchAll(/;|&&|\|\||\n|(?<![>|&])&(?![>&])/g)].map((m) => [m.index, m[0].length]);
+      ctx = new Uint8Array(s.length + 1); let tick = false, subs = 0; const stack = [];
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (c === '`') tick = !tick;
+        else if (c === '(' || c === '{') { const sub = c === '(' && /[<>$]/.test(s[i - 1] || ''); stack.push(sub); subs += sub; }
+        else if ((c === ')' || c === '}') && stack.length) subs -= stack.pop();
+        ctx[i + 1] = tick || subs ? 2 : stack.length ? 1 : 0;
+      }
+    }
+    if (ctx[off] === 2) return true;
+    if (ctx[off] === 1) return whole();
+    let lo = 0, hi = seps.length; // the first separator at or after off
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (seps[mid][0] < off) lo = mid + 1; else hi = mid; }
+    const start = lo ? seps[lo - 1][0] + seps[lo - 1][1] : 0, end = lo < seps.length ? seps[lo][0] : s.length;
+    const stages = s.slice(start, end).split(/(?<!\|)\|&?(?!\|)/);
+    let pos = start, k = 0;
+    while (k < stages.length - 1 && pos + stages[k].length < off) pos += stages[k++].length + 1;
+    const later = stages.slice(k);
+    if (later.slice(1).some((t) => !nameFilter(t))) return true;
+    const file = later.map(writes).find((x) => x !== null);
+    if (file === undefined) return false;
+    const rest = s.slice(end);
+    return file === '' || file.startsWith('(') || rest.includes(path.basename(file.replace(/["']/g, ''))) || /[*?[$`]|\b(xargs|parallel|read|mapfile|readarray|source|eval)\b|(^|[\s;&|])\.\s/.test(rest);
+  };
+};
 function walked(name, args) {
   const rx = Object.hasOwn(RECURSE, name) && RECURSE[name]; // constructor, toString... are not commands
   if (!rx || (rx !== true && !args.some((a) => rx.test(a)))) return null;
@@ -1460,23 +1511,35 @@ function peerCheck(tool, input, o) {
   // $(...) naming the folder ($(echo ~/k), $(cd ~/k && pwd)) stands for it, and $D for every value the command gives D.
   const subbed = (cmd) => cmd.replace(/\$\(([^()]*)\)/g, (m, s) => s.split(/[\s;&|<>]+/).find((w) => atKeyDir(w, cwd)) ?? m);
   // A name set only by NAME=v or for NAME in ... takes just those values; one set any other way (read, eval...) may be anything.
-  const valSeen = new Map(), values = (w, cmd) => {
+  // Read in one pass per command. Past 64 values a name keeps only those that could spell the folder or a key: a dot, slash,
+  // ~, $ or glob, or the folder's or a key's name.
+  const kdName = kd.at(-1) || '', keyNames = keys.map((k) => path.basename(k).toLowerCase());
+  const maybeKey = (v) => /^[./]|[~$`*?[{\\]|\.\./.test(v) || v === '' || (v = v.toLowerCase()).includes(kdName) || keyNames.some((k) => v.includes(k));
+  let known = null;
+  const values = (w, cmd) => {
     const m = w.replace(/["']/g, '').match(/^\$(?:(\w+)|\{(\w+)\})(\/.*)?$/); if (!m) return [w];
-    const n = m[1] || m[2];
-    if (!valSeen.has(n)) {
-      const vals = new Set([...cmd.matchAll(new RegExp(`(?:^|[\\s;&|(])${n}=([^\\s;&|()<>]*)`, 'g'))].map((a) => a[1])
-        .concat([...cmd.matchAll(new RegExp(`\\bfor\\s+${n}\\s+in\\s+([^;&|\\n]*)`, 'g'))].flatMap((a) => a[1].trim().split(/\s+/))));
-      const other = new RegExp(`\\b(read|mapfile|readarray|getopts|select)\\b[^;&|\\n]*\\b${n}\\b|\\bprintf\\s+-v\\s*${n}\\b|\\b(declare|typeset|local)\\b[^;&|\\n]*\\s-n\\b|\\beval\\b`).test(cmd);
-      valSeen.set(n, [...(vals.size && !other ? [] : ['$' + n]), ...vals]);
+    if (!known) {
+      const set = new Map(), other = new Set(), add = (n, vs) => { if (!set.has(n)) set.set(n, new Set()); for (const v of vs) set.get(n).add(v); };
+      for (const a of cmd.matchAll(/(?:^|[\s;&|(])(\w+)=([^\s;&|()<>]*)/g)) add(a[1], [a[2]]);
+      for (const a of cmd.matchAll(/\bfor\s+(\w+)\s+in\s+([^;&|\n]*)/g)) add(a[1], a[2].trim().split(/\s+/));
+      for (const a of cmd.matchAll(/\b(?:read|mapfile|readarray|getopts|select)\b([^;&|\n]*)/g)) for (const n of a[1].match(/\w+/g) || []) other.add(n);
+      for (const a of cmd.matchAll(/\bprintf\s+-v\s*(\w+)/g)) other.add(a[1]);
+      const any = /\b(declare|typeset|local)\b[^;&|\n]*\s-n\b|\beval\b/.test(cmd);
+      known = new Map();
+      for (const [n, vs] of set) { const list = [...vs]; known.set(n, [...(any || other.has(n) ? ['$' + n] : []), ...(list.length > 64 ? list.filter(maybeKey) : list)]); }
     }
-    return valSeen.get(n).map((v) => v + (m[3] || ''));
+    const n = m[1] || m[2];
+    return (known.get(n) ?? ['$' + n]).map((v) => v + (m[3] || ''));
   };
-  let pipedOn = false;
   // D=~/k; cat $D/peers.json: a value the command gives names a key file.
   const isKey = (abs, p) => { const a = reach(abs, p); return a >= 0 && a < keys.length; };
-  const verdict = new Map(), keyDirRead = (cmd) => kd.length > 0 && !valSeen.clear() && !verdict.clear() && ((pipedOn = namesPipedOn(cmd)), true) && !!eachCommand(subbed(cmd), cwd, home, (name, args, cur) => {
+  const verdict = new Map(), keyDirRead = (cmd) => {
+    if (!kd.length) return false;
+    known = null; verdict.clear();
+    const sub = subbed(cmd), opened = namesOpened(sub);
+    return !!eachCommand(sub, cwd, home, (name, args, cur, off) => {
     const listing = namesOnly(name, args);
-    if (listing && !pipedOn) return '';
+    if (listing && !opened(off)) return '';
     // Piped on to something that opens them, the names listed are read: every folder it lists, . when it names none.
     let ops = walked(name, [...args]) ?? (FILE_READERS.has(name) ? readerOps(name, args) : []);
     if (listing) { const named = args.filter((x) => !x.startsWith('-')); ops = [...ops, ...(named.length ? named : ['.'])]; }
@@ -1487,7 +1550,8 @@ function peerCheck(tool, input, o) {
       if (!verdict.has(k)) verdict.set(k, values(w, cmd).some((v) => atKeyDir(v, cur) || (v !== w && isKey(path.resolve(cur, homeWord(v, home)), v))));
       return verdict.get(k);
     }) ? REASONS.keys : '';
-  });
+    });
+  };
   // Glob lists what its pattern matches: a wildcard whose fixed part is the folder, or a folder part globbing it, lists the keys.
   const globKeys = () => {
     if (tool !== 'Glob' || typeof input.pattern !== 'string' || !/[*?[{]/.test(input.pattern)) return false;

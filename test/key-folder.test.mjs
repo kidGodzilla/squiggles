@@ -59,13 +59,25 @@ test('a pattern, program, destination, known variable or name listing is no read
 test('a name listing piped, substituted or saved for something that opens the names reads the folder', () => {
   for (const c of [`find ${D} -type f | xargs cat`, `find ${D} -type f -print0 | xargs -0 cat`, `rg --files ${D} | xargs cat`, `du -a ${D} | cut -f2 | xargs cat`,
     `find ${D} | while read f; do cat $f; done`, `ls ${D} | parallel cat`, `rg --pre cat --files ${D}`, `D=${D}; cat $D/peers.json`, `D=${D}; cat $D/pe*`,
-    `cat \`find ${D} -type f\``, `xargs cat < <(find ${D} -type f)`, `find ${D} -type f > /tmp/l; xargs cat < /tmp/l`, `find ${D} -type f >> /tmp/l`,
-    `find ${D} -type f &> /tmp/l; xargs cat < /tmp/l`, `find ${D} -type f &>> /tmp/l`])
+    `cat \`find ${D} -type f\``, `xargs cat < <(find ${D} -type f)`, `find ${D} -type f > /tmp/l; xargs cat < /tmp/l`, `find ${D} -type f >> /tmp/l; cat /tmp/l | xargs cat`,
+    `ls ${D} | sort > /tmp/l; xargs cat < /tmp/l`, `ls ${D} >&3`, `find ${D} -type f > >(xargs cat)`,`(ls ${D}; echo) | xargs cat`, `ls ${D} | tee /tmp/l | xargs cat`,
+    `ls ${D} | sed 's/^/cat /' | sh`, `ls ${D} | awk '{system("cat " $1)}'`, `ls ${D} | sed -n 's/x/y/w /tmp/o'`, `ls ${D} | awk '{print > "/tmp/o"}'`,
+    `find ${D} -type f &> /tmp/l; xargs cat < /tmp/l`, `find ${D} -type f &>> /tmp/l; xargs cat < /tmp/l`])
     assert.equal(bash(c), REASONS.keys, c);
   // Filters that only print the names, and listings elsewhere piped on, pass.
   for (const c of [`find ${D} -type f | sort | head`, `ls ${D} | grep json | wc -l`, `rg --files ${D} || echo none`, 'find src | xargs cat', `D=${D}; cat $D/config.json`,
-    `find ${D} -type f 2> /tmp/err`, `ls ${D} > /dev/null`, `du -a ${D} 2>&1 | sort`, `ls ${D} >&2`, `ls ${D} &> /dev/null`])
+    `find ${D} -type f 2> /tmp/err`, `ls ${D} > /dev/null`, `du -a ${D} 2>&1 | sort`, `ls ${D} >&2`, `ls ${D} &> /dev/null`,
+    `find ${D} -type f >> /tmp/l`, `find ${D} -type f &>> /tmp/l`, `du -sh ${D} | awk '{print $1}'`, `ls ${D} | sed 's/x/y/'`])
     assert.equal(bash(c), '', c);
+});
+
+test('only the listing\'s own pipeline decides whether its names are opened', () => {
+  const inD = (command) => peerReason('Bash', { command }, { ...opt, cwd: D });
+  for (const c of ['node --test > /tmp/log 2>&1; ls', 'npm test 2>&1 | tee /tmp/log; ls -la', 'mkdir -p out && ls -la && echo x >> notes.txt',
+    'echo `date`; ls', 'ls && git diff | node x.mjs', "du -sh . | awk '{print $1}'", "ls | sed 's/x/y/'", 'ls > /tmp/names.txt'])
+    assert.equal(inD(c), '', c);
+  for (const c of ['ls | xargs cat', 'find . -type f > /tmp/l; xargs cat < /tmp/l', 'cat `ls`', 'xargs cat < <(find . -type f)', '{ ls; } | xargs cat'])
+    assert.equal(inD(c), REASONS.keys, c);
 });
 
 test('checking many folders costs about what naming them does', () => {
@@ -79,6 +91,13 @@ test('checking many folders costs about what naming them does', () => {
   // Many assignments of one name, used many times: each value is checked once.
   const many = time('D=a; '.repeat(1500) + 'cat $D '.repeat(1500));
   assert.ok(many < plain * 4 + 100, `1500 D= and $D ${Math.round(many)} ms, echo ${Math.round(plain)} ms`);
+  // Many values of one name used many ways, and many names: read once per command.
+  const vals = time(Array.from({ length: 1500 }, (_, i) => `D=a${i}; `).join('') + Array.from({ length: 300 }, (_, i) => `cat $D/i${i}`).join('; '));
+  const names = time('cat ' + Array.from({ length: 2000 }, (_, i) => `$V${i}`).join(' '));
+  assert.ok(vals < plain * 4 + 100 && names < plain * 4 + 100, `1500 values x 300 uses ${Math.round(vals)} ms, 2000 names ${Math.round(names)} ms, echo ${Math.round(plain)} ms`);
+  // Many listings, each in its own pipeline, are judged once each.
+  const lists = time('ls src; '.repeat(3000));
+  assert.ok(lists < plain * 4 + 100, `3000 listings ${Math.round(lists)} ms, echo ${Math.round(plain)} ms`);
   // A long pipe after a listing is read once.
   const piped = time('ls src ' + '| sort '.repeat(4000));
   assert.ok(piped < plain * 4 + 100, `4000 pipes ${Math.round(piped)} ms, echo ${Math.round(plain)} ms`);
