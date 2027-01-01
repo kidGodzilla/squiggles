@@ -838,7 +838,7 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
   const s = loadSquiggle(id);
   if (!s) throw new Error(`no squiggle ${id}`);
   const r = R(id);
-  if (r.status !== 'working' && !fs.existsSync(home(s.cwd))) {
+  if (r.status !== 'working' && s.cwd && !fs.existsSync(home(s.cwd))) {
     const why = `its folder is gone: ${s.cwd}. Point it at one that exists: set ${id} cwd <path>`;
     emit(id, { k: 'log', text: why, priv: audience.privOf(ch, from === 'owner' ? human || 'owner' : '') }); return setStatus(id, 'error', why);
   }
