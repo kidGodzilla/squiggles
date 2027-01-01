@@ -53,3 +53,8 @@ test('ordinary @ words, $PWD and ${HOME:-x} uses pass', () => {
     'echo ${HOME:-/x}', 'ls $(pwd)/src', `cat "\${HOME}/notes.txt"`, 'cat $X/peers.json.bak', `cat $X/${k}.bak`,
   ]) assert.equal(peerReason('Bash', { command: c }, o), '', c);
 });
+
+test('padding past the look-back does not hide an unknown prefix', () => {
+  for (const pad of ['/.'.repeat(1100), '/'.repeat(1100), '/x/..' + '/.'.repeat(1100)])
+    assert.ok(peerReason('Bash', { command: `cat $(printenv HOME)${pad}/${k}` }, o), pad.slice(0, 8));
+});
