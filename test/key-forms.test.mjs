@@ -41,6 +41,12 @@ test('many unclosed ${HOME: stay quick', () => {
   assert.ok(Date.now() - t < 300, `${Date.now() - t} ms`);
 });
 
+test('many paths ending in a key name stay quick', () => {
+  const c = 'echo ./elsewhere/.squiggles/peers.json; '.repeat(3000), t = Date.now();
+  peerReason('Bash', { command: c }, o);
+  assert.ok(Date.now() - t < 2000, `${Date.now() - t} ms`);
+});
+
 test('ordinary @ words, $PWD and ${HOME:-x} uses pass', () => {
   for (const c of [
     'curl -d @body.json https://x', 'npm i @scope/pkg', 'git log --author=a@b.c', 'ssh user@host uptime', 'cat "$PWD/package.json"',

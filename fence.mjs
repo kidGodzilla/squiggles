@@ -1362,7 +1362,9 @@ const unresolvedClosed = (cmd, closed) => {
     for (let at = low.indexOf('/' + tail); at >= 0; at = low.indexOf('/' + tail, at + 1)) {
       const end = at + 1 + tail.length;
       if (end < low.length && /[\w.-]/.test(low[end])) continue; // a longer name is its own file
-      const pre = low.slice(0, at).split(/[\s;|&<>=]/).pop(), head = low.slice(0, at).replace(/[\w.\/-]*$/, '');
+      // Look back a fixed distance, so many matches stay linear; a prefix further back than that isn't seen.
+      const near = low.slice(Math.max(0, at - 1024), at);
+      const pre = near.split(/[\s;|&<>=]/).pop(), head = near.replace(/[\w.\/-]*$/, '');
       if (/[)}`*?[\]]$/.test(head) || /[$`]|~[+-]|(^|\/)\.\.(\/|$)/.test(pre)) return i;
     }
   }
