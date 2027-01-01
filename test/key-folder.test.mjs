@@ -56,12 +56,14 @@ test('a pattern, program, destination, known variable or name listing is no read
     assert.equal(peerReason('Bash', { command: c }, { ...opt, cwd: D }), REASONS.keys, c);
 });
 
-test('a name listing piped to something that opens the names reads the folder', () => {
+test('a name listing piped, substituted or saved for something that opens the names reads the folder', () => {
   for (const c of [`find ${D} -type f | xargs cat`, `find ${D} -type f -print0 | xargs -0 cat`, `rg --files ${D} | xargs cat`, `du -a ${D} | cut -f2 | xargs cat`,
-    `find ${D} | while read f; do cat $f; done`, `ls ${D} | parallel cat`, `rg --pre cat --files ${D}`, `D=${D}; cat $D/peers.json`, `D=${D}; cat $D/pe*`])
+    `find ${D} | while read f; do cat $f; done`, `ls ${D} | parallel cat`, `rg --pre cat --files ${D}`, `D=${D}; cat $D/peers.json`, `D=${D}; cat $D/pe*`,
+    `cat \`find ${D} -type f\``, `xargs cat < <(find ${D} -type f)`, `find ${D} -type f > /tmp/l; xargs cat < /tmp/l`, `find ${D} -type f >> /tmp/l`])
     assert.equal(bash(c), REASONS.keys, c);
   // Filters that only print the names, and listings elsewhere piped on, pass.
-  for (const c of [`find ${D} -type f | sort | head`, `ls ${D} | grep json | wc -l`, `rg --files ${D} || echo none`, 'find src | xargs cat', `D=${D}; cat $D/config.json`])
+  for (const c of [`find ${D} -type f | sort | head`, `ls ${D} | grep json | wc -l`, `rg --files ${D} || echo none`, 'find src | xargs cat', `D=${D}; cat $D/config.json`,
+    `find ${D} -type f 2> /tmp/err`, `ls ${D} > /dev/null`, `du -a ${D} 2>&1 | sort`, `ls ${D} >&2`])
     assert.equal(bash(c), '', c);
 });
 
