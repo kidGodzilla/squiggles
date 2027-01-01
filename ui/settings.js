@@ -27,15 +27,14 @@ function renderSettings() {
       <div class="who"><div class="tile mini">${avatarSVG(p, undefined, 'sm' + p.gid + '_')}</div><div><b>${esc(s.name)}</b><small>${mine ? `Uses ${esc(GENS[SET.gen].name)}` : `Uses ${esc(GENS[P(id).gen].name)}`}</small></div></div>
       <button class="chip" data-use="${id}"${mine && own ? ' disabled' : ''}>Use for ${esc(s.name)}</button></div>`;
   }).join('');
-  setTalk(); renderSetSqs(); renderDefaults(); renderSlots(); renderPass();
+  setTalk(); renderSetSqs(); renderDefaults(); renderClis(); renderSlots(); renderPass();
 }
 // Squiggles card: model, effort, cadence, paused and pack per squiggle; each change posts to /update, like the CLI's set and look.
 // Option lists shared by the Squiggles and Team defaults cards. A value outside the list (set from the CLI) is kept and shown.
 const withCur = (l, cur) => (cur != null && cur !== '' && !l.includes(cur) ? [...l, cur] : l), opt = (v, cur, label) => `<option value="${esc(v)}"${String(cur ?? '') === String(v) ? ' selected' : ''}>${esc(label)}</option>`;
 const cap = (m) => ({ xhigh: 'Extra high' })[m] || m[0].toUpperCase() + m.slice(1);
 const every = (m) => (!m ? 'Only when asked' : m % 1440 === 0 ? (m === 1440 ? 'Daily' : `Every ${m / 1440} days`) : m % 60 === 0 ? (m === 60 ? 'Hourly' : `Every ${m / 60} hours`) : `Every ${m} min`);
-// pi: a squiggle's own model may be one of config.pi; team defaults may not.
-const modelOpts = (cur, pi) => withCur(['', 'opus', 'sonnet', 'gpt-6.1-sol', ...(pi ? [...(S.piModels || []), ...(S.cursorModels || [])] : [])], cur).map((m) => opt(m, cur, m ? modelName(m) : 'Default (Opus 5.5)')).join('');
+const modelOpts = (cur) => modelOptions(cur); // room.js: grouped by CLI
 const effortOpts = (cur, lead) => withCur(['', 'low', 'medium', 'high', 'xhigh', 'max'], cur).map((m) => opt(m, cur, m ? cap(m) : lead ? 'Default' : 'Medium (default)')).join('');
 const everyOpts = (cur) => withCur([0, 15, 30, 60, 180, 360, 720, 1440], cur || 0).sort((x, y) => x - y).map((m) => opt(m, cur || 0, every(m))).join('');
 // Passcode card. CLI: room passcode.
@@ -87,6 +86,15 @@ $('#setDefaults').onchange = async (e) => {
   if (!r || r.error) { renderDefaults(); return toast(r?.error || 'Not saved'); } // put the select back
   toast('Saved team defaults');
 };
+// AI CLIs: what's installed, signed in and offered. CLI: providers [look].
+function renderClis() {
+  $('#setClis').innerHTML = (S.found?.list || []).filter((p) => p.installed).map((p) => `<p><b>${esc(p.label)}</b> ${esc(p.why ? p.why[0].toUpperCase() + p.why.slice(1) : p.runs ? 'Ready' : 'Installed. Squiggles can’t run on it yet')}${p.models.length && p.id !== 'claude' ? `, ${p.models.length} models${p.stale ? ' when last seen' : ''}` : ''}${p.why === 'signed out' ? `. Run <code>${esc(p.login)}</code>` : ''}${p.setup ? `. Once: <code>${esc(p.setup)}</code>` : ''}</p>`).join('') || '<p>None found yet.</p>';
+}
+$('#cliLook').onclick = async (e) => {
+  e.target.disabled = true; const r = await api('/providers', {}).finally(() => { e.target.disabled = false; });
+  if (!r || r.error) return toast(r?.error || 'Could not look');
+  setModels(await api('/room')); renderSettings(); toast('Looked again');
+};
 // Turns at once: room.json slots per provider. CLI: slots.
 const SLOT_NAMES = { claude: 'Claude', codex: 'Codex', pi: 'Pi', cursor: 'Cursor' };
 async function renderSlots() {
@@ -110,7 +118,7 @@ function renderSetSqs() {
   $('#setSqs').innerHTML = `<table class="sqtable"><thead><tr><th scope="col">Squiggle</th><th scope="col">Model</th><th scope="col">Effort</th><th scope="col">Wakes</th><th scope="col">Trust</th><th scope="col">Pack</th><th scope="col">Paused</th><th scope="col" title="Closes this squiggle's transcript and journal to other squiggles. The lead and you still read them.">Private</th></tr></thead><tbody>` + S.order.map((id) => {
     const s = S.sq[id], own = s.look ? parseLook(s.look).gen : '';
     return `<tr data-sq="${id}"><th scope="row"><span class="sqname"><span class="tile mini">${avatarSVG(P(id), undefined, 'sq' + P(id).gid + '_')}</span><b>${esc(s.name)}</b></span></th>
-      ${cell('Model', `<select data-f="model">${modelOpts(s.model, true)}</select>`)}
+      ${cell('Model', `<select data-f="model">${modelOpts(s.model)}</select>`)}
       ${cell('Effort', `<select data-f="effort">${effortOpts(s.effort, s.lead)}</select>`)}
       ${cell('Wakes', `<select data-f="every">${everyOpts(s.every)}</select>`)}
       ${s.lead ? '<td></td>' : cell('Trust', `<select data-f="trust" title="${esc(TRUST_HINT)}">${trustOpts(s.trust)}</select>`)}

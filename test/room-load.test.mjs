@@ -17,7 +17,7 @@ const room = (answers, open = ['boss', 'ann']) => {
   };
   const stubs = {
     S, B: { view: 'lead' }, api, asMe: () => 'human=', toast: (m) => toasts.push(m), apply: (id, ev) => applied.push([id, ev]),
-    showLimit() {}, rxPower() {}, roomGen() {}, renderStage() {}, paintTile() {}, renderJoinCast() {},
+    showLimit() {}, setModels() {}, rxPower() {}, roomGen() {}, renderStage() {}, paintTile() {}, renderJoinCast() {},
     lastStep() {}, lateLooks() {}, renderPresent() {}, esc: (t) => t,
     document: { querySelectorAll: () => [], getElementById: () => null }, window: {}, setTimeout: (f) => queueMicrotask(f),
   };

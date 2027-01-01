@@ -63,7 +63,7 @@ import { createInbox } from './inbox.mjs';
 import { createHumans } from './humans.mjs';
 import { createChatLists, seedList, shapeFor, LIST_OPS } from './chat-lists.mjs';
 import { channels as chatChannels, browse as chatBrowse, streamFor as chatStream, route as chatRoute, channelId as chatId, recent as chatRecent, personDm } from './chat.mjs';
-import { startOnCodex } from './starter.mjs';
+import { CLIS, sense, startWith, nothingReady } from './providers.mjs';
 import { dataDir, loadConfig, saveConfig, providerFor, tempWorkspace, CODEX_MODELS } from './config.mjs';
 import { migrate } from './migrate.mjs';
 import { createChatRooms } from './chat-rooms.mjs';
@@ -168,7 +168,7 @@ let iconTimer; const drawIcons = () => { if (tempWorkspace(DATA)) return; clearT
 if (!fs.existsSync(ICONS)) drawIcons(); // a workspace older than these icons draws its own lead once
 const roomCfg = () => { try { return JSON.parse(fs.readFileSync(ROOMCFG, 'utf8')); } catch { return {}; } };
 // Team defaults: model, effort and cadence a new squiggle starts with; room.json `defaults`, set from Settings or `defaults`.
-const DEFAULT_OPTS = { model: DEFAULT_MODELS, effort: EFFORTS };
+const DEFAULT_OPTS = { get model() { return [...DEFAULT_MODELS, ...extraModels()]; }, effort: EFFORTS };
 const teamDefaults = () => ({ model: '', effort: '', every: 60, ...(roomCfg().defaults || {}) });
 function setDefaults(b) {
   const d = teamDefaults(), bad = Object.keys(b).filter((k) => !['model', 'effort', 'every'].includes(k));
@@ -181,7 +181,7 @@ function createSquiggle({ id, name, role, cwd, charter, every, permissionMode = 
   id = squiggleSlug({ id, name });
   if (!id || fs.existsSync(sqDir(id))) throw new Error('name taken or empty');
   if (humans.all().some((h) => h.id === id)) throw new Error(`${id} is a person's id here: pick another name or id`);
-  checkModelEffort({ model }, EXTRA_MODELS); const d = teamDefaults();
+  checkModelEffort({ model }, extraModels()); const d = teamDefaults();
   saveSquiggle({ id, name, role, cwd: cwd || '~', every: every == null || every === '' ? d.every : Number(every) || 0, permissionMode, model: model || d.model || undefined, effort: d.effort || undefined, paused: false, created: now() });
   const text = (charter || role || '').trim() + '\n';
   fs.writeFileSync(path.join(sqDir(id), 'charter.md'), text); R(id).charterAt = text; saveState();
@@ -517,29 +517,58 @@ function launch(s) {
 }
 
 // ---------- other providers ----------
-// Whitelist in code, not in squiggle.json: the model picks the provider, anything unlisted runs on Claude (modelFor).
-const PROVIDERS = { codex: CODEX_MODELS };
-// config.pi: the Pi models the user set up in pi itself; a squiggle on one runs on pi. Team defaults stay Claude or Codex.
-const PI_MODELS = Array.isArray(CONFIG.pi) ? CONFIG.pi.map(String).filter(Boolean) : [];
-// config.cursor: Cursor models (cursor-agent names) a squiggle may run on; needs the fence from cursor/install.mjs.
-const CURSOR_MODELS = Array.isArray(CONFIG.cursor) ? CONFIG.cursor.map(String).filter(Boolean) : [];
-const EXTRA_MODELS = [...PI_MODELS, ...CURSOR_MODELS];
+// The model picks the provider (config.mjs providerFor): config's lists, plus what each signed-in CLI offers (providers.mjs).
+// FOUND is the last look, kept in runs/providers.json so a restart knows its models before the CLIs answer.
+const FOUND_FILE = path.join(RUNS, 'providers.json');
+const discovers = () => CONFIG.discover !== false;
+CONFIG.found = discovers() ? JSON.parse(readText(FOUND_FILE, '{}')) : {};
+const ids = (l) => (Array.isArray(l) ? l.map(String).filter(Boolean) : []);
+const modelsOf = (p) => [...new Set([...(p === 'codex' ? CONFIG.codex ? CODEX_MODELS : [] : ids(CONFIG[p])), ...(CONFIG.found[p]?.models || []).map((m) => m.id)])];
+const extraModels = () => ['codex', 'cursor', 'pi'].flatMap(modelsOf);
 // The ChatGPT app bundles a newer Codex CLI than ~/.local/bin; older CLIs reject current models on ChatGPT sign-in.
 const CODEX_APP_BIN = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
 const codexBin = () => process.env.CODEX_BIN || (fs.existsSync(CODEX_APP_BIN) ? CODEX_APP_BIN : resolveBin('codex'));
-// First run (after the model lists createSquiggle checks): the room starts with only the lead, whose charter onboards the user.
-if (!listSquiggles().length) {
-  // No working Claude but a signed-in Codex: the lead and its hires start on Codex, so the room works without one.
-  const why = startOnCodex({ claude: resolveBin('claude'), codex: codexBin() });
-  if (why) {
-    CONFIG.codex = true; saveConfig({ codex: true }, DATA);
-    if (!teamDefaults().model) setDefaults({ model: CODEX_MODELS[0] });
-    console.log(`Claude Code is ${why}, so this room starts on Codex. Run once, or Codex turns are refused: node ${path.join(ROOT, 'bin', 'codex-trust-guard.mjs')}`);
-  }
+// Looks at every CLI again. One look at a time; the page and the pickers follow.
+const cliBins = () => ({ claude: resolveBin('claude'), codex: codexBin(), cursor: process.env.CURSOR_BIN || resolveBin('cursor-agent'), pi: process.env.PI_BIN || resolveBin('pi'), muse: process.env.MUSE_BIN || resolveBin('muse'), agy: process.env.AGY_BIN || resolveBin('agy') });
+let looking = null;
+const look = (only = () => true) => (looking ||= sense(Object.fromEntries(Object.entries(cliBins()).filter(([id]) => only(id))), CONFIG.found).then((found) => {
+  if (discovers()) CONFIG.found = found;
+  fs.mkdirSync(RUNS, { recursive: true }); fs.writeFileSync(FOUND_FILE, JSON.stringify(found, null, 2) + '\n');
+  return found;
+}).finally(() => { looking = null; }));
+// First run: the room starts with only the lead, whose charter onboards the user, on the first CLI that's ready.
+// `starting` in room.json lasts until a CLI is: signing in to one later starts the room without a restart.
+const providerOf = (s) => providerFor(s, CONFIG);
+const firstRun = !listSquiggles().length;
+if (firstRun) fs.writeFileSync(ROOMCFG, JSON.stringify({ ...roomCfg(), starting: true }, null, 2) + '\n');
+function pickStart(found) {
+  if (!roomCfg().starting) return true;
+  const { starting, ...rest } = roomCfg(), lead = listSquiggles().find((x) => x.lead);
+  const go = lead?.model ? { id: providerOf(lead), model: '' } : startWith(found); // the user picked the lead's model: that's the start
+  if (!go) return false;
+  fs.writeFileSync(ROOMCFG, JSON.stringify(rest, null, 2) + '\n');
+  if (go.model && !teamDefaults().model) setDefaults({ model: go.model });
+  if (go.model && lead && !lead.model) saveSquiggle({ ...lead, model: go.model });
+  if (go.model || !lead) console.log(`This room starts on ${found[go.id].label}${go.model ? ` (${go.model})` : ''}.`);
+  if (go.id === 'codex') console.log(`Codex turns are refused until you trust the guard once: node ${path.join(ROOT, 'bin', 'codex-trust-guard.mjs')}`);
+  if (go.id === 'cursor' && !cursorFenced()) console.log(`Cursor turns are refused until you add the guard once: node ${path.join(ROOT, 'cursor', 'install.mjs')}`);
+  return true;
+}
+// What Settings, the pickers and `providers` show: each CLI, whether it's ready, the step that's left, and its models.
+const SETUP = { codex: () => '', cursor: () => (cursorFenced() ? '' : `node ${path.join(ROOT, 'cursor', 'install.mjs')}`) };
+const foundView = () => ({ starting: roomCfg().starting ? nothingReady(CONFIG.found) : '', list: Object.entries(CONFIG.found).map(([id, p]) => ({ ...p, id, setup: (!p.why && SETUP[id]?.()) || '' })) });
+// The room waits for a CLI: look again every half minute, and tell open pages when one is ready.
+const lookAgain = async () => { const was = JSON.stringify(foundView()); pickStart(await look()); if (JSON.stringify(foundView()) !== was) broadcast('*room', { k: 'room', action: 'providers' }); };
+if (discovers()) {
+  setInterval(() => { if (roomCfg().starting) lookAgain().catch((e) => console.error('providers', e.message)); }, 30000).unref();
+  setInterval(() => lookAgain().catch((e) => console.error('providers', e.message)), 6 * 3600e3).unref(); // new models, without a restart
+  setTimeout(() => lookAgain().catch((e) => console.error('providers', e.message)), 15000).unref();
+}
+if (firstRun) {
+  pickStart(discovers() ? await look((id) => CLIS[id].runs) : { claude: { runs: true, label: 'Claude Code', why: '', models: [] } });
   createSquiggle({ id: 'lead', name: 'Lead', role: 'Runs the team', cwd: '~', every: 0, charter: prompt('lead-charter.md') });
   saveSquiggle({ ...loadSquiggle('lead'), lead: true, look: 'avataaars:eyes=default', lookSeed: 858327934 }); // the face on the shipped app icon
 }
-const providerOf = (s) => providerFor(s, CONFIG);
 // A provider usage limit holds nothing: the turn just ends and the next wake tries again; limits often reset early.
 // Codex: one `codex app-server` per squiggle, kept between turns. Each wake is a turn on the saved thread; messages mid-turn steer it.
 const shortEv = (s) => (typeof s === 'string' ? maskCut(s, 6000) : '');
@@ -921,6 +950,7 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
       return;
     }
     const p = providerOf(s);
+    if (p === 'unknown') { const why = `No signed-in CLI offers ${s.model} now. Pick another model in ${s.name || id}'s sheet, or run providers look`; emit(id, { k: 'log', text: why }); return setStatus(id, 'error', why); }
     if (p === 'cursor' && !cursorFenced()) { const why = `Cursor fence missing from ${CURSOR_HOOKS}: run node ${path.join(ROOT, 'cursor', 'install.mjs')}`; emit(id, { k: 'log', text: why }); setStatus(id, 'idle', why); return; }
     if (r.status !== 'working') r.priv = priv;
     r.lastWake = now(); r.turns = 0; r.board0 = ownNotes(id);
@@ -1374,7 +1404,7 @@ function drainSlots() {
 const slotsState = () => {
   const cfg = roomCfg(), busy = {};
   for (const x of listSquiggles()) { const k = slotKey(providerOf(x)); if (R(x.id).status === 'working') busy[k] = (busy[k] || 0) + 1; }
-  return { keys: KEYS.filter((k) => (k !== 'pi' || PI_MODELS.length) && (k !== 'cursor' || CURSOR_MODELS.length)), limits: cfg.slots || {}, defaults: DEFAULT_SLOTS, busy, waiting: (persisted['*slots'] || []).map(({ id, key, from, at }) => ({ id, key, from, at })) };
+  return { keys: KEYS.filter((k) => (k !== 'pi' || modelsOf('pi').length) && (k !== 'cursor' || modelsOf('cursor').length)), limits: cfg.slots || {}, defaults: DEFAULT_SLOTS, busy, waiting: (persisted['*slots'] || []).map(({ id, key, from, at }) => ({ id, key, from, at })) };
 };
 function setSlots(b) {
   const slots = { ...(roomCfg().slots || {}), ...checkSlots(b) };
@@ -2239,6 +2269,10 @@ const server = http.createServer(async (req, res) => {
       if (no) return json(res, { error: no.error, ...(no.unlock && { unlock: true }) }, no.status);
       return json(res, quit(!!b.now, c || 'owner'));
     }
+    if (url.pathname === '/api/providers') { // POST looks again now
+      if (req.method === 'POST') { await body(req, res); await lookAgain(); }
+      return json(res, foundView());
+    }
     if (url.pathname === '/api/slots' && req.method === 'POST') { // the lead or the unlocked page: a squiggle can't lift its own cap
       const b = await body(req, res), c = await callerSquiggle(req), passcode = !!roomCfg().passcode?.hash, owner = () => { try { return pass.session(req); } catch { return false; } };
       const no = slotsRefusal({ caller: c, callerLead: !!(c && loadSquiggle(c)?.lead), owner, passcode, user: USER });
@@ -2300,7 +2334,7 @@ const server = http.createServer(async (req, res) => {
       const d = setDefaults(await body(req, res)); broadcast('*room', { k: 'room', action: 'defaults' }); return json(res, d);
     }
     if (url.pathname === '/api/defaults') return json(res, teamDefaults());
-    if (url.pathname === '/api/room') { const { passcode, ...c } = roomCfg(); return json(res, { ...c, fileRoots: files.SOURCES, fileReal: realRoots(), home: os.homedir(), piModels: PI_MODELS, cursorModels: CURSOR_MODELS }); } // never the passcode hash; fileRoots: chat images; fileReal: the same behind symlinks (CLI paths are realpaths)
+    if (url.pathname === '/api/room') { const { passcode, ...c } = roomCfg(); return json(res, { ...c, fileRoots: files.SOURCES, fileReal: realRoots(), home: os.homedir(), models: Object.fromEntries(['codex', 'cursor', 'pi'].map((p) => [p, modelsOf(p).map((id) => ({ id, name: CONFIG.found[p]?.models?.find((m) => m.id === id)?.name || id }))])), found: foundView() }); } // never the passcode hash; fileRoots: chat images; fileReal: the same behind symlinks (CLI paths are realpaths)
     // Chat view: channel list, a channel's messages, and a post that wakes only who it routes to (chat.mjs).
     if (url.pathname.startsWith('/api/chat/')) {
       const c = await callerSquiggle(req), lead = !!(c && loadSquiggle(c)?.lead), all = listSquiggles().map((s) => view(s)).concat(machines.remote());
@@ -2744,7 +2778,7 @@ const server = http.createServer(async (req, res) => {
         case 'remove': return json(res, removeSquiggle(id));
         case 'update': {
           const { charter, ...meta } = b;
-          checkModelEffort(meta, EXTRA_MODELS); // only allowed models and efforts reach squiggle.json and the launch args
+          checkModelEffort(meta, extraModels()); // only allowed models and efforts reach squiggle.json and the launch args
           if ('trust' in meta) meta.trust = trustLevel(meta.trust) ?? undefined; // the user or the lead sets it, never the squiggle itself
           const c = await callerSquiggle(req), owner = () => { try { return pass.session(req); } catch { return false; } };
           const leadId = listSquiggles().find((x) => x.lead)?.id || '';
