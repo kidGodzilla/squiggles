@@ -557,6 +557,12 @@ const cmds = {
     if (a[1] == null) throw new Error('slots <claude|codex> <n>|off|default');
     return call('/slots', { [a[0]]: a[1] });
   },
+  // providers [look]: the AI CLIs on this Mac, which are ready and the models they offer; look asks them again.
+  providers: async () => {
+    if (a[0] && a[0] !== 'look') throw new Error('providers [look]');
+    const d = a[0] ? await call('/providers', {}) : await call('/providers');
+    return [d.starting, ...d.list.map((p) => `${p.label}  ${p.why || (p.runs ? 'ready' : 'signed in, but squiggles can\'t run on it yet')}${p.why === 'signed out' ? ` (run: ${p.login})` : ''}${p.setup ? `, once: ${p.setup}` : ''}${p.models.length ? `\n  ${p.stale ? 'last seen: ' : ''}${p.models.slice(0, 30).map((m) => m.id + (m.isDefault ? ' (default)' : '')).join(', ')}${p.models.length > 30 ? ` and ${p.models.length - 30} more` : ''}` : ''}`)].filter(Boolean).join('\n') || 'not looked yet: providers look';
+  },
   // defaults [model|effort|every <value>]: what a new squiggle starts with. 'default' clears model or effort.
   defaults: () => {
     if (!a[0]) return call('/defaults');
@@ -666,6 +672,7 @@ if (!cmds[cmd]) {
     'share cloudflare on|off|status',
     'defaults [model|effort|every <value>]',
     'slots [<provider> <n>|off|default]',
+    'providers [look]',
     'burn [on|off]',
     'uploads [on|off]',
     'asks [all]',

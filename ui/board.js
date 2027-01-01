@@ -601,7 +601,7 @@ $('#mergeView').onclick = async (e) => {
 // ---------- Team: every squiggle, what it cares about and guards, how it runs ----------
 const charterLine = (c, label) => (String(c || '').match(new RegExp(label + ':\\s*([^\\n]+)', 'i')) || [])[1] || '';
 const cadence = (m) => (!m ? 'Only when asked' : m % 1440 === 0 ? (m === 1440 ? 'Daily' : `Every ${m / 1440} days`) : m % 60 === 0 ? `Every ${m / 60}h` : `Every ${m}m`);
-const modelName = (m) => ({ opus: 'Opus 5.5', sonnet: 'Sonnet 5.5', 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'gpt-6.1-sol': 'Codex 6.1 Sol' })[m] || m || 'Opus 5.5';
+const modelName = (m) => ({ opus: 'Opus 5.5', sonnet: 'Sonnet 5.5', 'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'gpt-6.1-sol': 'Codex 6.1 Sol' })[m] || S.modelNames?.[m] || m || 'Opus 5.5';
 // Spend per squiggle: cost ledger over 7 days, refreshed when Team shows (at most once a minute). CLI: cost [days].
 B.cost = {}; B.costAt = 0;
 async function loadCost() { if (Date.now() - B.costAt < 6e4) return; B.costAt = Date.now(); const r = await api('/cost?days=7'); if (Array.isArray(r)) { B.cost = Object.fromEntries(r.map((x) => [x.id, x])); renderTeam(); } }

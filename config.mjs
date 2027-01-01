@@ -12,6 +12,7 @@ export const DEFAULTS = {
   tailnet: false,   // offer "Share on tailnet" (needs Tailscale)
   cloudflare: false, // offer sharing over a Cloudflare quick tunnel (needs cloudflared; public link, 8+ character passcode)
   model: 'opus',    // default for new squiggles: opus or sonnet. Anything else runs on Opus.
+  discover: true,   // offer the models of every AI CLI that's signed in (providers.mjs); false: only what's listed below
   codex: false,     // allow squiggles on Codex models (needs the Codex CLI)
   pi: [],           // Pi models squiggles may run on, as pi names them ("provider/model"; needs the pi CLI and its own keys)
   piExtensions: [], // pi extensions to load (-e), e.g. one that adds a provider
@@ -25,7 +26,17 @@ export const DEFAULTS = {
 // The model picks the provider: Codex models (when config.codex), config.pi and config.cursor lists; '' is Claude.
 export const CODEX_MODELS = ['gpt-6.1-sol'];
 const strs = (v) => (Array.isArray(v) ? v.map(String).filter(Boolean) : []);
-export const providerFor = (s, cfg) => (cfg.codex && CODEX_MODELS.includes(s.model) ? 'codex' : strs(cfg.pi).includes(s.model) ? 'pi' : strs(cfg.cursor).includes(s.model) ? 'cursor' : '');
+// found: what the CLIs offer now (the server passes it as cfg.found). A model nobody knows is 'unknown', never Claude: Claude
+// squiggles may read private folders, so a mistake here has to close, not open.
+const CLAUDE = /^(opus|sonnet|haiku|fable|claude-[\w.-]+)?$/;
+export const providerFor = (s, cfg) => {
+  const m = s.model || '', has = (id) => !!cfg.found?.[id]?.models?.some((x) => x.id === m);
+  if (strs(cfg.pi).includes(m)) return 'pi';
+  if (strs(cfg.cursor).includes(m)) return 'cursor';
+  if (CLAUDE.test(m)) return '';
+  if (cfg.codex && CODEX_MODELS.includes(m)) return 'codex';
+  return ['codex', 'cursor', 'pi'].find(has) || 'unknown';
+};
 
 export const dataDir = () => path.resolve(String(process.env.SQUIGGLES_HOME || '~/.squiggles').replace(/^~(?=\/|$)/, os.homedir()));
 

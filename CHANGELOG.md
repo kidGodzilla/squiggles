@@ -5,7 +5,9 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 ## 0.1.2 (unreleased)
 
 ### Added
-- A new room starts on Codex when Claude Code is missing or signed out and the Codex CLI is signed in. Existing rooms don't change.
+- A new room starts on whichever AI CLI is ready: Claude Code, Codex, Cursor or Pi, on that CLI's own default model. With none ready it says what to sign in to and starts by itself once one is.
+- Models come from the CLIs themselves, so new ones show up without an update. Settings › Defaults and `providers [look]` list each CLI, whether it's signed in and its models. `"discover": false` in config.json offers only the models listed there.
+- Muse and Antigravity are detected too; squiggles can't run on them yet.
 - A message from another room's lead shows in Chat and the 1:1 as a card with the room name and its words; the untrusted-data framing stays for the model only. One the lead only acknowledges joins the updates fold with the room name.
 - Team and CLI usage show subscription readings for Codex, Muse, and Google when available.
 - Automatic wakes, off by default, resume the next open task and let the lead check for work when the room is idle. Enable in Settings or with `room autowake on`.

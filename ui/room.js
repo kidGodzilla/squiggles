@@ -923,6 +923,7 @@ async function roomCommand(ev) {
   let v = String(ev.value ?? '').toLowerCase(); // let: 'review' becomes 'merge' below
   switch (ev.action) {
     case 'squiggles': await load(); return; // a joined Mac's squiggle left this room's list
+    case 'providers': setModels(await api('/room')); if (B.view === 'settings') renderSettings(); return;
     case 'slots': if (B.view === 'settings' && !document.activeElement?.closest('#setSlots')) renderSlots(); return;
     case 'defaults': if (B.view === 'settings' && !document.activeElement?.closest('#setDefaults')) renderDefaults(); return;
     case 'radio': prefs.music = v !== 'off'; if (prefs.music && STATIONS.some(([s]) => s === v)) prefs.station = v; paintSound(); break;
@@ -970,10 +971,26 @@ function restoreOffice() {
   if (S.restored) return; S.restored = true;
   if (B.view === 'lead') setOffice(leadId()); else if (B.view === 'one') { if (S.sq[B.who]) setOffice(B.who); else setView('room', '', 'replace'); } else if (S.office) setOffice(S.officeIds);
 }
+// Models by provider, from /api/room; a room nothing can run in yet says so above everything.
+function setModels(room) {
+  S.models = room.models || {}; S.found = room.found || { list: [] };
+  S.piModels = (S.models.pi || []).map((m) => m.id); S.cursorModels = (S.models.cursor || []).map((m) => m.id);
+  S.modelNames = Object.fromEntries(Object.values(S.models).flat().map((m) => [m.id, m.name]));
+  $('#starting').classList.toggle('on', !!S.found.starting); $('#starting').textContent = S.found.starting || '';
+}
+// Grouped by CLI; a value none of them offers (set earlier, or gone since) stays, and says so.
+const PROVIDER_NAMES = { codex: 'Codex', cursor: 'Cursor', pi: 'Pi' };
+function modelOptions(cur) {
+  const o = (m, label) => `<option value="${esc(m)}"${(cur || '') === m ? ' selected' : ''}>${esc(label)}</option>`;
+  const claude = (S.found.list || []).find((p) => p.id === 'claude'), known = ['', 'opus', 'sonnet', ...Object.keys(S.modelNames || {})];
+  return (cur && !known.includes(cur) ? o(cur, /^claude-/.test(cur) ? modelName(cur) : `${cur} (not offered now)`) : '')
+    + `<optgroup label="Claude${claude?.why ? `, ${claude.why}` : ''}">${['', 'opus', 'sonnet'].map((m) => o(m, m ? modelName(m) : 'Default (Opus 5.5)')).join('')}</optgroup>`
+    + Object.entries(S.models || {}).filter(([, l]) => l.length).map(([p, l]) => `<optgroup label="${PROVIDER_NAMES[p] || p}">${l.map((m) => o(m.id, m.name)).join('')}</optgroup>`).join('');
+}
 async function load() {
   api('/limit').then((l) => showLimit(l.until || 0));
   const reads = Promise.all([api('/room').catch(() => ({})), api('/react').catch(() => null), api(`/squiggles?lean&${asMe()}`).catch(() => null)]), [room, rx, list] = await reads;
-  rxPower(room.reactions !== 'off'); { S.rx = rx?.items || {}; S.rxPack = rx?.pack || []; } S.gen = room.characters || 'cast'; roomGen(S.gen); S.roots = room.fileRoots || {}; S.realRoots = room.fileReal || {}; S.home = room.home || ''; S.piModels = room.piModels || []; S.cursorModels = room.cursorModels || [];
+  rxPower(room.reactions !== 'off'); { S.rx = rx?.items || {}; S.rxPack = rx?.pack || []; } S.gen = room.characters || 'cast'; roomGen(S.gen); S.roots = room.fileRoots || {}; S.realRoots = room.fileReal || {}; S.home = room.home || ''; setModels(room);
   // A failed read must not empty the room: keep what's on screen and try again. load() only resolves on a real list,
   // so what waits on it (the office a refresh restores) never runs on an empty room.
   if (!Array.isArray(list)) { if (!S.unreachable) toast('The room isn’t answering. Trying again.'); S.unreachable = true; await new Promise((r) => setTimeout(r, 2000)); return load(); }
@@ -1077,7 +1094,7 @@ async function openSheet(id) {
     <div><label>Wake times (replaces the minutes; a window keeps working while wakes end DONE)</label><input id="shWakes" placeholder="9:00, 13:00, 17:00 or weekdays 9:00-11:00" value="${esc(s.wakes || '')}"></div>
     <div><label>MCP servers (none unless listed; you or the lead sets them)</label><input id="shMcp" placeholder="none, or Gmail, notes-db" value="${esc(s.mcp || '')}"></div>
     <div class="row2">
-      <div><label>Model</label><select id="shModel">${['', 'opus', 'sonnet', 'gpt-6.1-sol', ...(S.piModels || []), ...(S.cursorModels || [])].map((m) => `<option value="${m}" ${(s.model || '') === m ? 'selected' : ''}>${m ? modelName(m) : 'Default (Opus 5.5)'}</option>`).join('')}</select></div>
+      <div><label>Model</label><select id="shModel">${modelOptions(s.model)}</select></div>
       <div><label>Permissions</label><select id="shPerm">${['auto', 'acceptEdits', 'plan', 'bypassPermissions'].map((m) => `<option ${s.permissionMode === m ? 'selected' : ''}>${m}</option>`).join('')}</select><small id="shPermNote" class="permnote"></small></div>
     </div>
     <div class="row2">
