@@ -78,6 +78,7 @@ import { bundleOf, pullBranch } from './branches.mjs';
 import { createMachines, callerAddr, parseWhois, hubRoute, forwardedSquiggle, hostOnly, HUB_TAG, MIRROR_KEEP, EVENT_MAX } from './machines.mjs';
 import { callerChain, browserCaller } from './caller.mjs';
 import * as codexHook from './codex/guard.mjs';
+import { museHooks } from './muse/hooks.mjs';
 import { withHook as claudeFence } from './claude/guard.mjs';
 import { parseMcp, knownServers, mcpLaunch } from './mcp.mjs';
 import { toolsFor } from './tools.mjs';
@@ -392,7 +393,8 @@ const buildEnv = () => ({ PATH: `${BUILDS}:${process.env.PATH}`, AGENTS_BUILDS: 
 // swift and xcodebuild skip their own package sandbox. A `jail` holding `cmd` was jailed already (see piServer).
 const JAIL_BIN = path.join(ROOT, 'bin', 'jail');
 // Writes are an allowlist: cwd, its git dir, temp, the squiggle's folders and the CLI's own state (`readonly` stays locked).
-const JAIL_STATE = { pi: { state: [path.join(os.homedir(), '.pi')] },
+const MUSE_DATA = path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'muse');
+const JAIL_STATE = { muse: { state: [MUSE_DATA], readonly: ['plugins', 'skills'].map((d) => path.join(MUSE_DATA, d)) }, pi: { state: [path.join(os.homedir(), '.pi')] },
   cursor: { state: [path.join(os.homedir(), '.cursor')], readonly: [path.join(os.homedir(), '.cursor', 'hooks.json')] } };
 const jailed = (s, bin, args, opts, jail) => {
   const env = opts.env = { ...(opts.env || process.env) };
@@ -524,7 +526,7 @@ const discovers = () => CONFIG.discover !== false;
 CONFIG.found = discovers() ? JSON.parse(readText(FOUND_FILE, '{}')) : {};
 const ids = (l) => (Array.isArray(l) ? l.map(String).filter(Boolean) : []);
 const modelsOf = (p) => [...new Set([...(p === 'codex' ? CONFIG.codex ? CODEX_MODELS : [] : ids(CONFIG[p])), ...(CONFIG.found[p]?.models || []).map((m) => m.id)])];
-const extraModels = () => ['codex', 'cursor', 'pi'].flatMap(modelsOf);
+const extraModels = () => ['codex', 'cursor', 'pi', 'muse'].flatMap(modelsOf);
 // The ChatGPT app bundles a newer Codex CLI than ~/.local/bin; older CLIs reject current models on ChatGPT sign-in.
 const CODEX_APP_BIN = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
 const codexBin = () => process.env.CODEX_BIN || (fs.existsSync(CODEX_APP_BIN) ? CODEX_APP_BIN : resolveBin('codex'));
@@ -799,6 +801,62 @@ function piTurn(s, prompt, images = []) {
   const imgs = images.map((f) => ({ type: 'image', data: fs.readFileSync(path.join(FILES, f)).toString('base64'), mimeType: IMG[path.extname(f).toLowerCase()] || 'image/png' }));
   cx.cmd({ id: `${s.id}-${Date.now()}`, type: 'prompt', message: prompt, ...(imgs.length && { images: imgs }) });
 }
+// Muse: one `muse exec --json` per turn on the session saved as r.museSession, contributor mode off on every run. Sign-in is the
+// user's. Can't be steered mid-turn, so messages queue. muse/guard.sh is loaded per run as a managed hook, and the CLI runs jailed.
+const museKind = (n) => ({ bash: 'cmd', read_file: 'read', write_file: 'write', edit_file: 'edit', apply_patch: 'edit', grep: 'search', glob: 'search', list_dir: 'search' })[n] || 'tool';
+function museTurn(s, prompt, images = []) {
+  const r = R(s.id), cap = s.maxTurns ?? 40;
+  if (r.cx) { r.cx.on = null; r.cx.proc.kill('SIGTERM'); r.cx = null; } // the squiggle moved off Codex or Pi
+  const hooks = museHooks(path.join(RUNS, 'muse-hooks.json')); // throws when the guard can't run: no turn without it
+  if (!r.museSession) { r.museSession = crypto.randomUUID(); saveState(); }
+  if (!r.musePrimed) prompt = `${systemPrompt(s)}\n\n---\n\n${prompt}`;
+  r.musePrimed = true; saveState();
+  const proc = startCli(s, process.env.MUSE_BIN || resolveBin('muse'), ['exec', '--json', '--model', s.model, '--contributor-mode', 'off', '--session-id', r.museSession,
+    '--approval-mode', 'never', '--disable-sandbox', '-c', `managed_hooks_path=${JSON.stringify(hooks)}`, '--disable-request-user-input', '--max-model-steps', String(cap), '--workspace', home(s.cwd),
+    '--reasoning-effort', s.effort || 'medium', ...images.flatMap((f) => ['--image', path.join(FILES, f)]), '--', prompt],
+  { cwd: home(s.cwd), stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, SQUIGGLES_HOME: DATA } }, { cli: 'muse', missing: 'muse not found: install the Muse CLI' });
+  let said = '', lastText = '', ended = false, stopped = false, done = null;
+  const flush = () => { const t = said.trim(); said = ''; if (t) { lastText = t; emit(s.id, { k: 'say', text: t }); } };
+  const end = (text, err, subtype) => {
+    if (ended) return; ended = true; r.proc = null; turnEnded(s, text, err, subtype);
+    if (r.queue?.length) { const q = r.queue.splice(0); saveState(); send(s.id, q.join('\n\n'), 'harness', { replay: true, priv: r.priv }); }
+  };
+  r.proc = { pid: proc.pid, kill: () => { stopped = true; proc.kill('SIGTERM'); }, removeAllListeners() {} };
+  let buf = '';
+  proc.stdout.on('data', (chunk) => {
+    buf += chunk; let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      let m; try { m = JSON.parse(line); } catch { continue; }
+      const p = m.payload || {}, t = m.payload_type || '';
+      if (t === 'run.output.delta') said += p.text || '';
+      else if (t === 'tool.result') {
+        flush();
+        const name = p.correlation_facts?.tool_name || 'tool', kind = museKind(name), tid = p.call_id, ev = { k: 'tool', tid, name, kind };
+        let text = p.text || '';
+        if (kind === 'cmd') { try { const j = JSON.parse(text); ev.text = shortEv(j.command); text = j.output ?? text; } catch {} }
+        else if (kind === 'tool' || kind === 'search') ev.arg = shortEv(text.split('\n')[0]).slice(0, 300);
+        else ev.file = /`([^`]+)`/.exec(text)?.[1];
+        emit(s.id, ev); emit(s.id, { k: 'out', tid, text: shortEv(text), err: p.correlation_facts?.outcome !== 'success', imgs: [] });
+        r.turns++;
+      } else if (t === 'run.usage') {
+        const u = (p.models || [])[0] || {}, w = p.allowance?.window, wk = p.allowance?.weekly;
+        r.usage = { in: (r.usage?.in || 0) + (u.input_tokens || 0), out: (r.usage?.out || 0) + (u.output_tokens || 0) };
+        emit(s.id, { k: 'log', text: `muse tokens: ${u.input_tokens || 0} in (${u.cached_tokens || 0} cached), ${u.output_tokens || 0} out${w ? `; ${w.used_percent}% of window, ${wk?.used_percent ?? '?'}% of week` : ''}` });
+      } else if (t.startsWith('run.terminal.')) done = p;
+    }
+  });
+  proc.stderr.on('data', (d) => { const t = String(d).replace(/^muse: (workspace root|Agent delegation|local session messaging).*\n?/gm, '').trim(); if (t) emit(s.id, { k: 'log', text: maskCut(t, 2000) }); });
+  proc.on('exit', (code) => {
+    flush();
+    if (stopped) return end(lastText, true, 'interrupted');
+    if (done?.terminal === 'completed') return end(done.text?.trim() || lastText, false);
+    const msg = [done?.terminal, done?.reason?.message || done?.reason, `exit ${code}`].filter(Boolean).map(String).join(': ');
+    emit(s.id, { k: 'log', text: shortEv(msg) });
+    if (/max.?model.?steps|step limit/i.test(msg)) end(lastText, true, 'error_max_turns');
+    else end(msg, true, /429|rate limit|usage limit|quota|allowance/i.test(msg) ? 'provider_limit' : undefined);
+  });
+}
 // Cursor: one `cursor-agent -p --output-format stream-json` per turn, resuming the chat saved as r.cursorSession.
 // Sign-in is the user's. Can't be steered mid-turn, so messages queue.
 // The fence is cursor/guard.sh in ~/.cursor/hooks.json (Cursor has no per-run hooks); without it Cursor turns are refused.
@@ -956,7 +1014,9 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
     r.lastWake = now(); r.turns = 0; r.board0 = ownNotes(id);
     setStatus(id, 'working', '');
     const pics = images.filter(isImage); // other providers take images only; PDFs and text reach them by path
-    try { return p === 'pi' ? piTurn(s, content, pics) : p === 'cursor' ? cursorTurn(s, content) : codexTurn(s, content, pics); }
+    // The lead starts in the home folder, which a jailed CLI can't have (all of it would be writable): there it works from its own.
+    const at = s.lead && home(s.cwd) === os.homedir() ? { ...s, cwd: sqDir(id) } : s;
+    try { return p === 'pi' ? piTurn(at, content, pics) : p === 'cursor' ? cursorTurn(at, content) : p === 'muse' ? museTurn(at, content, pics) : codexTurn(s, content, pics); }
     catch (e) { r.proc = null; emit(id, { k: 'log', text: shortEv(e.message) }); return turnEnded(s, e.message, true); } // ends like a Codex start failure
   }
   if (r.status !== 'working') r.priv = priv;
@@ -1404,7 +1464,7 @@ function drainSlots() {
 const slotsState = () => {
   const cfg = roomCfg(), busy = {};
   for (const x of listSquiggles()) { const k = slotKey(providerOf(x)); if (R(x.id).status === 'working') busy[k] = (busy[k] || 0) + 1; }
-  return { keys: KEYS.filter((k) => (k !== 'pi' || modelsOf('pi').length) && (k !== 'cursor' || modelsOf('cursor').length)), limits: cfg.slots || {}, defaults: DEFAULT_SLOTS, busy, waiting: (persisted['*slots'] || []).map(({ id, key, from, at }) => ({ id, key, from, at })) };
+  return { keys: KEYS.filter((k) => (k !== 'pi' || modelsOf('pi').length) && (k !== 'cursor' || modelsOf('cursor').length) && (k !== 'muse' || modelsOf('muse').length)), limits: cfg.slots || {}, defaults: DEFAULT_SLOTS, busy, waiting: (persisted['*slots'] || []).map(({ id, key, from, at }) => ({ id, key, from, at })) };
 };
 function setSlots(b) {
   const slots = { ...(roomCfg().slots || {}), ...checkSlots(b) };
@@ -2334,7 +2394,7 @@ const server = http.createServer(async (req, res) => {
       const d = setDefaults(await body(req, res)); broadcast('*room', { k: 'room', action: 'defaults' }); return json(res, d);
     }
     if (url.pathname === '/api/defaults') return json(res, teamDefaults());
-    if (url.pathname === '/api/room') { const { passcode, ...c } = roomCfg(); return json(res, { ...c, fileRoots: files.SOURCES, fileReal: realRoots(), home: os.homedir(), models: Object.fromEntries(['codex', 'cursor', 'pi'].map((p) => [p, modelsOf(p).map((id) => ({ id, name: CONFIG.found[p]?.models?.find((m) => m.id === id)?.name || id }))])), found: foundView() }); } // never the passcode hash; fileRoots: chat images; fileReal: the same behind symlinks (CLI paths are realpaths)
+    if (url.pathname === '/api/room') { const { passcode, ...c } = roomCfg(); return json(res, { ...c, fileRoots: files.SOURCES, fileReal: realRoots(), home: os.homedir(), models: Object.fromEntries(['codex', 'cursor', 'pi', 'muse'].map((p) => [p, modelsOf(p).map((id) => ({ id, name: CONFIG.found[p]?.models?.find((m) => m.id === id)?.name || id }))])), found: foundView() }); } // never the passcode hash; fileRoots: chat images; fileReal: the same behind symlinks (CLI paths are realpaths)
     // Chat view: channel list, a channel's messages, and a post that wakes only who it routes to (chat.mjs).
     if (url.pathname.startsWith('/api/chat/')) {
       const c = await callerSquiggle(req), lead = !!(c && loadSquiggle(c)?.lead), all = listSquiggles().map((s) => view(s)).concat(machines.remote());

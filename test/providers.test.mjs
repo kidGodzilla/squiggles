@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { boot } from './room.mjs';
-import { ask, codexModels, cursorModels, nothingReady, piModels, sense, startWith } from '../providers.mjs';
+import { ask, codexModels, cursorModels, museDefault, nothingReady, piModels, sense, startWith } from '../providers.mjs';
 import { providerFor } from '../config.mjs';
 
 const ids = (l) => l.map((m) => m.id);
@@ -28,7 +28,7 @@ test('a new room starts on the first ready CLI, on its own default model', async
   assert.deepEqual(await on({ claude: no('{"loggedIn": false}'), codex: ok() }), { id: 'codex', model: 'gpt-b' });
   assert.deepEqual(await on({ claude: no('unknown command') }), { id: 'claude', model: '' }); // an old CLI without auth status
   assert.deepEqual(await on({ codex: no(), cursor: ok('auto - Auto\nx - X') }), { id: 'cursor', model: 'auto' });
-  assert.equal(await on({ muse: ok('{}'), agy: ok('1') }), null); // squiggles can't run on these yet
+  assert.equal(await on({ agy: ok('1') }), null); // squiggles can't run on it yet
   assert.equal(await on({ claude: HUNG, codex: HUNG }), null);
   assert.equal(startWith({ pi: { runs: true, why: '', models: [{ id: 'dear/one' }] } }), null); // never guesses a model that costs money
 });
@@ -96,4 +96,11 @@ test('a CLI still hanging when the room stops goes with it', () => {
   const mod = new URL('../providers.mjs', import.meta.url).href;
   const out = execFileSync(process.execPath, ['--input-type=module', '-e', `import { ask } from '${mod}'; ask('/bin/sleep', ['77.31']); setTimeout(() => process.exit(0), 200);`], { encoding: 'utf8' });
   assert.equal(out, ''); assert.throws(() => execFileSync('/usr/bin/pgrep', ['-f', '^/bin/sleep 77.31']));
+});
+
+test('Muse: its own catalog names the default', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'muse-cat-'));
+  assert.equal(museDefault(d), ''); assert.equal(museDefault(path.join(d, 'none')), '');
+  fs.writeFileSync(path.join(d, 'x.credential'), 'no'); fs.writeFileSync(path.join(d, 'a.json'), JSON.stringify({ rows: [{ model_id: 'm-1' }, { model_id: 'm-2', is_default: true }] }));
+  assert.equal(museDefault(d), 'm-2'); fs.rmSync(d, { recursive: true });
 });

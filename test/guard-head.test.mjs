@@ -75,6 +75,6 @@ test('a commit of a broken fence or guard is refused; a good one passes', () => 
     fs.appendFileSync(path.join(t.r, 'fence.mjs'), '\nexport const = ;\n'); git('add', 'fence.mjs');
     assert.deepEqual(brokenGuards(t.r, git), ALL);
     fs.appendFileSync(path.join(t.r, 'cursor', 'guard.mjs'), '\n}}\n'); git('add', 'cursor/guard.mjs'); git('checkout', 'HEAD', '--', 'fence.mjs');
-    assert.deepEqual(brokenGuards(t.r, git), ['codex', 'cursor']); // codex loads cursor's
+    assert.deepEqual(brokenGuards(t.r, git), ['codex', 'cursor', 'muse']); // codex loads cursor's
   } finally { fs.rmSync(t.r, { recursive: true }); }
 });

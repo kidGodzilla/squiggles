@@ -979,7 +979,7 @@ function setModels(room) {
   $('#starting').classList.toggle('on', !!S.found.starting); $('#starting').textContent = S.found.starting || '';
 }
 // Grouped by CLI; a value none of them offers (set earlier, or gone since) stays, and says so.
-const PROVIDER_NAMES = { codex: 'Codex', cursor: 'Cursor', pi: 'Pi' };
+const PROVIDER_NAMES = { codex: 'Codex', cursor: 'Cursor', pi: 'Pi', muse: 'Muse' };
 function modelOptions(cur) {
   const o = (m, label) => `<option value="${esc(m)}"${(cur || '') === m ? ' selected' : ''}>${esc(label)}</option>`;
   const claude = (S.found.list || []).find((p) => p.id === 'claude'), known = ['', 'opus', 'sonnet', ...Object.keys(S.modelNames || {})];
@@ -1118,7 +1118,7 @@ async function openSheet(id) {
     <h3>Journal</h3><div class="journal">${esc(journal.slice(-3000))}</div>
     <h3>Recent activity</h3><div class="feed">${feed.map((f) => `<div>${f}</div>`).join('') || '<div>Nothing yet</div>'}</div>`;
   // Pi and Cursor have no approval step: Permissions doesn't apply, and every tool call runs as you.
-  const permNote = () => { const m = $('#shModel').value, other = (S.piModels || []).includes(m) ? 'Pi' : (S.cursorModels || []).includes(m) ? 'Cursor' : '';
+  const permNote = () => { const m = $('#shModel').value, other = (S.piModels || []).includes(m) ? 'Pi' : (S.cursorModels || []).includes(m) ? 'Cursor' : (S.models?.muse || []).some((x) => x.id === m) ? 'Muse' : '';
     $('#shPerm').disabled = !!other; $('#shPermNote').textContent = other ? `Not used on ${other}: nothing asks first, every tool call runs as you (deploys, scripts, your accounts). A hook blocks git push, ~/.ssh, Downloads, Desktop and Documents, but not reliably.` : ''; };
   $('#shModel').onchange = permNote; permNote();
   $('#sheetBody').onclick = async (e) => {

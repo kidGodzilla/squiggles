@@ -21,7 +21,7 @@ for (let i = 0; i < argv.length; i++) {
   if (takes ? !argv[i + 1] || argv[i + 1].startsWith('--') : argv[i] !== '--quick') { console.error(`${takes ? `${argv[i]} needs a value` : `unknown: ${argv[i]}`}\n${USAGE}`); process.exit(2); }
   if (takes) i++;
 }
-const DIRS = ['assets', 'bin', 'claude', 'codex', 'cursor', 'pi', 'prompts', 'ui', 'voice'], LAG = 120, EVERY = 9000, LIMIT = 300e3, QUIET = 1500; // the live board changes about every 9s
+const DIRS = ['assets', 'bin', 'claude', 'codex', 'cursor', 'muse', 'pi', 'prompts', 'ui', 'voice'], LAG = 120, EVERY = 9000, LIMIT = 300e3, QUIET = 1500; // the live board changes about every 9s
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'slow-room-'))), app = path.join(dir, 'app'), data = path.join(dir, 'data');

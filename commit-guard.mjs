@@ -179,7 +179,7 @@ export function installHook(repo, hooks = path.join(ROOT, 'bin', 'hooks'), done 
 
 // The hook guards and what they load. A commit that breaks them makes HEAD's copy broken too, and guard-run.sh's fallback
 // with it, so every squiggle and the lead would be locked out: in this repo the staged guards must answer `ls` first.
-export const GUARD_PROVIDERS = ['claude', 'codex', 'cursor'];
+export const GUARD_PROVIDERS = ['claude', 'codex', 'cursor', 'muse'];
 export const GUARD_FILES = ['fence.mjs', 'bin/guard-run.sh', 'bin/guard-wall.pl', 'bin/guard-head.mjs',
   ...GUARD_PROVIDERS.flatMap((d) => [`${d}/guard.sh`, `${d}/guard.mjs`])];
 export function brokenGuards(top, git) {
