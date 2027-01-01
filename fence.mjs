@@ -1399,12 +1399,19 @@ export function peerReason(tool, input = {}, o = {}) {
     const b = within(real(abs).toLowerCase()); if (b >= 0) return b;
     return /[*?[{]/.test(p) ? segs.findIndex((c) => globReaches(abs.split('/').filter(Boolean), c)) : -1;
   };
+  // The folder holding the keys: naming it (grep -r, rg, tar c, cp -r, ls), a glob spelling it, or a name in it built from
+  // $ or ` reaches every key at once, so it is refused as a key. A plain named file in it (config.json, tasks.json) stays open.
+  const kd = keys.length ? path.dirname(keys[0]).toLowerCase().split('/').filter(Boolean) : [];
+  const keyDir = (abs, p) => {
+    const a = abs.toLowerCase().split('/').filter(Boolean), r = real(abs).toLowerCase().split('/').filter(Boolean), at = (s) => s.join('/') === kd.join('/');
+    return at(a) || at(r) || (/[$`]/.test(p) && (at(a.slice(0, -1)) || at(r.slice(0, -1)))) || (/[*?[{]/.test(p) && a.length === kd.length && a.every((s, i) => s.startsWith('.') || !kd[i].startsWith('.')) && globReaches(a, kd));
+  };
   let why = '';
   // only: 'keys' or 'peer' counts just that kind.
   const hit = (p, from, only) => {
-    const abs = path.resolve(from, homeWord(p, home));
-    if (!seen.has(abs)) seen.set(abs, reach(abs, p));
-    const i = seen.get(abs);
+    const abs = path.resolve(from, homeWord(p, home)), memo = /[$`*?[{]/.test(p) ? abs + '\0' + p : abs;
+    if (!seen.has(memo)) seen.set(memo, kd.length && keyDir(abs, p) ? 0 : reach(abs, p));
+    const i = seen.get(memo);
     if (i < 0 || (only === 'keys' && i >= keys.length) || (only === 'peer' && i < keys.length)) return false;
     why = i < keys.length ? REASONS.keys : REASONS.peer;
     return true;
