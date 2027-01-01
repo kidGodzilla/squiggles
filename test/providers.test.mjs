@@ -38,6 +38,10 @@ test('says why nothing is ready', async () => {
   assert.match(nothingReady(await look({ claude: no('{"loggedIn":false}'), codex: HUNG })), /Claude Code is signed out \(run: claude auth login\)\. Codex is not responding/);
 });
 
+test('Cursor over SSH names the locked keychain', async () => {
+  assert.match((await look({ cursor: no('Error: Your macOS login keychain is locked.') })).cursor.why, /keychain/);
+});
+
 test('a CLI that stops answering keeps its last models; one that\'s gone doesn\'t', async () => {
   const was = await look({ codex: ok() });
   const out = await look({ codex: no() }, was); assert.equal(out.codex.why, 'signed out'); assert.ok(out.codex.stale); assert.deepEqual(ids(out.codex.models), ['gpt-a', 'gpt-b']);

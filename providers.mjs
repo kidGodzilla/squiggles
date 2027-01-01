@@ -72,14 +72,15 @@ const SENSE = {
   },
   async cursor(bin, { ask }) {
     const r = await ask(bin, ['models']), models = r.code === 0 ? cursorModels(r.out) : [];
-    return { why: bad(r) || (OUT.test(r.out + r.err) ? 'signed out' : models.length ? '' : 'no models listed'), models };
+    return { why: bad(r) || (/keychain is locked/i.test(r.out + r.err) ? 'locked out of your keychain: start the room from a desktop login, not over SSH' : OUT.test(r.out + r.err) ? 'signed out' : models.length ? '' : 'no models listed'), models };
   },
   async pi(bin, { ask }) {
     const r = await ask(bin, ['--list-models']), def = piDefault(), models = (r.code === 0 ? piModels(r.out) : []).map((m) => (m.id === def ? { ...m, isDefault: true } : m));
     return { why: bad(r) || (models.length ? '' : 'no provider signed in'), models };
   },
   async muse(bin, { ask }) { const r = await ask(bin, ['usage', '--json']); return { why: bad(r) || (r.code === 0 ? '' : 'signed out'), models: [] }; },
-  async agy(bin, { ask }) { const r = await ask(bin, ['--version']); return { why: bad(r), models: [] }; },
+  // Only looked for, never started: until you've opened it once, macOS holds each start behind its own prompt.
+  async agy(bin) { return { why: fs.existsSync(bin) ? '' : 'not installed', models: [] }; },
 };
 
 // { id: { label, runs, login, installed, why, models } }. A CLI that answered before and can't list now keeps its last models.
