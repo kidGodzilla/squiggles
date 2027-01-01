@@ -343,6 +343,18 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
     const was = where(task); task.repo = repo; task.branch = have?.branch || br; unhost(task, was); task.worktrees = [...new Set([...(task.worktrees || []), p])]; task.confirmed = today();
     saveTasks(t); return { ...task, path: p, created: !have };
   }
+  // Worktrees a squiggle's open notes have or will get, by the names `task worktree` uses, so a sandbox can allow them
+  // before they exist. Links are left out: they lead somewhere else.
+  function worktreesFor(owner) {
+    let base; try { base = path.join(fs.realpathSync(path.dirname(WT)), path.basename(WT)); } catch { return []; }
+    const gs = TIERS.flatMap((x) => goals()[x]), out = new Set();
+    for (const t of tasks()) {
+      if (t.owner !== owner || t.status === 'done' || t.kind === 'suggestion') continue;
+      const g = gs.find((x) => x.id === t.goal); if (g?.merge === 'open') continue;
+      for (const repo of t.repo ? [t.repo] : g?.repos || []) out.add(path.join(base, `${path.basename(expand(repo))}-${t.id}`));
+    }
+    return [...out].filter((p) => !isLink(p) && !isLink(base)).sort();
+  }
   function taskOp({ op, id, title, goal, owner, status, note, by, asked, idea, parent, split, titles, branch, act, text, n, who, repo: repoArg, evidence, why, ask, needAsk, bySquiggle, alert, size, step, gate, tried, askedOf, host }) {
     const t = tasks();
     // Suggestions: a squiggle notices something outside its task and files it for the lead, unowned and off every goal.
@@ -853,5 +865,5 @@ export function createBoard(root, onChange, { userName, onConflict, whoIs, onSte
   }
   // Branches the hub fetched from this Mac: pullBranch moves an existing hub branch only when one of these holds it.
   const hostedBy = (machine) => (repo, branch) => tasks().some((t) => t.host === machine && t.branch === branch && t.repo && realRepo(t.repo) === realRepo(repo));
-  return { retired, goals, tasks, view, goalOp, taskOp, warmBase, hostedBy, suggestionNews, merges, mergeSweep, mergeDiff, merge, mergeState, gated, mergeBack, worktrees, orphanNotes, TIERS, STATUSES, MERGE };
+  return { retired, goals, tasks, view, goalOp, taskOp, warmBase, hostedBy, suggestionNews, merges, mergeSweep, mergeDiff, merge, mergeState, gated, mergeBack, worktrees, worktreesFor, orphanNotes, TIERS, STATUSES, MERGE };
 }

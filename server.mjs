@@ -399,7 +399,7 @@ const jailed = (s, bin, args, opts, jail) => {
   if (!env.PATH?.startsWith(`${JAIL_BIN}:`)) env.PATH = `${JAIL_BIN}:${env.PATH || ''}`;
   try {
     return sandboxed(bin, args, DATA, { extra: jail.extra ?? secretPaths(), locked: jail.locked ?? lockedPaths(), others: jail.others ?? squiggleLocks(DATA),
-      own: jail.own || [], code: ROOT, roots: [sqDir(s.id)], cwd: opts.cwd, PATH: env.PATH, git: gitCommon(opts.cwd), ...JAIL_STATE[jail.cli] });
+      own: jail.own || [], code: ROOT, roots: R(s.id).roots = [sqDir(s.id), ...board.worktreesFor(s.id)], cwd: opts.cwd, PATH: env.PATH, git: gitCommon(opts.cwd), ...JAIL_STATE[jail.cli] });
   } catch (e) { throw e.code === 'ENOENT' ? new Error(`could not start: spawn ${bin} ENOENT${jail.missing ? ` (${jail.missing})` : ''}`) : e; }
 };
 const startCli = (s, bin, args, opts, jail) => {
@@ -511,7 +511,7 @@ function launch(s) {
     if (ownRuns(r) && r.status === 'waiting') setStatus(s.id, 'idle', `background run ended with the process; next wake picks it up: ${r.note || ''}`);
     for (const t of Object.keys(r.subs || {})) subEnd(s.id, t, 'stopped');
     delete r.bg; delete r.bgP; delete r.bgUse;
-    if (r.status === 'working') setStatus(s.id, code ? 'error' : 'idle', code ? `exited ${code}` : '');
+    if (r.status === 'working') setStatus(s.id, code ? 'error' : 'idle', code === 127 && resolveBin('claude') === 'claude' ? 'Claude Code is not installed: install it, or set another model' : code ? `exited ${code}` : '');
   });
   return proc;
 }
@@ -573,7 +573,8 @@ function freshServer(s, sig) {
 function codexServer(s) {
   const r = R(s.id);
   const roots = [sqDir(s.id), ...timed(`git writable roots ${s.id}`, () =>
-    worktreeRoots(home(s.cwd), WT))];
+    worktreeRoots(home(s.cwd), WT)), ...board.worktreesFor(s.id)];
+  r.roots = roots;
   const bin = codexBin(), ver = codexVersion(bin), secrets = secretPaths(), locked = lockedPaths(), others = squiggleLocks(DATA); // throw on an unreadable version, settings file or squiggles folder
   const sig = serverSig(s, roots, secrets, locked, others);
   if (freshServer(s, sig)) return r.cx;
@@ -627,12 +628,23 @@ async function codexTurn(s, prompt, images = []) {
     if (r.queue?.length) { const q = r.queue.splice(0); saveState(); send(s.id, q.join('\n\n'), 'harness', { replay: true, priv: r.priv }); }
   };
   // r.proc stands for the running turn: stop interrupts it, remove and shutdown end the server too.
-  const interrupt = () => { if (r.codexThread && turnId) cx.req('turn/interrupt', { threadId: r.codexThread, turnId }).catch(() => {}); };
+  // Subagents run as their own threads on this server: thread id -> running turn id.
+  const subs = new Map(), ours = (p) => !p.threadId || p.threadId === r.codexThread;
+  // Interrupting a turn leaves its commands running as background terminals, so each thread's are ended too (Codex 0.180+).
+  const halt = (threadId, turn) => cx.req('turn/interrupt', { threadId, turnId: turn }).catch(() => {}).then(() => cx.req('thread/backgroundTerminals/clean', { threadId })).catch(() => {});
+  const interrupt = () => { if (r.codexThread && turnId) halt(r.codexThread, turnId); for (const [t, id] of subs) halt(t, id); };
   // A stop before turn/start returns is held in stopAsked and sent once the turn id exists.
   r.proc = { provider: 'codex', pid: cx.proc.pid, kill: () => { stopAsked = true; interrupt(); }, removeAllListeners() {}, steer: (text) => (turnId ? cx.req('turn/steer', { threadId: r.codexThread, expectedTurnId: turnId, input: [{ type: 'text', text }] }).then(() => { if (!ended && sameAudience()) recovery.asking = (recovery.asking || []).concat(text); }) : Promise.reject(new Error('no turn yet'))) };
   cx.on = (method, p) => {
     const it = p.item || {};
     if (method === 'exit') { emit(s.id, { k: 'log', text: 'codex app-server exited mid-turn' }); return end('codex app-server exited mid-turn', true); }
+    // A subagent's turn ending is not this turn ending. Its commands show; its words, errors and turn count stay its own.
+    if (!ours(p)) {
+      if (method === 'turn/started') return void subs.set(p.threadId, p.turn?.id);
+      if (method === 'turn/completed') return void subs.delete(p.threadId);
+      if (method === 'thread/tokenUsage/updated') { const u = p.tokenUsage?.last || {}; r.usage = { in: (r.usage?.in || 0) + (u.inputTokens || 0), out: (r.usage?.out || 0) + (u.outputTokens || 0) }; return; }
+      if (!['commandExecution', 'fileChange'].includes(it.type)) return;
+    }
     if (method === 'item/started' && it.type === 'commandExecution') emit(s.id, { k: 'tool', tid: it.id, name: 'Bash', kind: 'cmd', text: shortEv(it.command) });
     else if (method === 'item/completed') {
       if (it.type === 'agentMessage' && it.text?.trim()) { lastText = it.text; emit(s.id, { k: 'say', text: it.text }); }
@@ -642,7 +654,7 @@ async function codexTurn(s, prompt, images = []) {
       else if (it.type === 'webSearch') emit(s.id, { k: 'tool', tid: it.id, name: 'WebSearch', kind: 'web', arg: shortEv(it.query) });
       else if (it.type === 'mcpToolCall') emit(s.id, { k: 'tool', tid: it.id, name: `${it.server}.${it.tool}`, kind: 'tool', arg: maskCut(JSON.stringify(it.arguments ?? ''), 300) });
       if (it.type === 'contextCompaction') r.codexPrimed = null;
-      if (!['reasoning', 'userMessage'].includes(it.type) && ++r.turns >= cap) { interrupt(); end(lastText, true, 'error_max_turns'); }
+      if (ours(p) && !['reasoning', 'userMessage'].includes(it.type) && ++r.turns >= cap) { interrupt(); end(lastText, true, 'error_max_turns'); }
     } else if (method === 'thread/tokenUsage/updated') {
       const u = r.cxLast = p.tokenUsage?.last || {}; r.usage = { in: (r.usage?.in || 0) + (u.inputTokens || 0), out: (r.usage?.out || 0) + (u.outputTokens || 0) };
     } else if (method === 'error' && !p.willRetry) emit(s.id, { k: 'log', text: shortEv(p.error?.message) });
@@ -826,6 +838,10 @@ function send(id, text, from = 'owner', { replay = false, human, images = [], as
   const s = loadSquiggle(id);
   if (!s) throw new Error(`no squiggle ${id}`);
   const r = R(id);
+  if (r.status !== 'working' && !fs.existsSync(home(s.cwd))) {
+    const why = `its folder is gone: ${s.cwd}. Point it at one that exists: set ${id} cwd <path>`;
+    emit(id, { k: 'log', text: why, priv: audience.privOf(ch, from === 'owner' ? human || 'owner' : '') }); return setStatus(id, 'error', why);
+  }
   // A wake keeps its ⟨wake due⟩ token through the slot and restart queues; what's shown or sent is stamped now.
   const raw = text; text = stampWake(text);
   // Who may read this, and so its answer: a turn has one audience, and what doesn't fit the running one waits for its end.
@@ -1041,7 +1057,8 @@ function wake(id, why = 'scheduled', asker = '', due = 0, pre = '') {
 // Once a week the team report carries the big ideas the team has weighed in on.
 function ideasDigest() { try { if (!ideasDue(persisted)) return; persisted['*ideasAt'] = new Date().toISOString(); saveState(); const b = ideasBrief(board.view(), Date.now(), (x) => loadSquiggle(x)?.name || x, USER); if (b) { inbox.push(`[Harness · BIG IDEAS] ${b}`); flushInbox(); } } catch (e) { console.error('ideas digest', e.message); } }
 // A person asked for a note when its asker isn't a squiggle: the owner, or someone they added.
-const stuckNow = () => { const sq = listSquiggles(); return stuckList({ tasks: board.view(), holds: (board.goals().hold || []).map((g) => g.id), paused: sq.filter((x) => x.paused).map((x) => x.id), byPerson: (a) => !sq.some((x) => x.id === a) }); };
+const stuckNow = () => { const sq = listSquiggles(); return stuckList({ tasks: board.view(), holds: (board.goals().hold || []).map((g) => g.id), paused: sq.filter((x) => x.paused).map((x) => x.id), byPerson: (a) => !sq.some((x) => x.id === a),
+  failed: sq.filter((x) => !x.paused && R(x.id).status === 'error').map((x) => ({ id: x.id, at: Date.parse(R(x.id).lastWake || 0) || Date.now(), text: R(x.id).note || 'its last turn failed' })) }); };
 const leadStuck = () => { try { const b = stuckBrief(stuckNow()); return b ? `\n\n${b}` : ''; } catch { return ''; } };
 
 const quietSigOf = (s) => { try { return quietSig(s.id, board.view(), readText(path.join(sqDir(s.id), 'charter.md'))); } catch { return ''; } };
@@ -2442,7 +2459,13 @@ const server = http.createServer(async (req, res) => {
       delete b.gate; const stepOp = b.op === 'needs' || b.op === 'after';
       if (stepOp) b.gate = await leadGate(req);
       if (stepOp && ['pass', 'back'].includes(b.act) && !b.gate.free) return json(res, { error: `only the lead or ${USER} passes a step or sends it back`, ...(!b.gate.by && { unlock: true }) }, b.gate.by ? 403 : 401);
+      const wtBy = b.op === 'worktree' && await callerSquiggle(req);
       let r; try { r = await board.taskOp(b); } catch (e) { if (e.unlock) return json(res, { error: e.message, unlock: true }, e.code); throw e; }
+      // A sandboxed CLI's writable folders are fixed when its turn starts. One made outside them opens up on the next turn, queued here.
+      if (wtBy && providerOf(loadSquiggle(wtBy)) && R(wtBy).status === 'working' && !(R(wtBy).roots || []).includes(r.path)) {
+        r.later = true; const q = R(wtBy).queue ||= [], text = `The worktree for ${r.id} is writable now: ${r.path}. Carry on there.`;
+        if (!q.includes(text)) { q.push(text); saveState(); }
+      }
       if (stepOp) {
         const n = b.act === 'add' ? r[b.op]?.length : Number(b.n), x = r[b.op]?.[n - 1], on = `${r.id} "${String(r.title).slice(0, 80)}"`;
         if (['add', 'tag', 'edit', 'more'].includes(b.act) && x?.lead === 'pending') tellLead(b.gate.by, 'STEP FOR THE OWNER', `${on} ${b.op} ${n}: ${x.t}${x.more ? `\nmore: ${x.more}` : ''}\ntried: ${x.tried || 'not said'}\nasked: ${x.asked || 'not said'}\n${User} can't see it until you run: task ${b.op} ${r.id} pass ${n}. Or send it back: task ${b.op} ${r.id} back ${n} "<squiggle>: <what to do>"`);
@@ -2727,6 +2750,8 @@ const server = http.createServer(async (req, res) => {
           const leadId = listSquiggles().find((x) => x.lead)?.id || '';
           const no = updateRefusal(meta, s, { caller: c, callerLead: !!(c && loadSquiggle(c)?.lead), askers: (c && R(c).asked) || [], leadId, charter: charter != null, owner, passcode: !!roomCfg().passcode?.hash, user: USER });
           if (no) return json(res, { error: no.error, ...(no.unlock && { unlock: true }) }, no.status);
+          // A task's worktree is deleted at merge, and a squiggle whose folder is gone can't start.
+          if (meta.cwd && (path.resolve(home(meta.cwd)) + path.sep).startsWith(WT + path.sep)) return json(res, { error: `${meta.cwd} is a task's worktree and goes away at merge: keep ${s.name} in the repo; it can write its tasks' worktrees from there` }, 400);
           saveSquiggle({ ...s, ...meta, id });
           if (s.lead && ('look' in meta || 'lookSeed' in meta)) drawIcons();
           if (charter != null) {

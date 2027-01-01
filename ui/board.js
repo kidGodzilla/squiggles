@@ -165,8 +165,8 @@ async function loadStuck(force) {
   B.stuckAt = Date.now(); const l = await api('/stuck').catch(() => null); if (!l) return;
   B.stuck = l; if (B.view === 'tasks') renderTasks();
 }
-const STUCK_WORD = { blocked: 'Blocked', waiting: 'Waiting', doing: 'Doing', review: 'In review', asked: 'Asked for', after: 'After merge', needs: 'Before merge', parts: 'Parts done', cleared: 'Reason gone', owner: 'Owner paused' };
-const stuckRow = (x) => `<button class="srow" data-stuck="${esc(x.id)}"><b>${x.age === 1 ? '1 day' : `${x.age} days`}</b><span>${esc(STUCK_WORD[x.kind] || x.kind)}</span><span>${esc(x.id)}${x.n ? ` step ${x.n}` : ''}</span><span>${esc(ownerName(x.owner) || '')}</span><em>${esc(x.text)}</em></button>`;
+const STUCK_WORD = { blocked: 'Blocked', waiting: 'Waiting', doing: 'Doing', review: 'In review', asked: 'Asked for', after: 'After merge', needs: 'Before merge', parts: 'Parts done', cleared: 'Reason gone', owner: 'Owner paused', failed: 'Turn failed' };
+const stuckRow = (x) => `<button class="srow" data-stuck="${esc(x.id)}"${x.kind === 'failed' ? ' data-who' : ''}><b>${x.age === 1 ? '1 day' : `${x.age} days`}</b><span>${esc(STUCK_WORD[x.kind] || x.kind)}</span><span>${esc(x.id)}${x.n ? ` step ${x.n}` : ''}</span><span>${esc(ownerName(x.owner) || '')}</span><em>${esc(x.text)}</em></button>`;
 function renderStuck(cols) {
   const q = B.tq.toLowerCase(), l = B.stuck.filter((x) => (!B.tgoal || x.goal === B.tgoal) && (!B.towner || x.owner === (B.towner === '-' ? '' : B.towner)) && hit(q, x.id, x.text, ownerName(x.owner)));
   cols.classList.remove('none'); cols.classList.add('stuckv');
@@ -234,7 +234,7 @@ document.addEventListener('click', (e) => { const f = e.target.closest('[data-fo
 $('#gq').oninput = (e) => { B.gq = e.target.value; renderGoals(); syncUrl(); };
 $('#tq').oninput = (e) => { B.tq = e.target.value; renderTasks(); syncUrl(); };
 $('#corkcols').addEventListener('click', (e) => {
-  const row = e.target.closest('[data-stuck]'); if (row) return openTaskNote(row.dataset.stuck);
+  const row = e.target.closest('[data-stuck]'); if (row) return 'who' in row.dataset ? oneOnOne(row.dataset.stuck) : openTaskNote(row.dataset.stuck);
   const c = e.target.closest('[data-tclear]'); if (!c) return;
   if (c.dataset.tclear === 'q') { B.tq = ''; $('#tq').value = ''; } else { B.tgoal = ''; B.towner = ''; }
   renderTasks(); syncUrl();

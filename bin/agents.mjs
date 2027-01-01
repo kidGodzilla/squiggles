@@ -300,7 +300,7 @@ const cmds = {
     if (op === 'split') return call('/tasks', { op, id: x, titles: a.slice(2), by: process.env.AGENTS_ID });
     // task base <id> <branch>|auto: what the Review tab merges into; set on review when the branch was cut from another branch.
     if (op === 'base') return call('/tasks', { op, id: x, branch: y || 'auto' }).then((t) => `${t.id} merges into ${t.base || 'the default branch'}`);
-    if (op === 'worktree') return call('/tasks', { op, id: x, ...(y ? { repo: y } : {}) }).then((t) => `${t.created ? 'created' : 'already there'}: ${t.path} on ${t.branch}`);
+    if (op === 'worktree') return call('/tasks', { op, id: x, ...(y ? { repo: y } : {}) }).then((t) => `${t.created ? 'created' : 'already there'}: ${t.path} on ${t.branch}${t.later ? '\nNot writable this turn. End it now with an IDLE line: the next one starts by itself, and can write there.' : ''}`);
     // task needs|after <id> edit <n> "<new line>": its owner, More and place stay.
     if ((op === 'needs' || op === 'after') && y === 'edit') return call('/tasks', { op, id: x, act: 'edit', n: z, text: a[4] ?? '', tried, askedOf });
     if ((op === 'needs' || op === 'after') && y === 'more') { const text = a[4] === '--file' ? createRequire(import.meta.url)('node:fs').readFileSync(a[5], 'utf8') : a[4] ?? ''; return call('/tasks', { op, id: x, act: 'more', n: z, text }).then((t) => t?.error ? t : `${x} ${op} ${z}: ${t?.[op]?.[Number(z) - 1]?.more ? 'full steps stored' : 'full steps cleared'}`); }
