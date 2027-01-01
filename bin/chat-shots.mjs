@@ -10,7 +10,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-shots-')), app = path.join(dir, 'app'), data = path.join(dir, 'data');
 fs.mkdirSync(app); fs.mkdirSync(data);
-const code = new Set(['assets', 'bin', 'claude', 'codex', 'cursor', 'pi', 'prompts', 'ui', 'voice']);
+const code = new Set(['assets', 'bin', 'claude', 'codex', 'cursor', 'muse', 'pi', 'prompts', 'ui', 'voice']);
 for (const f of fs.readdirSync(REPO, { withFileTypes: true }))
   if (f.isDirectory() ? code.has(f.name) : f.name.endsWith('.mjs') || f.name === 'package.json') fs.cpSync(path.join(REPO, f.name), path.join(app, f.name), { recursive: true });
 if (PATCH) execFileSync('git', ['apply', '--include=*.mjs', '--exclude=test/*', '-'], { cwd: app, input: execFileSync('git', ['-C', REPO, 'diff', `main...${PATCH}`]) });

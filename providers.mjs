@@ -12,7 +12,7 @@ export const CLIS = {
   codex: { label: 'Codex', runs: true, login: 'codex login' },
   cursor: { label: 'Cursor', runs: true, login: 'cursor-agent login' },
   pi: { label: 'Pi', runs: true, login: 'pi auth login <provider>' },
-  muse: { label: 'Muse', runs: false, login: 'muse login' },
+  muse: { label: 'Muse', runs: true, login: 'muse login' },
   agy: { label: 'Antigravity', runs: false, login: 'agy' },
 };
 
@@ -21,8 +21,8 @@ const live = new Set(), track = (p) => { live.add(p); p.on('close', () => live.d
 process.on('exit', () => { for (const p of live) p.kill('SIGKILL'); });
 
 // { code, out } of a short command; missing when there's no such program, hung when it ran out of time.
-export const ask = (bin, args, ms = LIMIT) => new Promise((res) => {
-  track(execFile(bin, args, { encoding: 'utf8', timeout: ms, killSignal: 'SIGKILL', maxBuffer: 4 << 20, cwd: '/' }, (e, out, err) =>
+export const ask = (bin, args, ms = LIMIT, cwd = '/') => new Promise((res) => {
+  track(execFile(bin, args, { encoding: 'utf8', timeout: ms, killSignal: 'SIGKILL', maxBuffer: 4 << 20, cwd }, (e, out, err) =>
     res({ code: e ? (typeof e.code === 'number' ? e.code : null) : 0, out: String(out || ''), err: String(err || ''), missing: e?.code === 'ENOENT', hung: !!e?.killed }))).stdin?.end();
 });
 
@@ -58,6 +58,15 @@ export function piDefault(dir = process.env.PI_CODING_AGENT_DIR || path.join(os.
   try { const { defaultProvider: p, defaultModel: m } = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')); return m ? (p ? `${p}/${m}` : m) : ''; } catch { return ''; }
 }
 
+// The default in Muse's own saved catalog, newest first: its list doesn't say.
+export function museDefault(dir = path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'muse', 'model-catalog')) {
+  try {
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => path.join(dir, f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+    for (const f of files) { const m = JSON.parse(fs.readFileSync(f, 'utf8')).rows?.find((x) => x.is_default); if (m) return m.model_id; }
+  } catch {}
+  return '';
+}
+
 const OUT = /not (?:logged|signed) in|sign[- ]?in required|log[- ]?in required|authentication required|(?:not |un)authenticated|signed out/i;
 const bad = (r) => (r.missing ? 'not installed' : r.hung ? 'not responding' : '');
 // '' when it can run, or why not. Only a clear "no" counts for Claude: an old CLI without `auth status` is taken as ready.
@@ -78,7 +87,12 @@ const SENSE = {
     const r = await ask(bin, ['--list-models']), def = piDefault(), models = (r.code === 0 ? piModels(r.out) : []).map((m) => (m.id === def ? { ...m, isDefault: true } : m));
     return { why: bad(r) || (models.length ? '' : 'no provider signed in'), models };
   },
-  async muse(bin, { ask }) { const r = await ask(bin, ['usage', '--json']); return { why: bad(r) || (r.code === 0 ? '' : 'signed out'), models: [] }; },
+  async muse(bin, { ask }) {
+    const u = await ask(bin, ['usage', '--json']), why = bad(u) || (u.code === 0 ? '' : 'signed out'); if (why) return { why, models: [] };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'muse-look-')); // it won't start in a folder that holds its own or temp files
+    const r = await ask(bin, ['exec', '--list-models'], LIMIT, dir).finally(() => fs.rmSync(dir, { recursive: true, force: true })), def = museDefault(), models = clean((r.code === 0 ? r.out : '').split('\n').map((l) => l.trim()).filter((l) => /^[\w.-]+$/.test(l)).map((id) => ({ id, name: id, ...(id === def && { isDefault: true }) })));
+    return { why: models.length ? '' : 'no models listed', models };
+  },
   // Only looked for, never started: until you've opened it once, macOS holds each start behind its own prompt.
   async agy(bin) { return { why: fs.existsSync(bin) ? '' : 'not installed', models: [] }; },
 };

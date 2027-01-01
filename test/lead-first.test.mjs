@@ -92,7 +92,7 @@ const review = async () => JSON.stringify([(await call('/api/needs?merges=0')).b
 
 before(async () => {
   for (const d of [APP, DATA, BIN]) fs.mkdirSync(d, { recursive: true });
-  for (const f of fs.readdirSync(SRC, { withFileTypes: true })) if (f.isDirectory() ? ['assets', 'bin', 'claude', 'codex', 'cursor', 'pi', 'prompts', 'ui', 'voice'].includes(f.name) : f.name.endsWith('.mjs') || f.name === 'package.json') fs.cpSync(path.join(SRC, f.name), path.join(APP, f.name), { recursive: true });
+  for (const f of fs.readdirSync(SRC, { withFileTypes: true })) if (f.isDirectory() ? ['assets', 'bin', 'claude', 'codex', 'cursor', 'muse', 'pi', 'prompts', 'ui', 'voice'].includes(f.name) : f.name.endsWith('.mjs') || f.name === 'package.json') fs.cpSync(path.join(SRC, f.name), path.join(APP, f.name), { recursive: true });
   fs.writeFileSync(path.join(BIN, 'claude'), stub, { mode: 0o755 }); fs.writeFileSync(path.join(BIN, 'tailscale'), "#!/bin/sh\necho '{}'\n", { mode: 0o755 }); fs.writeFileSync(path.join(APP, 'bin/render-icons.sh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   for (const [id, name, lead] of [['boss', 'Boss', true], ['dev', 'Dev'], ['ops', 'Remy']]) { const d = path.join(DATA, 'squiggles', id); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'squiggle.json'), JSON.stringify({ name, role: id, cwd: '~', every: 0, lead: !!lead, permissionMode: 'auto' })); fs.writeFileSync(path.join(d, 'charter.md'), 'Test.\n'); fs.writeFileSync(path.join(d, 'journal.md'), ''); }
   const day = new Date().toISOString().slice(0, 10);

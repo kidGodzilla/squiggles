@@ -28,8 +28,8 @@ test('a CLI starts through taskpolicy; a missing or bare one stays as it was', m
 
 test('every squiggle CLI goes through startCli', () => {
   const src = read('server.mjs');
-  assert.equal(src.split('= startCli(s, ').length - 1, 4);
-  assert.doesNotMatch(src, /\bspawn\((resolveBin|codexBin|process\.env\.(PI|CURSOR)_BIN)/);
+  assert.equal(src.split('= startCli(s, ').length - 1, 5);
+  assert.doesNotMatch(src, /\bspawn\((resolveBin|codexBin|process\.env\.(PI|CURSOR|MUSE)_BIN)/);
 });
 
 test('a login item newer than the process counts as changed', async (t) => {

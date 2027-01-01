@@ -25,9 +25,9 @@ test('the voice module the server requires counts as server code', () => {
 });
 
 test('claude/, cursor/ and codex/ modules the server imports count as server code', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stamp-')), fs3 = ['claude', 'cursor', 'codex'].map((d) => path.join(root, d, 'guard.mjs'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stamp-')), fs3 = ['claude', 'cursor', 'codex', 'muse'].map((d) => path.join(root, d, 'guard.mjs'));
   for (const f of fs3) { fs.mkdirSync(path.dirname(f)); fs.writeFileSync(f, 'x'); }
   const s0 = codeStamp(root), t = new Date(Date.now() + 5000); for (const f of fs3) fs.utimesSync(f, t, t);
-  assert.deepEqual(codeChanged(root, s0).sort(), ['claude/guard.mjs', 'codex/guard.mjs', 'cursor/guard.mjs']);
+  assert.deepEqual(codeChanged(root, s0).sort(), ['claude/guard.mjs', 'codex/guard.mjs', 'cursor/guard.mjs', 'muse/guard.mjs']);
   fs.rmSync(root, { recursive: true });
 });

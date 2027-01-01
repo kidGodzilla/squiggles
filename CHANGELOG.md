@@ -5,9 +5,9 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 ## 0.1.2 (unreleased)
 
 ### Added
-- A new room starts on whichever AI CLI is ready: Claude Code, Codex, Cursor or Pi, on that CLI's own default model. With none ready it says what to sign in to and starts by itself once one is.
+- A new room starts on whichever AI CLI is ready: Claude Code, Codex, Cursor, Pi or Muse, on that CLI's own default model. With none ready it says what to sign in to and starts by itself once one is.
 - Models come from the CLIs themselves, so new ones show up without an update. Settings › Defaults and `providers [look]` list each CLI, whether it's signed in and its models. `"discover": false` in config.json offers only the models listed there.
-- Muse and Antigravity are detected too; squiggles can't run on them yet.
+- Squiggles run on Muse too, sandboxed like Pi and Cursor, with the room's fence on every tool call. Antigravity is detected; squiggles can't run on it yet.
 - A message from another room's lead shows in Chat and the 1:1 as a card with the room name and its words; the untrusted-data framing stays for the model only. One the lead only acknowledges joins the updates fold with the room name.
 - Team and CLI usage show subscription readings for Codex, Muse, and Google when available.
 - Automatic wakes, off by default, resume the next open task and let the lead check for work when the room is idle. Enable in Settings or with `room autowake on`.
@@ -336,6 +336,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- A lead on Pi or Cursor works from its own folder when it's set to start in the home folder; its turns were refused.
 - Codex: a subagent finishing no longer ends the squiggle's own turn.
 - Codex: Stop ends the command that's running, and the subagents' too (Codex 0.180+).
 - Codex, Pi and Cursor squiggles can write to their task worktrees. One made for a task filed mid-turn opens up on the next turn, which starts by itself.

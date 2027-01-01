@@ -96,7 +96,7 @@ $('#cliLook').onclick = async (e) => {
   setModels(await api('/room')); renderSettings(); toast('Looked again');
 };
 // Turns at once: room.json slots per provider. CLI: slots.
-const SLOT_NAMES = { claude: 'Claude', codex: 'Codex', pi: 'Pi', cursor: 'Cursor' };
+const SLOT_NAMES = { claude: 'Claude', codex: 'Codex', pi: 'Pi', cursor: 'Cursor', muse: 'Muse' };
 async function renderSlots() {
   const d = await api('/slots'); if (!d || d.error) return;
   $('#setSlots').innerHTML = d.keys.map((k) => { const n = esc(SLOT_NAMES[k] || k); const w = d.waiting.filter((x) => x.key === k).length;

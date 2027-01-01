@@ -35,7 +35,7 @@ export const providerFor = (s, cfg) => {
   if (strs(cfg.cursor).includes(m)) return 'cursor';
   if (CLAUDE.test(m)) return '';
   if (cfg.codex && CODEX_MODELS.includes(m)) return 'codex';
-  return ['codex', 'cursor', 'pi'].find(has) || 'unknown';
+  return ['codex', 'cursor', 'pi', 'muse'].find(has) || 'unknown';
 };
 
 export const dataDir = () => path.resolve(String(process.env.SQUIGGLES_HOME || '~/.squiggles').replace(/^~(?=\/|$)/, os.homedir()));

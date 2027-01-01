@@ -18,7 +18,7 @@ test('each first load stays under the limit', { skip: !fs.existsSync(CHROME) && 
 
 before(async () => {
   for (const d of [APP, DATA, BIN]) fs.mkdirSync(d, { recursive: true });
-  for (const f of fs.readdirSync(SRC, { withFileTypes: true })) if (f.isDirectory() ? ['assets', 'bin', 'claude', 'codex', 'cursor', 'pi', 'prompts', 'ui', 'voice'].includes(f.name) : f.name.endsWith('.mjs') || f.name === 'package.json') fs.cpSync(path.join(SRC, f.name), path.join(APP, f.name), { recursive: true });
+  for (const f of fs.readdirSync(SRC, { withFileTypes: true })) if (f.isDirectory() ? ['assets', 'bin', 'claude', 'codex', 'cursor', 'muse', 'pi', 'prompts', 'ui', 'voice'].includes(f.name) : f.name.endsWith('.mjs') || f.name === 'package.json') fs.cpSync(path.join(SRC, f.name), path.join(APP, f.name), { recursive: true });
   if (fs.existsSync(path.join(REPO, 'node_modules'))) fs.symlinkSync(path.join(REPO, 'node_modules'), path.join(APP, 'node_modules'));
   for (const [n, s] of [['claude', 'exit 0'], ['tailscale', "echo '{}'"], ['ssh', 'exit 1']]) fs.writeFileSync(path.join(BIN, n), `#!/bin/sh\n${s}\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(APP, 'bin/render-icons.sh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });

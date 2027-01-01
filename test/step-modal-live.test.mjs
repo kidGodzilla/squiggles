@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..'), SRC = process.env.SRC || REPO, CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const skip = !fs.existsSync(CHROME) && 'needs Google Chrome';
 const room = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'step-modal-'))), APP = path.join(room, 'app'), DATA = path.join(room, 'data'), BIN = path.join(room, 'stub');
-const CODE = ['assets', 'bin', 'claude', 'codex', 'cursor', 'pi', 'prompts', 'ui', 'voice'];
+const CODE = ['assets', 'bin', 'claude', 'codex', 'cursor', 'muse', 'pi', 'prompts', 'ui', 'voice'];
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (what, f, ms = 30e3) => { for (const end = Date.now() + ms; Date.now() < end; await pause(100)) { const v = await f().catch(() => null); if (v) return v; } throw new Error(`${what}: not in ${ms / 1000}s`); };
 const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); }); });
