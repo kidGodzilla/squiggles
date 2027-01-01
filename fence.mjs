@@ -846,7 +846,16 @@ export function withoutDocs(raw, read, edit = dropOpeners) {
 const asWords = (raw, blank) => {
   const flat = blank ? raw.replace(/`[^`]*`/g, (m) => '_'.repeat(m.length)) : raw, read = readShell(flat);
   return swap(flat, (read?.cmds || []).flatMap(({ words }) => words)
-    .filter((w) => /["'\\]/.test(w.text) && /[;&|\n()]/.test(w.text)).map((w) => [w.at, w.end, w.text.replace(/\$\(/g, '__').replace(/[;&|()\s]/g, '_')]));
+    .filter((w) => /["'\\]/.test(w.text) && /[;&|\n()]/.test(w.text)).map((w) => [w.at, w.end, plainSubs(w.text, raw.slice(w.at, w.end)).replace(/[;&|()\s]/g, '_')]));
+};
+// Substitutions that can't climb out of the project read as plain words: $(pwd) or $(git rev-parse --show-toplevel), alone or
+// followed by a path with no .., and $(mktemp -d) or $(date ...) in a file name. Only when that is the whole shell word: a
+// quote, $, backtick, backslash or second $( anywhere in the rest keeps it as written, and so does any other $(.
+const plainSubs = (t, asWritten = t) => {
+  if (asWritten !== t) return t; // a blanked backtick span was there: judge as written
+  const m = /^(["']?)\$\((pwd|git rev-parse --show-toplevel|mktemp(?: -d)?|date(?: [-+%\w:]+)*)\)([\w./-]*)\1$/.exec(t);
+  if (!m || m[3].split('/').includes('..') || (/^(pwd|git)/.test(m[2]) && m[3] && !m[3].startsWith('/'))) return t;
+  return m[1] + '__' + t.slice(m[1].length + 2, t.length - m[1].length) + m[1];
 };
 // The script a shell runs with -c (sh -c 'rg x "a|b" ~'), outer quotes taken off, and where its command starts; judged as a
 // command of its own, from the folder the command has cd'd to by then.
