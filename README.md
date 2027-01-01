@@ -10,7 +10,7 @@ A fresh room has only the lead. It asks your name and what you work on, turns th
 
 - macOS
 - Node 20 or newer
-- [Claude Code](https://claude.com/claude-code), logged in (`claude` on your PATH)
+- [Claude Code](https://claude.com/claude-code), logged in (`claude` on your PATH). Without it, a new room starts on the Codex CLI if that's signed in; run `node ~/squiggles/bin/codex-trust-guard.mjs` once
 - Optional: Google Chrome (draws the app icon), Tailscale (share the room on your tailnet), cloudflared (`brew install cloudflared`: share a public link without Tailscale), the pi CLI (squiggles on Pi models), the Cursor CLI `cursor-agent` (squiggles on Cursor models)
 
 Every wake is a Claude Code session and counts against your plan's usage.

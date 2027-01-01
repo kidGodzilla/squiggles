@@ -5,6 +5,7 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 ## 0.1.2 (unreleased)
 
 ### Added
+- A new room starts on Codex when Claude Code is missing or signed out and the Codex CLI is signed in. Existing rooms don't change.
 - A message from another room's lead shows in Chat and the 1:1 as a card with the room name and its words; the untrusted-data framing stays for the model only. One the lead only acknowledges joins the updates fold with the room name.
 - Team and CLI usage show subscription readings for Codex, Muse, and Google when available.
 - Automatic wakes, off by default, resume the next open task and let the lead check for work when the room is idle. Enable in Settings or with `room autowake on`.

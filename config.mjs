@@ -46,3 +46,9 @@ export function loadConfig(dir = dataDir()) {
   if (process.env.PORT) cfg.port = Number(process.env.PORT);
   return cfg;
 }
+
+// Changes some settings in config.json and keeps the rest as written (never the PORT override).
+export function saveConfig(patch, dir = dataDir()) {
+  const file = path.join(dir, 'config.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), ...patch }, null, 2) + '\n');
+}
