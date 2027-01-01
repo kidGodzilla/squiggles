@@ -334,6 +334,11 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- Codex: a subagent finishing no longer ends the squiggle's own turn.
+- Codex: Stop ends the command that's running, and the subagents' too (Codex 0.180+).
+- Codex, Pi and Cursor squiggles can write to their task worktrees. One made for a task filed mid-turn opens up on the next turn, which starts by itself.
+- A squiggle's folder can't be set to a task worktree, which is deleted at merge, and a missing folder says so instead of a spawn error.
+- `stuck` lists squiggles whose last turn failed, and a missing Claude Code is named instead of "exited 127".
 - A joined Mac took wakes, messages, stops and branch fetches from any local process that claimed the hub's tailnet address. The hub now tags those calls with a value derived from the Mac's key, and the Mac refuses calls without it. No re-join needed.
 - Local usage shows in Team and the CLI again; the route was sending an empty result.
 - Team usage loads before provider readings arrive. Expired subscription reset times show “reset unknown” in Team and the CLI.

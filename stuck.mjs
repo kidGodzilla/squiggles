@@ -8,7 +8,7 @@ const days = (d, now) => { const t = typeof d === 'number' ? d : Date.parse(d); 
 const first = (s) => String(s || '').split('\n')[0];
 
 // byPerson(asked): true when a person (the owner, or someone they added) asked for the note, not a squiggle.
-export function stuckList({ tasks = [], holds = [], paused = [], byPerson = (a) => a === 'owner', now = Date.now() } = {}) {
+export function stuckList({ tasks = [], holds = [], paused = [], byPerson = (a) => a === 'owner', failed = [], now = Date.now() } = {}) {
   const hold = new Set(holds), off = new Set(paused), out = [], kids = new Map(), byId = new Map(tasks.map((t) => [t.id, t]));
   for (const t of tasks) if (t.parent) kids.set(t.parent, [...(kids.get(t.parent) || []), t]);
   const add = (kind, t, age, text) => out.push({ kind, id: t.id, owner: t.owner || '', goal: t.goal || '', age, text });
@@ -28,10 +28,12 @@ export function stuckList({ tasks = [], holds = [], paused = [], byPerson = (a) 
     if (t.status === 'todo' ? t.asked && byPerson(t.asked) && age >= LIMIT.asked : age >= (LIMIT[t.status] ?? Infinity))
       add(t.status === 'todo' ? 'asked' : t.status, t, age, first(t.title));
   }
+  // A squiggle whose last turn failed does nothing until someone looks, so it shows at once.
+  for (const f of failed) out.push({ kind: 'failed', id: f.id, owner: f.id, goal: '', age: days(f.at, now), text: first(f.text) });
   return out.sort((a, b) => b.age - a.age || a.id.localeCompare(b.id, 'en', { numeric: true }));
 }
 
-export const STUCK_WORD = { blocked: 'Blocked', waiting: 'Waiting', doing: 'Doing', review: 'In review', asked: 'Asked for', after: 'After merge', needs: 'Before merge', parts: 'Parts done', cleared: 'Reason gone', owner: 'Owner paused' };
+export const STUCK_WORD = { blocked: 'Blocked', waiting: 'Waiting', doing: 'Doing', review: 'In review', asked: 'Asked for', after: 'After merge', needs: 'Before merge', parts: 'Parts done', cleared: 'Reason gone', owner: 'Owner paused', failed: 'Turn failed' };
 export const stuckWord = (k) => STUCK_WORD[k] || k;
 const ageOf = (n) => (n === 1 ? '1 day' : `${n} days`);
 export const stuckLine = (x) => `${ageOf(x.age)}  ${stuckWord(x.kind)}  ${x.id}${x.n ? ` step ${x.n}` : ''}${x.owner ? `  @${x.owner}` : ''}  ${String(x.text).slice(0, 140)}`;
