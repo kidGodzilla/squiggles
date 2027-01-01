@@ -1348,6 +1348,29 @@ const globReaches = (gs, cs, i = 0, j = 0) => {
   let ok; try { ok = globRe(gs[i]).test(cs[j]); } catch { ok = true; }
   return ok && globReaches(gs, cs, i + 1, j + 1);
 };
+// ${HOME:-x}, ${HOME%/}, ${HOME:+$HOME} and $(echo ~) all give the home folder: read them as $HOME and ~. $PWD is the folder
+// cd'd to: read it as . so .. climbs from there.
+const homeForms = (s) => s.replace(/\$\{HOME[^\w}][^{}]*\}+/g, '$HOME')
+  .replace(/(^|[\s"'=@<>;&|(])\$(?:PWD|\{PWD\})(?=\/|["'\s]|$)/g, '$1.')
+  .replace(/\$\(\s*(?:echo|printf\s+%s)\s+["']?(~|\$HOME|\$\{HOME\})["']?\s*\)|`\s*(?:echo|printf\s+%s)\s+["']?(~|\$HOME|\$\{HOME\})["']?\s*`/g, '~');
+// The index of the closed path whose last two parts follow a prefix the fence can't work out ($(printenv HOME), ${PWD%/*}, $H,
+// ~+/.., a glob), or -1: refused whatever that prefix turns out to be, instead of listing more spellings of home.
+const unresolvedClosed = (cmd, closed) => {
+  const low = cmd.toLowerCase();
+  for (const [i, c] of closed.entries()) {
+    const tail = c.split('/').filter(Boolean).slice(-2).join('/').toLowerCase();
+    for (let at = low.indexOf('/' + tail); at >= 0; at = low.indexOf('/' + tail, at + 1)) {
+      const end = at + 1 + tail.length;
+      if (end < low.length && /[\w.-]/.test(low[end])) continue; // a longer name is its own file
+      // Look back a fixed distance, so many matches stay linear. A word longer than that is refused: its start isn't seen.
+      const near = low.slice(Math.max(0, at - 1024), at);
+      const pre = near.split(/[\s;|&<>=]/).pop(), head = near.replace(/[\w.\/-]*$/, '');
+      if (at > 1024 && pre.length === near.length) return i;
+      if (/[)}`*?[\]]$/.test(head) || /[$`]|~[+-]|(^|\/)\.\.(\/|$)/.test(pre)) return i;
+    }
+  }
+  return -1;
+};
 // Every provider, Claude too, so it reads paths only. A folder above a closed file passes: grep -r from the repo has to keep
 // working, so a walk isn't refused. This keeps honest squiggles out; it isn't a sandbox.
 export function peerReason(tool, input = {}, o = {}) {
@@ -1373,12 +1396,18 @@ export function peerReason(tool, input = {}, o = {}) {
   };
   const found = [], walk = (v, k) => { if (typeof v === 'string') found[found.length] = [k, v]; else if (v && typeof v === 'object') Object.entries(v).forEach(([k2, v2]) => walk(v2, Array.isArray(v) ? k : k2)); };
   walk(input, '');
-  for (const [k, s] of found) {
-    if (k === 'command' || k === 'cmd') {
+  // A command is read as written and with home's spellings rewritten: the rewrite drops what ${HOME:+...} held.
+  const cmdKey = (k) => k === 'command' || k === 'cmd';
+  for (const [k, s] of found.flatMap(([k, s]) => (cmdKey(k) ? [...new Set([s, homeForms(s)])] : [s]).map((t) => [k, t]))) {
+    if (cmdKey(k)) {
       // A doc comment, and a lone * in code going into a script file, are no glob: the first for either kind, the * for the key files.
-      const flat = (c) => c.replace(/["'\\]/g, '').split(/[\s;|&()<>=`]+/).filter(Boolean).flatMap((w) => braces(w));
+      // curl -d @f, -d@f and -F k=@f upload f: the word after the @ is a path too.
+      const flat = (c) => c.replace(/["'\\]/g, '').split(/[\s;|&()<>=`]+/).filter(Boolean).flatMap((w) => braces(w))
+        .flatMap((w) => (w.includes('@') ? [w, w.slice(w.indexOf('@') + 1)] : [w]));
       const read = readShell(s), whole = (edit) => withoutDocs(s, read, edit).replace(/\\\n/g, '');
       const joined = whole(), cmd = joined.replace(/["'\\]/g, ''), words = flat(joined), kwords = flat(whole(dropStars));
+      const u = unresolvedClosed(cmd, closed);
+      if (u >= 0) return u < keys.length ? REASONS.keys : REASONS.peer;
       for (const dir of new Set(places(cmd, cwd, home))) if (kwords.some((w) => hit(w, dir, 'keys')) || words.some((w) => hit(w, dir, 'peer'))) return why;
     } else if (!s.includes('\n') && s.length < 4096 && s.trim() && hit(s.trim(), cwd)) return why;
   }
