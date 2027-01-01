@@ -445,7 +445,7 @@ const namesOnly = (name, args) => /^(ls|du|tree)$/.test(name) || (name === 'find
 // A listing piped on stays names only if every later stage is a plain filter: xargs, parallel or a read loop would open the names.
 const NAME_FILTERS = new Set(['grep', 'egrep', 'fgrep', 'sort', 'uniq', 'head', 'tail', 'wc', 'cut', 'tr', 'column', 'nl', 'cat', 'less', 'more']);
 // In backticks or <( ), or written to a file, the names can be opened later in the same command.
-const namesPipedOn = (cmd) => /`|<\(/.test(cmd) || /(?:^|[^2>&])>>?(?!&)\s*(?!\/dev\/null\b)[^\s>&]/.test(cmd) || cmd.split(/(?<!\|)\|&?(?!\|)/).slice(1).some((s) => !NAME_FILTERS.has(path.basename(s.trim().split(/\s+/).find((w) => !/^\w+=/.test(w)) || '')));
+const namesPipedOn = (cmd) => /`|<\(/.test(cmd) || /(?:^|[^2>])>>?(?!&)\s*(?!\/dev\/null\b)[^\s>&]/.test(cmd) || cmd.split(/(?<!\|)\|&?(?!\|)/).slice(1).some((s) => !NAME_FILTERS.has(path.basename(s.trim().split(/\s+/).find((w) => !/^\w+=/.test(w)) || '')));
 function walked(name, args) {
   const rx = Object.hasOwn(RECURSE, name) && RECURSE[name]; // constructor, toString... are not commands
   if (!rx || (rx !== true && !args.some((a) => rx.test(a)))) return null;
