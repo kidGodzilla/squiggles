@@ -4,7 +4,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NODE="$(command -v node)"
-CLAUDE_DIR="$(dirname "$(command -v claude)")"
+CLAUDE="$(command -v claude || true)"
+CLAUDE_PATH="${CLAUDE:+$(dirname "$CLAUDE"):}"  # empty without Claude Code (a room can run on Codex)
 PORT="$(cd "$ROOT" && "$NODE" --input-type=module -e "import { loadConfig } from './config.mjs'; console.log(loadConfig().port)")"
 DATA="$(cd "$ROOT" && "$NODE" --input-type=module -e "import { dataDir } from './config.mjs'; console.log(dataDir())")"
 APP="$HOME/Applications/Squiggles.app"
@@ -40,7 +41,7 @@ if ! curl -s -o /dev/null "http://127.0.0.1:\$PORT/api/health"; then
   rm -f "$DATA/runs/quit"  # Quit unloads the login item and leaves this file; opening the app undoes both
   launchctl kickstart "gui/\$(id -u)/local.squiggles.server" 2>/dev/null || \
     launchctl bootstrap "gui/\$(id -u)" "$PLIST" 2>/dev/null || \
-    (cd "$ROOT" && PATH="$CLAUDE_DIR:$(dirname "$NODE"):\$PATH" nohup "$NODE" server.mjs >> "$LOG" 2>&1 &)
+    (cd "$ROOT" && PATH="$CLAUDE_PATH$(dirname "$NODE"):\$PATH" nohup "$NODE" server.mjs >> "$LOG" 2>&1 &)
   for _ in \$(seq 1 40); do curl -s -o /dev/null "http://127.0.0.1:\$PORT/api/health" && break; sleep 0.25; done
 fi
 open "http://127.0.0.1:\$PORT"
@@ -56,7 +57,7 @@ cat > "$PLIST" <<PL
   <key>ProgramArguments</key><array><string>$NODE</string><string>$ROOT/server.mjs</string></array>
   <key>WorkingDirectory</key><string>$ROOT</string>
   <key>EnvironmentVariables</key><dict>
-    <key>PATH</key><string>$CLAUDE_DIR:$(dirname "$NODE"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PATH</key><string>$CLAUDE_PATH$(dirname "$NODE"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>HOME</key><string>$HOME</string>
   </dict>
   <key>RunAtLoad</key><true/>

@@ -63,7 +63,8 @@ import { createInbox } from './inbox.mjs';
 import { createHumans } from './humans.mjs';
 import { createChatLists, seedList, shapeFor, LIST_OPS } from './chat-lists.mjs';
 import { channels as chatChannels, browse as chatBrowse, streamFor as chatStream, route as chatRoute, channelId as chatId, recent as chatRecent, personDm } from './chat.mjs';
-import { dataDir, loadConfig, providerFor, tempWorkspace, CODEX_MODELS } from './config.mjs';
+import { startOnCodex } from './starter.mjs';
+import { dataDir, loadConfig, saveConfig, providerFor, tempWorkspace, CODEX_MODELS } from './config.mjs';
 import { migrate } from './migrate.mjs';
 import { createChatRooms } from './chat-rooms.mjs';
 import { createChatPeople } from './chat-people.mjs';
@@ -523,8 +524,18 @@ const PI_MODELS = Array.isArray(CONFIG.pi) ? CONFIG.pi.map(String).filter(Boolea
 // config.cursor: Cursor models (cursor-agent names) a squiggle may run on; needs the fence from cursor/install.mjs.
 const CURSOR_MODELS = Array.isArray(CONFIG.cursor) ? CONFIG.cursor.map(String).filter(Boolean) : [];
 const EXTRA_MODELS = [...PI_MODELS, ...CURSOR_MODELS];
+// The ChatGPT app bundles a newer Codex CLI than ~/.local/bin; older CLIs reject current models on ChatGPT sign-in.
+const CODEX_APP_BIN = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
+const codexBin = () => process.env.CODEX_BIN || (fs.existsSync(CODEX_APP_BIN) ? CODEX_APP_BIN : resolveBin('codex'));
 // First run (after the model lists createSquiggle checks): the room starts with only the lead, whose charter onboards the user.
 if (!listSquiggles().length) {
+  // No working Claude but a signed-in Codex: the lead and its hires start on Codex, so the room works without one.
+  const why = startOnCodex({ claude: resolveBin('claude'), codex: codexBin() });
+  if (why) {
+    CONFIG.codex = true; saveConfig({ codex: true }, DATA);
+    if (!teamDefaults().model) setDefaults({ model: CODEX_MODELS[0] });
+    console.log(`Claude Code is ${why}, so this room starts on Codex. Run once, or Codex turns are refused: node ${path.join(ROOT, 'bin', 'codex-trust-guard.mjs')}`);
+  }
   createSquiggle({ id: 'lead', name: 'Lead', role: 'Runs the team', cwd: '~', every: 0, charter: prompt('lead-charter.md') });
   saveSquiggle({ ...loadSquiggle('lead'), lead: true, look: 'avataaars:eyes=default', lookSeed: 858327934 }); // the face on the shipped app icon
 }
@@ -532,9 +543,6 @@ const providerOf = (s) => providerFor(s, CONFIG);
 // A provider usage limit holds nothing: the turn just ends and the next wake tries again; limits often reset early.
 // Codex: one `codex app-server` per squiggle, kept between turns. Each wake is a turn on the saved thread; messages mid-turn steer it.
 const shortEv = (s) => (typeof s === 'string' ? maskCut(s, 6000) : '');
-// The ChatGPT app bundles a newer Codex CLI than ~/.local/bin; older CLIs reject current models on ChatGPT sign-in.
-const CODEX_APP_BIN = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
-const codexBin = () => process.env.CODEX_BIN || (fs.existsSync(CODEX_APP_BIN) ? CODEX_APP_BIN : resolveBin('codex'));
 // `codex --version`, once per binary: permission profiles (the OS key fence) need 0.180+.
 const codexVersions = new Map();
 const codexVersion = (bin) => {
