@@ -44,6 +44,18 @@ test('ordinary commands in or about the key folder pass', () => {
     assert.equal(peerReason('Bash', { command: c }, { ...opt, cwd: D }), '', c);
 });
 
+test('a pattern, program, destination, known variable or name listing is no read of the folder', () => {
+  for (const c of [`grep -F "${D}" notes.txt`, `cp notes.txt ${D}`, 'cp -r src ~/.sqd', `sed -n p notes.txt ${D}/config.json`])
+    assert.equal(bash(c), '', c);
+  for (const c of ['jq . tasks.json', 'awk "{print $1}" config.json', 'sed -e s/a/b/ config.json', 'D=src; grep -rn x $D', 'for f in src/*.mjs; do head -5 "$f"; done',
+    'find . -name "*.mjs"', 'du -sh .', 'rg --files', 'tree', 'fd json'])
+    assert.equal(peerReason('Bash', { command: c }, { ...opt, cwd: D }), '', c);
+  // What still reads it: a file the program comes from, a variable set some other way, find -exec, a file after the program.
+  for (const c of ['cat $f', 'jq -f $f x.json', 'awk -f $p config.json', 'read D; grep -rn x $D', 'find . -exec cat {} +', 'jq . $f', 'grep -F x $f', 'for f in ~/.sqd; do grep -r x $f; done',
+    'cp -r ~/.sqd /tmp/k', 'rg x'])
+    assert.equal(peerReason('Bash', { command: c }, { ...opt, cwd: D }), REASONS.keys, c);
+});
+
 test('checking many folders costs about what naming them does', () => {
   const dirs = Array.from({ length: 4000 }, (_, i) => `src/a${i}`).join(' '), time = (c) => { const t = performance.now(); bash(c); return performance.now() - t; };
   time('echo warm');
@@ -52,4 +64,7 @@ test('checking many folders costs about what naming them does', () => {
   // A variable or $(echo ...) is read once per name, not once per use.
   const v = time('V=src; grep -r x ' + Array(4000).fill('$V').join(' ')), s = time('grep -r x ' + Array.from({ length: 4000 }, (_, i) => `$(echo src/a${i})`).join(' '));
   assert.ok(v < plain * 4 + 100 && s < plain * 4 + 100, `$V ${Math.round(v)} ms, $(echo) ${Math.round(s)} ms, echo ${Math.round(plain)} ms`);
+  // Many assignments of one name, used many times: each value is checked once.
+  const many = time('D=a; '.repeat(1500) + 'cat $D '.repeat(1500));
+  assert.ok(many < plain * 4 + 100, `1500 D= and $D ${Math.round(many)} ms, echo ${Math.round(plain)} ms`);
 });

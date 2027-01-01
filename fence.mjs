@@ -421,6 +421,27 @@ function eachCommand(cmd, cwd, home, fn) {
 // The operands a recursive read or copy walks, or null for any other command.
 // Commands that read the files they are given.
 const FILE_READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'bat', 'nl', 'base64', 'xxd', 'od', 'hexdump', 'strings', 'awk', 'sed', 'jq', 'sort', 'diff', 'cmp', 'grep', 'egrep', 'fgrep', 'cp', 'scp', 'rsync', 'tar', 'zip', 'gzip', 'curl', 'source', '.']);
+// What a file reader reads: not grep's pattern, the program of awk, sed or jq, or their option values; -f's file is read.
+function readerOps(name, args) {
+  if (PATTERN_FIRST.has(name)) { const r = readOpts(name, args), ops = r.ops.map((k) => args[k]); return r.supplied || r.unsure ? ops : ops.slice(1); }
+  const ops = [], files = [], VAL = { awk: /^-[vFf]$/, sed: /^-[a-zA-Z]*[ef]$|^--(expression|file)$/, jq: /^-[fL]$|^--(from-file|indent|tab-width)$/ }[name];
+  let program = !!VAL;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--') { ops.push(...args.slice(i + 1)); break; }
+    if (!a.startsWith('-') || a === '-') { ops.push(a); continue; }
+    if (name === 'jq' && /^--(arg|argjson|slurpfile|rawfile)$/.test(a)) { if (a.endsWith('file')) files.push(args[i + 2]); i += 2; continue; }
+    if (VAL && /^-[a-zA-Z]*f|^--(expression|file|from-file)/.test(a) && !/^-[a-zA-Z]*F$/.test(a) && (name !== 'awk' || a === '-f')) program = false;
+    if (name === 'sed' && /^-[a-zA-Z]*e|^--expression/.test(a)) program = false;
+    if (VAL?.test(a)) { if (/f$|file$/.test(a)) files.push(args[i + 1]); i++; }
+  }
+  if (program) ops.shift();
+  return [...ops, ...files.filter(Boolean)];
+}
+// Copies write their last operand; listings and sizes (ls, du, tree, find without -exec, fd without -x, rg --files) print names, not contents.
+const DEST_LAST = new Set(['cp', 'scp', 'rsync', 'ditto']);
+const namesOnly = (name, args) => /^(ls|du|tree)$/.test(name) || (name === 'find' && !args.some((a) => /^-(exec|execdir|ok|okdir|delete|fprint|fprintf|fls)$/.test(a)))
+  || (name === 'fd' && !args.some((a) => /^-[a-zA-Z]*[xX]|^--exec/.test(a))) || (name === 'rg' && args.includes('--files'));
 function walked(name, args) {
   const rx = Object.hasOwn(RECURSE, name) && RECURSE[name]; // constructor, toString... are not commands
   if (!rx || (rx !== true && !args.some((a) => rx.test(a)))) return null;
@@ -1400,7 +1421,8 @@ const unresolvedClosed = (cmd, closed, nKeys = 0) => {
   return -1;
 };
 // Every provider, Claude too, so it reads paths only. A folder above a closed file passes: grep -r from the repo has to keep
-// working, so a walk isn't refused. This keeps honest squiggles out; it isn't a sandbox.
+// working, so a walk isn't refused. The key folder is the exception: where the data folder is the checkout, search there
+// (rg x, grep -r x .) is refused, since it prints the keys; search a subfolder. This keeps honest squiggles out; it isn't a sandbox.
 export function peerReason(tool, input = {}, o = {}) {
   // One cache of resolved folders for the whole check: the key folder and closed-path checks resolve the same words.
   if (memo) return peerCheck(tool, input, o);
@@ -1433,14 +1455,29 @@ function peerCheck(tool, input, o) {
   });
   // $(...) naming the folder ($(echo ~/k), $(cd ~/k && pwd)) stands for it, and $D for every value the command gives D.
   const subbed = (cmd) => cmd.replace(/\$\(([^()]*)\)/g, (m, s) => s.split(/[\s;&|<>]+/).find((w) => atKeyDir(w, cwd)) ?? m);
+  // A name set only by NAME=v or for NAME in ... takes just those values; one set any other way (read, eval...) may be anything.
   const valSeen = new Map(), values = (w, cmd) => {
-    const m = w.match(/^\$(?:(\w+)|\{(\w+)\})(\/.*)?$/); if (!m) return [w];
+    const m = w.replace(/["']/g, '').match(/^\$(?:(\w+)|\{(\w+)\})(\/.*)?$/); if (!m) return [w];
     const n = m[1] || m[2];
-    if (!valSeen.has(n)) valSeen.set(n, [...cmd.matchAll(new RegExp(`(?:^|[\\s;&|(])${n}=([^\\s;&|()<>]*)`, 'g'))].map((a) => a[1]));
-    return [w, ...valSeen.get(n).map((v) => v + (m[3] || ''))];
+    if (!valSeen.has(n)) {
+      const vals = new Set([...cmd.matchAll(new RegExp(`(?:^|[\\s;&|(])${n}=([^\\s;&|()<>]*)`, 'g'))].map((a) => a[1])
+        .concat([...cmd.matchAll(new RegExp(`\\bfor\\s+${n}\\s+in\\s+([^;&|\\n]*)`, 'g'))].flatMap((a) => a[1].trim().split(/\s+/))));
+      const other = new RegExp(`\\b(read|mapfile|readarray|getopts|select)\\b[^;&|\\n]*\\b${n}\\b|\\bprintf\\s+-v\\s*${n}\\b|\\b(declare|typeset|local)\\b[^;&|\\n]*\\s-n\\b|\\beval\\b`).test(cmd);
+      valSeen.set(n, [...(vals.size && !other ? [] : ['$' + n]), ...vals]);
+    }
+    return valSeen.get(n).map((v) => v + (m[3] || ''));
   };
-  const keyDirRead = (cmd) => kd.length > 0 && !valSeen.clear() && !!eachCommand(subbed(cmd), cwd, home, (name, args, cur) =>
-    ((walked(name, args) ?? (FILE_READERS.has(name) ? args.filter((w) => !w.startsWith('-')) : [])).some((w) => values(w, cmd).some((v) => atKeyDir(v, cur))) ? REASONS.keys : ''));
+  const verdict = new Map(), keyDirRead = (cmd) => kd.length > 0 && !valSeen.clear() && !verdict.clear() && !!eachCommand(subbed(cmd), cwd, home, (name, args, cur) => {
+    if (namesOnly(name, args)) return '';
+    let ops = walked(name, [...args]) ?? (FILE_READERS.has(name) ? readerOps(name, args) : []);
+    if (DEST_LAST.has(name) && ops.length > 1 && !(name === 'cp' && args.some((a) => /^-[a-zA-Z]*t|^--target-directory/.test(a)))) ops = ops.slice(0, -1);
+    return ops.some((w) => {
+      w = w.replace(/\u0001/g, ' ');
+      const k = cur + '\0' + w;
+      if (!verdict.has(k)) verdict.set(k, values(w, cmd).some((v) => atKeyDir(v, cur)));
+      return verdict.get(k);
+    }) ? REASONS.keys : '';
+  });
   // Glob lists what its pattern matches: a wildcard whose fixed part is the folder, or a folder part globbing it, lists the keys.
   const globKeys = () => {
     if (tool !== 'Glob' || typeof input.pattern !== 'string' || !/[*?[{]/.test(input.pattern)) return false;
@@ -1473,7 +1510,8 @@ function peerCheck(tool, input, o) {
       const joined = whole(), cmd = joined.replace(/["'\\]/g, ''), words = flat(joined), kwords = flat(whole(dropStars));
       const u = unresolvedClosed(cmd, closed, keys.length);
       if (u >= 0) return u < keys.length ? REASONS.keys : REASONS.peer;
-      if (keyDirRead(cmd)) return REASONS.keys;
+      // Spaces inside quotes stay in their word ("{print $1}" is one program), kept as \u0001 until the word is checked.
+      if (keyDirRead(joined.replace(/"[^"]*"|'[^']*'/g, (q) => q.replace(/\s/g, '\u0001')).replace(/["'\\]/g, ''))) return REASONS.keys;
       for (const dir of new Set(places(cmd, cwd, home))) if (kwords.some((w) => hit(w, dir, 'keys')) || words.some((w) => hit(w, dir, 'peer'))) return why;
     } else if (tool === 'Grep' && k === 'path' && atKeyDir(s.trim(), cwd)) return REASONS.keys;
     else if (!s.includes('\n') && s.length < 4096 && s.trim() && hit(s.trim(), cwd)) return why;
