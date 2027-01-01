@@ -58,3 +58,19 @@ test('padding past the look-back does not hide an unknown prefix', () => {
   for (const pad of ['/.'.repeat(1100), '/'.repeat(1100), '/x/..' + '/.'.repeat(1100)])
     assert.ok(peerReason('Bash', { command: `cat $(printenv HOME)${pad}/${k}` }, o), pad.slice(0, 8));
 });
+
+test('a key name as a glob, after /./ or //, or after cd into an unknown folder, is refused', () => {
+  const P = '$(printenv HOME)/.squiggles/';
+  for (const c of [`cat ${P}peers.js*`, `cat ${P}pe?rs.json`, `cat ${P}./peers.json`, `cat $(printenv HOME)//.squiggles/peers.json`,
+    `cat $(printenv HOME)/*/peers.json`, `cat $(printenv HOME)/.squiggle?/hub.json`, `cd ${P} && cat peers.json`, `cd ${P}; cat ./hub.json`,
+    'cd $(printenv HOME) && cat .squiggles/machines.json', `cat $(printenv HOME)/.squiggles/${'./'.repeat(1100)}peers.json`])
+    assert.equal(peerReason('Bash', { command: c }, o), REASONS.keys, c);
+  for (const c of ['cat $(printenv HOME)/.squiggles/notes.md', 'ls $(printenv HOME)/.squiggles/', 'cd $(git rev-parse --show-toplevel) && cat README.md',
+    'cd $(npm root) && cat pkg/peers.js', 'cat ./src/squiggles/peers.json', 'cd src && cat peers.json', 'cat src/.squiggles/pe*'])
+    assert.equal(peerReason('Bash', { command: c }, o), '', c);
+});
+
+test('a brace list or closing brace after a key name does not hide it', () => {
+  for (const c of [`cat $(printenv HOME)/.squiggles/peers.json{,}`, 'echo ${HOME:+$(printenv HOME)/.squiggles/peers.json}'])
+    assert.equal(peerReason('Bash', { command: c }, o), REASONS.keys, c);
+});
