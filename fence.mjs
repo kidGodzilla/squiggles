@@ -441,7 +441,10 @@ function readerOps(name, args) {
 // Copies write their last operand; listings and sizes (ls, du, tree, find without -exec, fd without -x, rg --files) print names, not contents.
 const DEST_LAST = new Set(['cp', 'scp', 'rsync', 'ditto']);
 const namesOnly = (name, args) => /^(ls|du|tree)$/.test(name) || (name === 'find' && !args.some((a) => /^-(exec|execdir|ok|okdir|delete|fprint|fprintf|fls)$/.test(a)))
-  || (name === 'fd' && !args.some((a) => /^-[a-zA-Z]*[xX]|^--exec/.test(a))) || (name === 'rg' && args.includes('--files'));
+  || (name === 'fd' && !args.some((a) => /^-[a-zA-Z]*[xX]|^--exec/.test(a))) || (name === 'rg' && args.includes('--files') && !args.some((a) => /^--pre/.test(a)));
+// A listing piped on stays names only if every later stage is a plain filter: xargs, parallel or a read loop would open the names.
+const NAME_FILTERS = new Set(['grep', 'egrep', 'fgrep', 'sort', 'uniq', 'head', 'tail', 'wc', 'cut', 'tr', 'column', 'nl', 'cat', 'less', 'more']);
+const namesPipedOn = (cmd) => cmd.split(/(?<!\|)\|&?(?!\|)/).slice(1).some((s) => !NAME_FILTERS.has(path.basename(s.trim().split(/\s+/).find((w) => !/^\w+=/.test(w)) || '')));
 function walked(name, args) {
   const rx = Object.hasOwn(RECURSE, name) && RECURSE[name]; // constructor, toString... are not commands
   if (!rx || (rx !== true && !args.some((a) => rx.test(a)))) return null;
@@ -1467,14 +1470,20 @@ function peerCheck(tool, input, o) {
     }
     return valSeen.get(n).map((v) => v + (m[3] || ''));
   };
-  const verdict = new Map(), keyDirRead = (cmd) => kd.length > 0 && !valSeen.clear() && !verdict.clear() && !!eachCommand(subbed(cmd), cwd, home, (name, args, cur) => {
-    if (namesOnly(name, args)) return '';
+  let pipedOn = false;
+  // D=~/k; cat $D/peers.json: a value the command gives names a key file.
+  const isKey = (abs, p) => { const a = reach(abs, p); return a >= 0 && a < keys.length; };
+  const verdict = new Map(), keyDirRead = (cmd) => kd.length > 0 && !valSeen.clear() && !verdict.clear() && ((pipedOn = namesPipedOn(cmd)), true) && !!eachCommand(subbed(cmd), cwd, home, (name, args, cur) => {
+    const listing = namesOnly(name, args);
+    if (listing && !pipedOn) return '';
+    // Piped on to something that opens them, the names listed are read: every folder it lists, . when it names none.
     let ops = walked(name, [...args]) ?? (FILE_READERS.has(name) ? readerOps(name, args) : []);
+    if (listing) { const named = args.filter((x) => !x.startsWith('-')); ops = [...ops, ...(named.length ? named : ['.'])]; }
     if (DEST_LAST.has(name) && ops.length > 1 && !(name === 'cp' && args.some((a) => /^-[a-zA-Z]*t|^--target-directory/.test(a)))) ops = ops.slice(0, -1);
     return ops.some((w) => {
       w = w.replace(/\u0001/g, ' ');
       const k = cur + '\0' + w;
-      if (!verdict.has(k)) verdict.set(k, values(w, cmd).some((v) => atKeyDir(v, cur)));
+      if (!verdict.has(k)) verdict.set(k, values(w, cmd).some((v) => atKeyDir(v, cur) || (v !== w && isKey(path.resolve(cur, homeWord(v, home)), v))));
       return verdict.get(k);
     }) ? REASONS.keys : '';
   });

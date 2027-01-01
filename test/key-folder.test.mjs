@@ -56,6 +56,15 @@ test('a pattern, program, destination, known variable or name listing is no read
     assert.equal(peerReason('Bash', { command: c }, { ...opt, cwd: D }), REASONS.keys, c);
 });
 
+test('a name listing piped to something that opens the names reads the folder', () => {
+  for (const c of [`find ${D} -type f | xargs cat`, `find ${D} -type f -print0 | xargs -0 cat`, `rg --files ${D} | xargs cat`, `du -a ${D} | cut -f2 | xargs cat`,
+    `find ${D} | while read f; do cat $f; done`, `ls ${D} | parallel cat`, `rg --pre cat --files ${D}`, `D=${D}; cat $D/peers.json`, `D=${D}; cat $D/pe*`])
+    assert.equal(bash(c), REASONS.keys, c);
+  // Filters that only print the names, and listings elsewhere piped on, pass.
+  for (const c of [`find ${D} -type f | sort | head`, `ls ${D} | grep json | wc -l`, `rg --files ${D} || echo none`, 'find src | xargs cat', `D=${D}; cat $D/config.json`])
+    assert.equal(bash(c), '', c);
+});
+
 test('checking many folders costs about what naming them does', () => {
   const dirs = Array.from({ length: 4000 }, (_, i) => `src/a${i}`).join(' '), time = (c) => { const t = performance.now(); bash(c); return performance.now() - t; };
   time('echo warm');
@@ -67,4 +76,7 @@ test('checking many folders costs about what naming them does', () => {
   // Many assignments of one name, used many times: each value is checked once.
   const many = time('D=a; '.repeat(1500) + 'cat $D '.repeat(1500));
   assert.ok(many < plain * 4 + 100, `1500 D= and $D ${Math.round(many)} ms, echo ${Math.round(plain)} ms`);
+  // A long pipe after a listing is read once.
+  const piped = time('ls src ' + '| sort '.repeat(4000));
+  assert.ok(piped < plain * 4 + 100, `4000 pipes ${Math.round(piped)} ms, echo ${Math.round(plain)} ms`);
 });
