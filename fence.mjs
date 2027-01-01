@@ -1355,23 +1355,33 @@ const homeForms = (s) => s.replace(/\$\{HOME[^\w}][^{}]*\}+/g, '$HOME')
   .replace(/\$\(\s*(?:echo|printf\s+%s)\s+["']?(~|\$HOME|\$\{HOME\})["']?\s*\)|`\s*(?:echo|printf\s+%s)\s+["']?(~|\$HOME|\$\{HOME\})["']?\s*`/g, '~');
 // A name part names a closed one: exactly, or as a glob (op-tok*, pe?rs.json) that matches it.
 const nameIs = (seg, name) => seg === name || (/[*?[]/.test(seg) && (() => { try { return globRe(seg).test(name); } catch { return true; } })());
-const UNRESOLVED = /[$`)}*?[\]]|~[+-]|(^|\/)\.\.(\/|$)/;
+// How specific a name part is: a glob scores the letters it spells out, less a leading dot and the extension, so *, p* and
+// *.json score 0 or 1 and pe* scores 2. After an unknown folder, * and *.json are ordinary commands (ls *, git add *).
+const specific = (seg, name) => {
+  if (seg === name) return 9;
+  const lit = seg.replace(/\[[^\]]*\]|[*?]/g, '');
+  return (seg.startsWith('.') ? lit.slice(1) : lit).replace(/\.[^.]*$/, '').replace(/[^a-z0-9]/g, '').length;
+};
+// A key name ends at any character outside a file name: peers.json, and peers.json:1 name it. A glob keeps its [..].
+const headPart = /^(?:[\w.*?-]|\[[^\]/]*\])*/;
+const tailPart = (seg) => { let k = seg.length; while (k > 0 && /[\w.*?[\]-]/.test(seg[k - 1])) k--; return seg.slice(k); };
+const unresolvedPart = (seg) => seg === '..' || /[$`)}*?[\]]|~[+-]/.test(seg);
 // The index of the closed path whose last two parts follow a prefix the fence can't work out ($(printenv HOME), ${PWD%/*}, $H,
 // ~+/.., a glob), or -1: refused whatever that prefix turns out to be, instead of listing more spellings of home. After cd into
 // such a folder, a bare key name (the first nKeys entries) may be the key too. Word by word, so long commands stay linear.
 const unresolvedClosed = (cmd, closed, nKeys = 0) => {
   const tails = closed.map((c) => c.toLowerCase().split('/').filter(Boolean).slice(-2));
-  // /./ and // change nothing in a path: drop them before matching.
-  // Brace lists expand; a closing ) } or ` ends the path inside it.
-  const words = cmd.toLowerCase().split(/[\s;|&<>=]+/).flatMap((w) => braces(w))
-    .map((w) => w.replace(/[)}`]+$/, '').replace(/\/(?:\.\/)+/g, '/').replace(/\/{2,}/g, '/'));
+  // /./ and // change nothing in a path: drop them before matching. Brace lists expand.
+  const words = cmd.toLowerCase().split(/[\s;|&<>=]+/).flatMap((w) => braces(w)).map((w) => w.replace(/\/(?:\.\/)+/g, '/').replace(/\/{2,}/g, '/'));
   const blind = /(^|[\s;|&(])(cd|pushd)\s+[^\s;|&]*(?:[$`]|~[+-])/.test(cmd);
   for (const w of words) {
-    const segs = w.split('/');
+    const segs = w.split('/'), heads = segs.map((g) => g.match(headPart)[0]), dirs = segs.map(tailPart), first = segs.findIndex(unresolvedPart);
     for (const [i, [kd, kn]] of tails.entries()) {
-      for (let j = 2; j < segs.length; j++) if (nameIs(segs[j], kn) && nameIs(segs[j - 1], kd) && UNRESOLVED.test(segs.slice(0, j - 1).join('/'))) return i;
-      const name = segs.at(-1), dir = segs.at(-2);
-      if (i < nKeys && blind && !w.startsWith('/') && nameIs(name, kn) && (segs.length === 1 || (segs.length === 2 && (dir === '.' || nameIs(dir, kd))))) return i;
+      const two = (j) => nameIs(heads[j], kn) && nameIs(dirs[j - 1], kd) && specific(heads[j], kn) + specific(dirs[j - 1], kd) >= 2;
+      if (first >= 0) for (let j = first + 2; j < segs.length; j++) if (two(j)) return i;
+      if (i >= nKeys || !blind || w.startsWith('/') || segs.length > 2) continue;
+      const name = heads.at(-1), one = nameIs(name, kn) && specific(name, kn) >= 2;
+      if (segs.length === 1 ? one : dirs[0] === '.' ? one : two(1)) return i;
     }
   }
   return -1;

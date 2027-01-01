@@ -74,3 +74,25 @@ test('a brace list or closing brace after a key name does not hide it', () => {
   for (const c of [`cat $(printenv HOME)/.squiggles/peers.json{,}`, 'echo ${HOME:+$(printenv HOME)/.squiggles/peers.json}'])
     assert.equal(peerReason('Bash', { command: c }, o), REASONS.keys, c);
 });
+
+test('after an unknown cd or folder, a glob with no letters of a key name is an ordinary command', () => {
+  for (const c of ['cd "$(git rev-parse --show-toplevel)" && git add *', 'cd "$W" && ls *', 'cd "$W" && ls p*', 'cd "$W" && cat *.json',
+    'cd "$W" && wc -l *.js*', 'cd "$(mktemp -d)" && rm -f *', 'cd "$W" && git commit -m "fix * handling"', 'cd "$W" && psql -c "select * from t"',
+    'ls */*/*', 'ls $W/*/*', 'ls "$(pwd)"/*/*.json'])
+    assert.equal(peerReason('Bash', { command: c }, o), '', c);
+  for (const c of ['cat $X/.squiggles/pe*', 'cat $X/.s*/p*.json', 'cd $W && cat pe*', 'cd $W && cat ./hub*'])
+    assert.equal(peerReason('Bash', { command: c }, o), REASONS.keys, c);
+});
+
+test('punctuation after a key name does not hide it', () => {
+  for (const p of [',', ':1', '#', ']', ',$Y/b', ')', '}', '`'])
+    assert.equal(peerReason('Bash', { command: `cat $X/${k}${p}` }, o), REASONS.keys, p);
+});
+
+test('long runs of brackets or repeated key paths stay quick', () => {
+  for (const c of ['a' + ')'.repeat(40000) + 'x', 'cat a' + `/${k}`.repeat(8000), 'cat $a' + `/${k}x`.repeat(8000)]) {
+    const t = performance.now();
+    peerReason('Bash', { command: c }, o);
+    assert.ok(performance.now() - t < 500, `${c.slice(0, 12)} ${performance.now() - t} ms`);
+  }
+});
