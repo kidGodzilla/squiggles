@@ -399,7 +399,8 @@ function varPaths(op, cmd, home) {
   else if (!cmd.match(new RegExp(`(?:^|[\\s;&|(])${n}=`))) return null;
   return vals.every(literal) ? vals.map((v) => v + more) : null;
 }
-function treeReason(cmd, cwd, home) {
+// Each simple command with the folder it runs in: fn(name, args, folder) gives a reason or ''.
+function eachCommand(cmd, cwd, home, fn) {
   let cur = path.resolve(cwd);
   for (const seg of cmd.split(/[;&|\n()`]|\$\(/)) {
     const w = seg.trim().split(/\s+/).filter(Boolean);
@@ -413,21 +414,33 @@ function treeReason(cmd, cwd, home) {
     const [c, ...args] = w; if (!c) continue;
     const name = path.basename(c);
     if (name === 'cd' || name === 'pushd') { const t = args[0] ? args[0].replace(homeArg(home), home) : home; cur = /^[-~]|\$/.test(t) ? home : path.resolve(cur, t); continue; }
-    const rx = Object.hasOwn(RECURSE, name) && RECURSE[name]; // constructor, toString... are not commands
-    if (!rx || (rx !== true && !args.some((a) => rx.test(a)))) continue;
-    if (name === 'find') while (/^-[HLPEXdsx]+$/.test(args[0] || '')) args.shift();
-    let ops = [];
-    if (name === 'find') ops = args.slice(0, (args.findIndex((a) => /^[-!(]/.test(a)) + 1 || args.length + 1) - 1);
-    else { const r = readOpts(name, args); ops = r.ops.map((k) => args[k]); if (PATTERN_FIRST.has(name) && !r.supplied && !r.unsure) ops = ops.slice(1); }
-    if (args.some((a) => a.includes(PATTERN))) ops = patternOps(args);
-    if (/^7z/.test(name) && /^[au]$/.test(ops[0] || '') && ops.length === 2) ops.push('.'); // 7z a out.7z: no file list adds the whole folder
-    if (!ops.length && !NEEDS_PATH.has(name)) ops = ['.'];
-    for (const o of ops) {
+    const r = fn(name, args, cur); if (r) return r;
+  }
+  return '';
+}
+// The operands a recursive read or copy walks, or null for any other command.
+// Commands that read the files they are given.
+const FILE_READERS = new Set(['cat', 'head', 'tail', 'less', 'more', 'bat', 'nl', 'base64', 'xxd', 'od', 'hexdump', 'strings', 'awk', 'sed', 'jq', 'sort', 'diff', 'cmp', 'grep', 'egrep', 'fgrep', 'cp', 'scp', 'rsync', 'tar', 'zip', 'gzip', 'curl', 'source', '.']);
+function walked(name, args) {
+  const rx = Object.hasOwn(RECURSE, name) && RECURSE[name]; // constructor, toString... are not commands
+  if (!rx || (rx !== true && !args.some((a) => rx.test(a)))) return null;
+  if (name === 'find') while (/^-[HLPEXdsx]+$/.test(args[0] || '')) args.shift();
+  let ops = [];
+  if (name === 'find') ops = args.slice(0, (args.findIndex((a) => /^[-!(]/.test(a)) + 1 || args.length + 1) - 1);
+  else { const r = readOpts(name, args); ops = r.ops.map((k) => args[k]); if (PATTERN_FIRST.has(name) && !r.supplied && !r.unsure) ops = ops.slice(1); }
+  if (args.some((a) => a.includes(PATTERN))) ops = patternOps(args);
+  if (/^7z/.test(name) && /^[au]$/.test(ops[0] || '') && ops.length === 2) ops.push('.'); // 7z a out.7z: no file list adds the whole folder
+  if (!ops.length && !NEEDS_PATH.has(name)) ops = ['.'];
+  return ops;
+}
+function treeReason(cmd, cwd, home) {
+  return eachCommand(cmd, cwd, home, (name, args, cur) => {
+    for (const o of walked(name, args) || []) {
       const t = o.replace(homeArg(home), home), vs = /^\$/.test(t) ? varPaths(t, cmd, home) : [t];
       if (!vs || vs.some((v) => /^\$|^~/.test(v) || aboveHome(path.resolve(cur, v), home))) return REASONS.tree;
     }
-  }
-  return '';
+    return '';
+  });
 }
 // A watch runs what its entry says and the hash has no key, so writing watches.json would approve a command with no one looking.
 // Lead-only fields are checked by the API and read from squiggle.json, so writing it grants what the API refuses.
@@ -1389,6 +1402,12 @@ const unresolvedClosed = (cmd, closed, nKeys = 0) => {
 // Every provider, Claude too, so it reads paths only. A folder above a closed file passes: grep -r from the repo has to keep
 // working, so a walk isn't refused. This keeps honest squiggles out; it isn't a sandbox.
 export function peerReason(tool, input = {}, o = {}) {
+  // One cache of resolved folders for the whole check: the key folder and closed-path checks resolve the same words.
+  if (memo) return peerCheck(tool, input, o);
+  memo = new Map();
+  try { return peerCheck(tool, input, o); } finally { memo = null; }
+}
+function peerCheck(tool, input, o) {
   const self = o.self ?? process.env.AGENTS_ID, keys = o.closed ? [] : keyPaths(self, o.root), closed = [...keys, ...(o.closed || privatePaths(self, o.root))];
   if (!closed.length) return '';
   const home = o.home || os.homedir(), cwd = o.cwd || process.cwd(), low = closed.map((c) => c.toLowerCase()), segs = closed.map((c) => c.split('/').filter(Boolean)), seen = new Map();
@@ -1399,19 +1418,27 @@ export function peerReason(tool, input = {}, o = {}) {
     const b = within(real(abs).toLowerCase()); if (b >= 0) return b;
     return /[*?[{]/.test(p) ? segs.findIndex((c) => globReaches(abs.split('/').filter(Boolean), c)) : -1;
   };
-  // The folder holding the keys: naming it (grep -r, rg, tar c, cp -r, ls), a glob spelling it, or a name in it built from
-  // $ or ` reaches every key at once, so it is refused as a key. A plain named file in it (config.json, tasks.json) stays open.
+  // The folder holding the keys: a recursive read or copy of it (grep -r, rg, tar c, cp -r), by name or by a glob spelling it, or a
+  // file reader given a name in it built from $ or `, reaches every key at once, so it is refused as a key. Other commands (git, ls,
+  // echo) and plain named files in it (config.json, tasks.json) stay open.
   const kd = keys.length ? path.dirname(keys[0]).toLowerCase().split('/').filter(Boolean) : [];
   const keyDir = (abs, p) => {
     const a = abs.toLowerCase().split('/').filter(Boolean), r = real(abs).toLowerCase().split('/').filter(Boolean), at = (s) => s.join('/') === kd.join('/');
     return at(a) || at(r) || (/[$`]/.test(p) && (at(a.slice(0, -1)) || at(r.slice(0, -1)))) || (/[*?[{]/.test(p) && a.length === kd.length && a.every((s, i) => s.startsWith('.') || !kd[i].startsWith('.')) && globReaches(a, kd));
   };
+  const kdSeen = new Map(), atKeyDir = (p, from) => kd.length > 0 && braces(p).some((v) => {
+    const abs = path.resolve(from, homeWord(v, home)), m = /[$`*?[]/.test(v) ? abs + '\0' + v : abs;
+    if (!kdSeen.has(m)) kdSeen.set(m, keyDir(abs, v));
+    return kdSeen.get(m);
+  });
+  const keyDirRead = (cmd) => kd.length > 0 && !!eachCommand(cmd, cwd, home, (name, args, cur) =>
+    ((walked(name, args) ?? (FILE_READERS.has(name) ? args.filter((w) => !w.startsWith('-')) : [])).some((w) => atKeyDir(w, cur)) ? REASONS.keys : ''));
   let why = '';
   // only: 'keys' or 'peer' counts just that kind.
   const hit = (p, from, only) => {
-    const abs = path.resolve(from, homeWord(p, home)), memo = /[$`*?[{]/.test(p) ? abs + '\0' + p : abs;
-    if (!seen.has(memo)) seen.set(memo, kd.length && keyDir(abs, p) ? 0 : reach(abs, p));
-    const i = seen.get(memo);
+    const abs = path.resolve(from, homeWord(p, home));
+    if (!seen.has(abs)) seen.set(abs, reach(abs, p));
+    const i = seen.get(abs);
     if (i < 0 || (only === 'keys' && i >= keys.length) || (only === 'peer' && i < keys.length)) return false;
     why = i < keys.length ? REASONS.keys : REASONS.peer;
     return true;
@@ -1430,8 +1457,10 @@ export function peerReason(tool, input = {}, o = {}) {
       const joined = whole(), cmd = joined.replace(/["'\\]/g, ''), words = flat(joined), kwords = flat(whole(dropStars));
       const u = unresolvedClosed(cmd, closed, keys.length);
       if (u >= 0) return u < keys.length ? REASONS.keys : REASONS.peer;
+      if (keyDirRead(cmd)) return REASONS.keys;
       for (const dir of new Set(places(cmd, cwd, home))) if (kwords.some((w) => hit(w, dir, 'keys')) || words.some((w) => hit(w, dir, 'peer'))) return why;
-    } else if (!s.includes('\n') && s.length < 4096 && s.trim() && hit(s.trim(), cwd)) return why;
+    } else if (tool === 'Grep' && k === 'path' && atKeyDir(s.trim(), cwd)) return REASONS.keys;
+    else if (!s.includes('\n') && s.length < 4096 && s.trim() && hit(s.trim(), cwd)) return why;
   }
   return '';
 }

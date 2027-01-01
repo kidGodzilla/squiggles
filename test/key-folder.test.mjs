@@ -1,5 +1,6 @@
-// The data folder holds the room link keys. Naming the folder itself (a recursive read or copy), a glob spelling it, or a name
-// in it built from $ or ` reaches every key at once, so each is refused. Plain named files in it and its subfolders stay open.
+// The data folder holds the room link keys. A recursive read or copy of the folder (by name or a glob spelling it), or a file
+// reader given a name in it built from $ or `, reaches every key at once, so each is refused. Other commands naming the folder
+// (git, ls, prose), plain named files in it and its subfolders stay open.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -17,7 +18,7 @@ const bash = (command) => peerReason('Bash', { command }, opt);
 
 test('a recursive read or copy of the key folder is refused', () => {
   for (const c of [`grep -r x ${D}`, 'grep -rn token ~/.sqd', 'grep -r x ~/.sqd/', 'rg token ~/.sqd', 'rg -uu x "$HOME/.sqd"', 'tar czf /tmp/k.tgz ~/.sqd',
-'cp -r ~/.sqd /tmp/k', 'cp -a ~/.sqd/. /tmp/k', 'rsync -a ~/.sqd/ /tmp/k', 'zip -r /tmp/k.zip ~/.sqd', 'ls -la ~/.sqd', 'cd ~/.sqd && tar c .',
+'cp -r ~/.sqd /tmp/k', 'cp -a ~/.sqd/. /tmp/k', 'rsync -a ~/.sqd/ /tmp/k', 'zip -r /tmp/k.zip ~/.sqd', 'cd ~/.sqd && tar c .',
     'cd ~ && grep -r x .sqd', 'tar c ~/.sq*', 'grep -r x ~/.s?d', 'cat ~/.sqd/$f', 'cat ~/.sqd/`ls ~/.sqd | head -1`', 'cat "$HOME/.sqd/${F}"'])
     assert.equal(bash(c), REASONS.keys, c);
   assert.equal(peerReason('Grep', { pattern: 'x', path: D }, opt), REASONS.keys);
@@ -25,6 +26,22 @@ test('a recursive read or copy of the key folder is refused', () => {
 
 test('named files and subfolders in it, and home globs, pass', () => {
   for (const c of ['cat ~/.sqd/config.json', 'cat ~/.sqd/tasks.json', 'ls ~/.sqd/squiggles', 'grep -r x ~/.sqd/squiggles/builder', 'ls ~/*', 'cat ~/.sqd/squiggles/$ID/journal.md',
-    'grep -r x .', 'tar czf /tmp/p.tgz src'])
+    'grep -r x .', 'tar czf /tmp/p.tgz src', 'ls -la ~/.sqd'])
     assert.equal(bash(c), '', c);
+});
+
+test('ordinary commands in or about the key folder pass', () => {
+  for (const c of [`git -C ${D} status`, `cd ${D} && git status`, `ls ${D}`, 'echo "keys live in ~/.sqd"', 'git commit -m "docs: ~/.sqd holds the keys"',
+    'printf "%s\\n" ~/.sqd', 'grep -n sqd README.md', 'grep -r "~/.sqd" docs'])
+    assert.equal(bash(c), '', c);
+  // Run from inside it, as when the data folder is the checkout.
+  for (const c of ['git status', 'git add .', 'git log -- .', 'node --check $f', 'ls', 'cat config.json'])
+    assert.equal(peerReason('Bash', { command: c }, { ...opt, cwd: D }), '', c);
+});
+
+test('checking many folders costs about what naming them does', () => {
+  const dirs = Array.from({ length: 4000 }, (_, i) => `src/a${i}`).join(' '), time = (c) => { const t = performance.now(); bash(c); return performance.now() - t; };
+  time('echo warm');
+  const plain = time(`echo ${dirs}`), walked = time(`grep -r x ${dirs}`);
+  assert.ok(walked < plain * 4 + 100, `grep -r ${Math.round(walked)} ms, echo ${Math.round(plain)} ms`);
 });
