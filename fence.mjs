@@ -1350,7 +1350,7 @@ const globReaches = (gs, cs, i = 0, j = 0) => {
 };
 // ${HOME:-x}, ${HOME%/}, ${HOME:+$HOME} and $(echo ~) all give the home folder: read them as $HOME and ~. $PWD is the folder
 // cd'd to: read it as . so .. climbs from there.
-const homeForms = (s) => s.replace(/\$\{HOME[^\w}][^}]*\}+/g, '$HOME')
+const homeForms = (s) => s.replace(/\$\{HOME[^\w}][^{}]*\}+/g, '$HOME')
   .replace(/(^|[\s"'=@<>;&|(])\$(?:PWD|\{PWD\})(?=\/|["'\s]|$)/g, '$1.')
   .replace(/\$\(\s*(?:echo|printf\s+%s)\s+["']?(~|\$HOME|\$\{HOME\})["']?\s*\)|`\s*(?:echo|printf\s+%s)\s+["']?(~|\$HOME|\$\{HOME\})["']?\s*`/g, '~');
 // The index of the closed path whose last two parts follow a prefix the fence can't work out ($(printenv HOME), ${PWD%/*}, $H,
@@ -1393,9 +1393,10 @@ export function peerReason(tool, input = {}, o = {}) {
   };
   const found = [], walk = (v, k) => { if (typeof v === 'string') found[found.length] = [k, v]; else if (v && typeof v === 'object') Object.entries(v).forEach(([k2, v2]) => walk(v2, Array.isArray(v) ? k : k2)); };
   walk(input, '');
-  for (let [k, s] of found) {
-    if (k === 'command' || k === 'cmd') {
-      s = homeForms(s);
+  // A command is read as written and with home's spellings rewritten: the rewrite drops what ${HOME:+...} held.
+  const cmdKey = (k) => k === 'command' || k === 'cmd';
+  for (const [k, s] of found.flatMap(([k, s]) => (cmdKey(k) ? [...new Set([s, homeForms(s)])] : [s]).map((t) => [k, t]))) {
+    if (cmdKey(k)) {
       // A doc comment, and a lone * in code going into a script file, are no glob: the first for either kind, the * for the key files.
       // curl -d @f, -d@f and -F k=@f upload f: the word after the @ is a path too.
       const flat = (c) => c.replace(/["'\\]/g, '').split(/[\s;|&()<>=`]+/).filter(Boolean).flatMap((w) => braces(w))
