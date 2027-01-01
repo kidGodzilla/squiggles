@@ -74,10 +74,23 @@ test('a name listing piped, substituted or saved for something that opens the na
 test('only the listing\'s own pipeline decides whether its names are opened', () => {
   const inD = (command) => peerReason('Bash', { command }, { ...opt, cwd: D });
   for (const c of ['node --test > /tmp/log 2>&1; ls', 'npm test 2>&1 | tee /tmp/log; ls -la', 'mkdir -p out && ls -la && echo x >> notes.txt',
-    'echo `date`; ls', 'ls && git diff | node x.mjs', "du -sh . | awk '{print $1}'", "ls | sed 's/x/y/'", 'ls > /tmp/names.txt'])
+    'echo `date`; ls', 'ls && git diff | node x.mjs', "du -sh . | awk '{print $1}'", "ls | sed 's/x/y/'", 'ls > /tmp/names.txt',
+    "ls | sed 's/.*\\///'", "ls | sed 's/a/b/p;p'",
+    // A group: its own pipeline and what the group itself feeds decide; brackets in quotes are words.
+    '(ls .); echo ready > status.txt', '(ls; git log | node x.mjs)', 'echo "(" ; ls; npm test > /tmp/o', '{ ls; } > /dev/null; npm test > log; cat log'])
     assert.equal(inD(c), '', c);
-  for (const c of ['ls | xargs cat', 'find . -type f > /tmp/l; xargs cat < /tmp/l', 'cat `ls`', 'xargs cat < <(find . -type f)', '{ ls; } | xargs cat'])
+  for (const c of ['ls | xargs cat', 'find . -type f > /tmp/l; xargs cat < /tmp/l', 'cat `ls`', 'xargs cat < <(find . -type f)', '{ ls; } | xargs cat',
+    '(ls; echo) | xargs cat', '( (ls) ) | xargs cat', '(ls | sort) | sh', '(ls) > /tmp/l; xargs cat < /tmp/l', '(ls > /tmp/l); xargs cat < /tmp/l', 'ls > /tmp/l; xargs cat < /tmp/l',
+    'ls >/tmp/l; xargs cat < /tmp/l',
+    "ls | grep ';' | xargs cat", 'ls | grep "|" | xargs cat', 'echo ")"; (ls) | xargs cat', "echo '('; ls | xargs cat", 'ls | (xargs cat)'])
     assert.equal(inD(c), REASONS.keys, c);
+});
+
+test('a sed program of repeated flags is checked in linear time', () => {
+  const t = performance.now();
+  for (const n of [16, 30]) peerReason('Bash', { command: `ls src | sed '${'s/a/b/pp'.repeat(n)}!'` }, opt);
+  const ms = performance.now() - t;
+  assert.ok(ms < 100, `${Math.round(ms)} ms`);
 });
 
 test('checking many folders costs about what naming them does', () => {
@@ -101,4 +114,7 @@ test('checking many folders costs about what naming them does', () => {
   // A long pipe after a listing is read once.
   const piped = time('ls src ' + '| sort '.repeat(4000));
   assert.ok(piped < plain * 4 + 100, `4000 pipes ${Math.round(piped)} ms, echo ${Math.round(plain)} ms`);
+  // Many listings in one pipeline, or in groups, split it once.
+  const chain = time(Array(2000).fill('ls').join(' | ')), groups = time('(ls); '.repeat(2000));
+  assert.ok(chain < plain * 4 + 100 && groups < plain * 4 + 100, `2000 piped listings ${Math.round(chain)} ms, 2000 groups ${Math.round(groups)} ms, echo ${Math.round(plain)} ms`);
 });

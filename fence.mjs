@@ -448,9 +448,20 @@ const namesOnly = (name, args) => /^(ls|du|tree)$/.test(name) || (name === 'find
 // A listing piped on stays names only if every later stage is a plain filter: xargs, parallel or a read loop would open the names.
 const NAME_FILTERS = new Set(['grep', 'egrep', 'fgrep', 'sort', 'uniq', 'head', 'tail', 'wc', 'cut', 'tr', 'column', 'nl', 'cat', 'less', 'more']);
 // sed and awk rewrite names when given only a program that can't run, read or write anything.
-const SED_NAMES = /^(?:\s*(?:\d+|\$)?\s*(?:s(.)(?:\\.|(?!\1)[^\\\n])*\1(?:\\.|(?!\1)[^\\\n])*\1[gpiI\d]*|[pdq])\s*;?)+$/;
+// One command at a time, each ended by ; or the end: with the ; optional, 's/a/b/pp' parses many ways and takes exponential time.
+const SED_CMD = /\s*(?:\d+|\$)?\s*(?:s(.)(?:\\.|(?!\1)[^\\\n])*\1(?:\\.|(?!\1)[^\\\n])*\1[gpiI\d]*|[pdq])\s*(;|$)/y;
+const sedNames = (p) => {
+  for (SED_CMD.lastIndex = 0; ;) { const m = SED_CMD.exec(p); if (!m) return false; if (!m[2] || SED_CMD.lastIndex === p.length) return true; }
+};
+// What quotes hold stays one word ("{print $1}" is one program) and no bracket, pipe or separator: hidden as private-use characters
+// until the word is checked. "$(...)" and "`...`" keep their brackets: the substitution runs.
+const HIDDEN = ' \t\n(){};|&<>\\$`';
+const hide = (q, keep) => [...q].map((c) => { const i = HIDDEN.indexOf(c); return i < 0 || keep.includes(c) ? c : String.fromCharCode(0xE000 + i); }).join('');
+const hideQuoted = (c) => c.replace(/"[^"]*"|'[^']*'/g, (q) => q[0] === "'" ? hide(q, '') : /\$\(|`/.test(q) ? q.replace(/\s/g, '\uE000') : hide(q, '$'))
+  .replace(/["'\\]/g, '');
+const unhide = (w) => w.replace(/[\uE000-\uE00E]/g, (c) => HIDDEN[c.charCodeAt(0) - 0xE000]);
 const nameFilter = (stage) => {
-  const w = [...stage.matchAll(/'[^']*'|"(?:[^"\\]|\\.)*"|\S+/g)].map((m) => m[0]).filter((x, i, a) => i > 0 || !/^\w+=/.test(x)), n = path.basename(w[0] || '');
+  const w = stage.split(/\s+/).filter(Boolean).map(unhide).filter((x, i) => i > 0 || !/^\w+=/.test(x)), n = path.basename(w[0] || '');
   if (NAME_FILTERS.has(n)) return true;
   if (n !== 'sed' && n !== 'awk') return false;
   const ops = [];
@@ -460,42 +471,71 @@ const nameFilter = (stage) => {
     if (n === 'awk' && /^-[Fv]$/.test(w[i])) { i++; continue; }
     ops.push(w[i].replace(/^(['"])([\s\S]*)\1$/, '$2'));
   }
-  return ops.length === 1 && (n === 'sed' ? SED_NAMES.test(ops[0]) : !/getline|system|[>|]/.test(ops[0]));
+  return ops.length === 1 && (n === 'sed' ? sedNames(ops[0]) : !/getline|system|[>|]/.test(ops[0]));
 };
 // Whether a listing starting at off in s has its names opened: inside backticks, $( ), <( ) or >( ); piped on to anything but a
 // name filter; or written to a file (or fd 3+) that the rest of the command could read. Only the listing's own pipeline counts,
-// so 'npm test > log; ls' stays a plain listing. In a ( ) or { } group, the whole command is judged.
+// so 'npm test > log; ls' stays a plain listing. In a ( ) or { } group, the listing's pipeline inside the group is judged, then,
+// unless that pipeline wrote to a file, the group's own pipeline. Quoted text arrives hidden (hideQuoted), so its brackets are words.
 const namesOpened = (s) => {
-  let ctx = null, seps, all;
-  const whole = () => all ??= /`|[<>$]\(/.test(s) || s.split(/(?<!\|)\|&?(?!\|)/).slice(1).some((t) => !nameFilter(t)) || writes(s) !== null;
+  let ctx = null, par, close;
   const writes = (t) => { const m = t.match(/(?:^|[^2>])>>?(?!&)\s*(?!\/dev\/null\b)([^\s>&;|]+)|>&\s*[3-9]/); return m ? (m[1] ?? '') : null; };
-  return (off) => {
-    if (!ctx) { // one pass: for each index, 2 when inside a substitution, 1 in a plain group
-      seps = [...s.matchAll(/;|&&|\|\||\n|(?<![>|&])&(?![>&])/g)].map((m) => [m.index, m[0].length]);
-      ctx = new Uint8Array(s.length + 1); let tick = false, subs = 0; const stack = [];
-      for (let i = 0; i < s.length; i++) {
-        const c = s[i];
-        if (c === '`') tick = !tick;
-        else if (c === '(' || c === '{') { const sub = c === '(' && /[<>$]/.test(s[i - 1] || ''); stack.push(sub); subs += sub; }
-        else if ((c === ')' || c === '}') && stack.length) subs -= stack.pop();
-        ctx[i + 1] = tick || subs ? 2 : stack.length ? 1 : 0;
+  const scan = () => { // one pass: ctx 2 inside a substitution; par is the innermost plain group's opening bracket
+    ctx = new Uint8Array(s.length + 1); par = new Int32Array(s.length + 1).fill(-1); close = new Map();
+    // Brackets: 's' a substitution, 'g' a group, 'w' a brace inside a word (${x}, a{b,c}) that changes nothing.
+    let tick = false, subs = 0; const stack = [], groups = [];
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      par[i] = groups.length ? groups[groups.length - 1] : -1; ctx[i] = tick || subs ? 2 : 0;
+      if (c === '`') { tick = !tick; continue; }
+      const sub = c === '(' && /[<>$]/.test(s[i - 1] || '');
+      if (c === '(' || c === '{') {
+        const kind = sub ? 's' : c === '(' || /^$|[\s;&|(]/.test(s[i - 1] || '') ? 'g' : 'w';
+        stack.push({ i, kind }); if (kind === 's') subs++; else if (kind === 'g') groups.push(i);
+      } else if ((c === ')' || c === '}') && stack.length) {
+        const e = stack.pop(); if (e.kind === 's') subs--; else if (e.kind === 'g') { groups.pop(); close.set(e.i, i); }
       }
     }
+  };
+  const levels = new Map(); // per group: separators and pipes at its own level, and its text with nested groups blanked
+  const level = (g) => {
+    let L = levels.get(g); if (L) return L;
+    const lo = g + 1, hi = g < 0 ? s.length : close.get(g) ?? s.length, seps = [], pipes = [], t = [];
+    for (let i = lo; i < hi; i++) {
+      const own = par[i] === g && ctx[i] === 0, c = s[i];
+      t.push(par[i] === g ? c : ' ');
+      if (!own) continue;
+      const d = s.slice(i, i + 2);
+      if (d === '&&' || d === '||') { seps.push([i, 2]); t.push(s[i + 1]); i++; }
+      else if (c === ';' || c === '\n' || (c === '&' && !/[>|&]/.test(s[i - 1] || '') && !/[>&]/.test(s[i + 1] || ''))) seps.push([i, 1]);
+      else if (c === '|') { const n = s[i + 1] === '&' ? 2 : 1; pipes.push([i, n]); if (n === 2) { t.push('&'); i++; } }
+    }
+    L = { lo, hi, seps, pipes, text: t.join(''), lines: new Map() }; levels.set(g, L); return L;
+  };
+  const first = (xs, off) => { let lo = 0, hi = xs.length; while (lo < hi) { const m = (lo + hi) >> 1; if (xs[m][0] < off) lo = m + 1; else hi = m; } return lo; };
+  const judge = (off) => {
     if (ctx[off] === 2) return true;
-    if (ctx[off] === 1) return whole();
-    let lo = 0, hi = seps.length; // the first separator at or after off
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (seps[mid][0] < off) lo = mid + 1; else hi = mid; }
-    const start = lo ? seps[lo - 1][0] + seps[lo - 1][1] : 0, end = lo < seps.length ? seps[lo][0] : s.length;
-    const stages = s.slice(start, end).split(/(?<!\|)\|&?(?!\|)/);
-    let pos = start, k = 0;
-    while (k < stages.length - 1 && pos + stages[k].length < off) pos += stages[k++].length + 1;
-    const later = stages.slice(k);
-    if (later.slice(1).some((t) => !nameFilter(t))) return true;
-    const file = later.map(writes).find((x) => x !== null);
-    if (file === undefined) return false;
+    const g = par[off], L = level(g), j = first(L.seps, off);
+    const start = j ? L.seps[j - 1][0] + L.seps[j - 1][1] : L.lo, end = j < L.seps.length ? L.seps[j][0] : L.hi;
+    let P = L.lines.get(start); // per pipeline, once: from each stage on, whether a later stage opens names, and the first file written
+    if (!P) {
+      const a = first(L.pipes, start), b = first(L.pipes, end), cuts = L.pipes.slice(a, b), stages = [];
+      let p = start; for (const [i, n] of cuts) { stages.push([p, i]); p = i + n; } stages.push([p, end]);
+      const txt = ([x, y]) => L.text.slice(x - L.lo, y - L.lo), bad = [], file = [];
+      for (let k = stages.length - 1; k >= 0; k--) {
+        bad[k] = k + 1 < stages.length && (bad[k + 1] || !nameFilter(txt(stages[k + 1])));
+        const w = writes(txt(stages[k])); file[k] = w !== null ? w : file[k + 1];
+      }
+      L.lines.set(start, P = { ends: stages.map((x) => [x[1]]), bad, file });
+    }
+    const k = first(P.ends, off + 1);
+    if (P.bad[k]) return true;
+    const file = P.file[k];
+    if (file === undefined) return g >= 0 && judge(g);
     const rest = s.slice(end);
     return file === '' || file.startsWith('(') || rest.includes(path.basename(file.replace(/["']/g, ''))) || /[*?[$`]|\b(xargs|parallel|read|mapfile|readarray|source|eval)\b|(^|[\s;&|])\.\s/.test(rest);
   };
+  return (end) => { if (!ctx) scan(); return judge(Math.max(0, end - 1)); }; // judged at the listing's last character
 };
 function walked(name, args) {
   const rx = Object.hasOwn(RECURSE, name) && RECURSE[name]; // constructor, toString... are not commands
@@ -1542,10 +1582,13 @@ function peerCheck(tool, input, o) {
     if (listing && !opened(off)) return '';
     // Piped on to something that opens them, the names listed are read: every folder it lists, . when it names none.
     let ops = walked(name, [...args]) ?? (FILE_READERS.has(name) ? readerOps(name, args) : []);
-    if (listing) { const named = args.filter((x) => !x.startsWith('-')); ops = [...ops, ...(named.length ? named : ['.'])]; }
+    if (listing) { // a redirect's file is no folder listed: 'ls > /tmp/l' lists .
+      const named = args.filter((x, i) => !x.startsWith('-') && !/^\d*[<>&]/.test(x) && !/^\d*[<>&][<>&|]*$/.test(args[i - 1] || ''));
+      ops = [...ops, ...(named.length ? named : ['.'])];
+    }
     if (DEST_LAST.has(name) && ops.length > 1 && !(name === 'cp' && args.some((a) => /^-[a-zA-Z]*t|^--target-directory/.test(a)))) ops = ops.slice(0, -1);
     return ops.some((w) => {
-      w = w.replace(/\u0001/g, ' ');
+      w = unhide(w);
       const k = cur + '\0' + w;
       if (!verdict.has(k)) verdict.set(k, values(w, cmd).some((v) => atKeyDir(v, cur) || (v !== w && isKey(path.resolve(cur, homeWord(v, home)), v))));
       return verdict.get(k);
@@ -1584,8 +1627,7 @@ function peerCheck(tool, input, o) {
       const joined = whole(), cmd = joined.replace(/["'\\]/g, ''), words = flat(joined), kwords = flat(whole(dropStars));
       const u = unresolvedClosed(cmd, closed, keys.length);
       if (u >= 0) return u < keys.length ? REASONS.keys : REASONS.peer;
-      // Spaces inside quotes stay in their word ("{print $1}" is one program), kept as \u0001 until the word is checked.
-      if (keyDirRead(joined.replace(/"[^"]*"|'[^']*'/g, (q) => q.replace(/\s/g, '\u0001')).replace(/["'\\]/g, ''))) return REASONS.keys;
+      if (keyDirRead(hideQuoted(joined))) return REASONS.keys;
       for (const dir of new Set(places(cmd, cwd, home))) if (kwords.some((w) => hit(w, dir, 'keys')) || words.some((w) => hit(w, dir, 'peer'))) return why;
     } else if (tool === 'Grep' && k === 'path' && atKeyDir(s.trim(), cwd)) return REASONS.keys;
     else if (!s.includes('\n') && s.length < 4096 && s.trim() && hit(s.trim(), cwd)) return why;
