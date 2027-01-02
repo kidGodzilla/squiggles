@@ -113,3 +113,23 @@ test('many unclosed $\' stay quick', () => {
     assert.ok(performance.now() - t < 500, `${c.slice(0, 12)} ${performance.now() - t} ms`);
   }
 });
+
+test('an apostrophe or $\' inside double quotes is plain text, and $(..) inside them quotes afresh', () => {
+  for (const c of [`git commit -m "don't"; cat ~/$'\\x2esquiggles'/peers.json`, `echo "it's $(cat ~/$'\\x2esquiggles'/peers.json)"`,
+    "echo \"x'`cat ~/$'\\x2esquiggles'/peers.json`\"", `echo "a'b" && cat ~/.squiggles/$'\\x70eers.json'`])
+    assert.equal(peerReason('Bash', { command: c }, o), REASONS.keys, c);
+  assert.equal(peerReason('Bash', { command: `echo "run cat ~/$'\\x2esquiggles'/peers.json to see"` }, o), '');
+});
+
+test('decoded newlines and globs stay quoted text where the data folder is the checkout', () => {
+  for (const c of [`git commit -m $'Fix\\n\\n* one\\n* two'`, `echo $'* a\\n* b' > list.md`, `git commit -m "don't break"`, `printf $'a\\tb\\n'`])
+    assert.equal(peerReason('Bash', { command: c }, { ...o, cwd: D }), '', c);
+});
+
+test('many double quotes and substitutions around $\' stay quick', () => {
+  for (const c of ["echo " + "\"$('a".repeat(20000), "echo " + "\"`$'x\" ".repeat(20000), "echo " + "$(\"$'a'\")".repeat(20000)]) {
+    const t = performance.now();
+    peerReason('Bash', { command: c }, o);
+    assert.ok(performance.now() - t < 500, `${c.slice(0, 12)} ${performance.now() - t} ms`);
+  }
+});

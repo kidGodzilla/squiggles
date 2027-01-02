@@ -1482,16 +1482,25 @@ const globReaches = (gs, cs, i = 0, j = 0) => {
 const homeForms = (s) => s.replace(/\$\{HOME[^\w}][^{}]*\}+/g, '$HOME')
   .replace(/(^|[\s"'=@<>;&|(])\$(?:PWD|\{PWD\})(?=\/|["'\s]|$)/g, '$1.')
   .replace(/\$\(\s*(?:echo|printf\s+%s)\s+["']?(~|\$HOME|\$\{HOME\})["']?\s*\)|`\s*(?:echo|printf\s+%s)\s+["']?(~|\$HOME|\$\{HOME\})["']?\s*`/g, '~');
-// $'...' (ANSI-C quotes) is plain quoted text once its escapes are decoded: $'\x70eers.json' is 'peers.json'. One left-to-right
-// pass, so an unclosed $' can't go quadratic.
+// $'...' (ANSI-C quotes) is plain quoted text once its escapes are decoded: $'\x70eers.json' is 'peers.json'. Inside "..." a $' or
+// an apostrophe is a plain character, but $(...) and `...` start fresh quoting. Decoded text is quoted, so its spaces, newlines and
+// globs are hidden: it stays one word that expands nothing. One left-to-right pass, so an unclosed $' can't go quadratic.
 const C_ESC = { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', v: '\v' };
 export const ansiC = (s) => {
   if (!s.includes("$'")) return s;
   let out = '', i = 0;
+  const st = [{ dq: false, close: '', depth: 0 }], push = (f) => st.push({ dq: false, close: '', depth: 0, ...f });
   while (i < s.length) {
-    if (s[i] === '\\' && i + 1 < s.length) { out += s.slice(i, i + 2); i += 2; continue; }
-    if (s[i] === "'" ) { const e = s.indexOf("'", i + 1); if (e < 0) return out + s.slice(i); out += s.slice(i, e + 1); i = e + 1; continue; }
-    if (s[i] !== '$' || s[i + 1] !== "'") { out += s[i++]; continue; }
+    const f = st.at(-1), c = s[i];
+    if (c === '\\' && i + 1 < s.length) { out += s.slice(i, i + 2); i += 2; continue; }
+    if (c === '$' && s[i + 1] === '(') { push({ close: ')' }); out += '$('; i += 2; continue; }
+    if (c === '`') { if (f.close === '`') st.pop(); else push({ close: '`' }); out += c; i++; continue; }
+    if (f.dq) { if (c === '"') st.pop(); out += c; i++; continue; }
+    if (c === '"') { push({ dq: true }); out += c; i++; continue; }
+    if (c === '(') f.depth++;
+    if (c === ')') { if (f.depth) f.depth--; else if (f.close === ')') st.pop(); }
+    if (c === "'") { const e = s.indexOf("'", i + 1); if (e < 0) return out + s.slice(i); out += s.slice(i, e + 1); i = e + 1; continue; }
+    if (c !== '$' || s[i + 1] !== "'") { out += c; i++; continue; }
     let body = '', j = i + 2;
     for (; j < s.length && s[j] !== "'"; j++) {
       if (s[j] !== '\\' || j + 1 >= s.length) { body += s[j]; continue; }
@@ -1499,7 +1508,7 @@ export const ansiC = (s) => {
       j += m.length;
       body += /^[xuU]./.test(m) ? String.fromCodePoint(Math.min(parseInt(m.slice(1), 16), 0x10ffff)) : /^[0-7]/.test(m) ? String.fromCharCode(parseInt(m, 8)) : C_ESC[m] ?? m;
     }
-    out += "'" + body.replace(/'/g, '') + "'"; i = j + 1;
+    out += "'" + hide(body.replace(/'/g, ''), '').replace(/[*?[]/g, '\uE00F') + "'"; i = j + 1;
   }
   return out;
 };
