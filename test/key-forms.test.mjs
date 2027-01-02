@@ -96,3 +96,40 @@ test('long runs of brackets or repeated key paths stay quick', () => {
     assert.ok(performance.now() - t < 500, `${c.slice(0, 12)} ${performance.now() - t} ms`);
   }
 });
+
+test('a key name or folder in $\'..\' quotes, or a name from a variable after an unknown prefix, is refused', () => {
+  for (const c of [`cat $(printenv HOME)/.squiggles/$'peers.json'`, `cat $X/.squiggles/$'\\160eers.json'`, `cat ~/$'\\x2esquiggles'/peers.json`,
+    `cat $(printenv HOME)/$'\\x2esquiggles'/peers.json`, `grep -r x ~/$'\\x2esquiggles'`, `f=peers.json; cat $(printenv HOME)/.squiggles/$f`,
+    'cat $X/.squiggles/`echo peers.json`', `cat $X/.squiggles/\${f}`])
+    assert.equal(peerReason('Bash', { command: c }, o), REASONS.keys, c);
+  for (const c of [`echo $'a\\tb'`, `printf $'%s\\n' x`, `git log --format=$'%h %s'`, `f=x; cat ./$f`, `cat $X/other/$f`, `echo $'\\''`])
+    assert.equal(peerReason('Bash', { command: c }, o), '', c);
+});
+
+test('many unclosed $\' stay quick', () => {
+  for (const c of ["echo " + "$'a".repeat(20000), "echo " + "$'\\x".repeat(20000), "echo '" + "$'a' ".repeat(20000)]) {
+    const t = performance.now();
+    peerReason('Bash', { command: c }, o);
+    assert.ok(performance.now() - t < 500, `${c.slice(0, 12)} ${performance.now() - t} ms`);
+  }
+});
+
+test('an apostrophe or $\' inside double quotes is plain text, and $(..) inside them quotes afresh', () => {
+  for (const c of [`git commit -m "don't"; cat ~/$'\\x2esquiggles'/peers.json`, `echo "it's $(cat ~/$'\\x2esquiggles'/peers.json)"`,
+    "echo \"x'`cat ~/$'\\x2esquiggles'/peers.json`\"", `echo "a'b" && cat ~/.squiggles/$'\\x70eers.json'`])
+    assert.equal(peerReason('Bash', { command: c }, o), REASONS.keys, c);
+  assert.equal(peerReason('Bash', { command: `echo "run cat ~/$'\\x2esquiggles'/peers.json to see"` }, o), '');
+});
+
+test('decoded newlines and globs stay quoted text where the data folder is the checkout', () => {
+  for (const c of [`git commit -m $'Fix\\n\\n* one\\n* two'`, `echo $'* a\\n* b' > list.md`, `git commit -m "don't break"`, `printf $'a\\tb\\n'`])
+    assert.equal(peerReason('Bash', { command: c }, { ...o, cwd: D }), '', c);
+});
+
+test('many double quotes and substitutions around $\' stay quick', () => {
+  for (const c of ["echo " + "\"$('a".repeat(20000), "echo " + "\"`$'x\" ".repeat(20000), "echo " + "$(\"$'a'\")".repeat(20000)]) {
+    const t = performance.now();
+    peerReason('Bash', { command: c }, o);
+    assert.ok(performance.now() - t < 500, `${c.slice(0, 12)} ${performance.now() - t} ms`);
+  }
+});

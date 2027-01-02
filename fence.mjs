@@ -1482,6 +1482,36 @@ const globReaches = (gs, cs, i = 0, j = 0) => {
 const homeForms = (s) => s.replace(/\$\{HOME[^\w}][^{}]*\}+/g, '$HOME')
   .replace(/(^|[\s"'=@<>;&|(])\$(?:PWD|\{PWD\})(?=\/|["'\s]|$)/g, '$1.')
   .replace(/\$\(\s*(?:echo|printf\s+%s)\s+["']?(~|\$HOME|\$\{HOME\})["']?\s*\)|`\s*(?:echo|printf\s+%s)\s+["']?(~|\$HOME|\$\{HOME\})["']?\s*`/g, '~');
+// $'...' (ANSI-C quotes) is plain quoted text once its escapes are decoded: $'\x70eers.json' is 'peers.json'. Inside "..." a $' or
+// an apostrophe is a plain character, but $(...) and `...` start fresh quoting. Decoded text is quoted, so its spaces, newlines and
+// globs are hidden: it stays one word that expands nothing. One left-to-right pass, so an unclosed $' can't go quadratic.
+const C_ESC = { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', v: '\v' };
+export const ansiC = (s) => {
+  if (!s.includes("$'")) return s;
+  let out = '', i = 0;
+  const st = [{ dq: false, close: '', depth: 0 }], push = (f) => st.push({ dq: false, close: '', depth: 0, ...f });
+  while (i < s.length) {
+    const f = st.at(-1), c = s[i];
+    if (c === '\\' && i + 1 < s.length) { out += s.slice(i, i + 2); i += 2; continue; }
+    if (c === '$' && s[i + 1] === '(') { push({ close: ')' }); out += '$('; i += 2; continue; }
+    if (c === '`') { if (f.close === '`') st.pop(); else push({ close: '`' }); out += c; i++; continue; }
+    if (f.dq) { if (c === '"') st.pop(); out += c; i++; continue; }
+    if (c === '"') { push({ dq: true }); out += c; i++; continue; }
+    if (c === '(') f.depth++;
+    if (c === ')') { if (f.depth) f.depth--; else if (f.close === ')') st.pop(); }
+    if (c === "'") { const e = s.indexOf("'", i + 1); if (e < 0) return out + s.slice(i); out += s.slice(i, e + 1); i = e + 1; continue; }
+    if (c !== '$' || s[i + 1] !== "'") { out += c; i++; continue; }
+    let body = '', j = i + 2;
+    for (; j < s.length && s[j] !== "'"; j++) {
+      if (s[j] !== '\\' || j + 1 >= s.length) { body += s[j]; continue; }
+      const m = s.slice(j + 1, j + 10).match(/^(?:x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|[^])/)[0];
+      j += m.length;
+      body += /^[xuU]./.test(m) ? String.fromCodePoint(Math.min(parseInt(m.slice(1), 16), 0x10ffff)) : /^[0-7]/.test(m) ? String.fromCharCode(parseInt(m, 8)) : C_ESC[m] ?? m;
+    }
+    out += "'" + hide(body.replace(/'/g, ''), '').replace(/[*?[]/g, '\uE00F') + "'"; i = j + 1;
+  }
+  return out;
+};
 // A name part names a closed one: exactly, or as a glob (op-tok*, pe?rs.json) that matches it.
 const nameIs = (seg, name) => seg === name || (/[*?[]/.test(seg) && (() => { try { return globRe(seg).test(name); } catch { return true; } })());
 // How specific a name part is: a glob scores the letters it spells out, less a leading dot and the extension, so *, p* and
@@ -1508,6 +1538,9 @@ const unresolvedClosed = (cmd, closed, nKeys = 0) => {
     for (const [i, [kd, kn]] of tails.entries()) {
       const two = (j) => nameIs(heads[j], kn) && nameIs(dirs[j - 1], kd) && specific(heads[j], kn) + specific(dirs[j - 1], kd) >= 2;
       if (first >= 0) for (let j = first + 2; j < segs.length; j++) if (two(j)) return i;
+      // A name built from $ or ` (f=peers.json; cat $X/k/$f) in a key folder after an unknown prefix: any key may be meant.
+      const n = segs.length - 1;
+      if (i < nKeys && n >= 2 && first >= 0 && first <= n - 2 && /[$`]/.test(segs[n]) && nameIs(dirs[n - 1], kd) && specific(dirs[n - 1], kd) >= 1) return i;
       if (i >= nKeys || !blind || w.startsWith('/') || segs.length > 2) continue;
       const name = heads.at(-1), one = nameIs(name, kn) && specific(name, kn) >= 2;
       if (segs.length === 1 ? one : dirs[0] === '.' ? one : two(1)) return i;
@@ -1617,7 +1650,7 @@ function peerCheck(tool, input, o) {
   walk(input, '');
   // A command is read as written and with home's spellings rewritten: the rewrite drops what ${HOME:+...} held.
   const cmdKey = (k) => k === 'command' || k === 'cmd';
-  for (const [k, s] of found.flatMap(([k, s]) => (cmdKey(k) ? [...new Set([s, homeForms(s)])] : [s]).map((t) => [k, t]))) {
+  for (const [k, s] of found.flatMap(([k, s]) => (cmdKey(k) ? [...new Set([s, homeForms(s), ansiC(homeForms(s))])] : [s]).map((t) => [k, t]))) {
     if (cmdKey(k)) {
       // A doc comment, and a lone * in code going into a script file, are no glob: the first for either kind, the * for the key files.
       // curl -d @f, -d@f and -F k=@f upload f: the word after the @ is a path too.
