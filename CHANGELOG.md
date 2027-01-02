@@ -336,6 +336,9 @@ Each version lists Added, Changed and Fixed, plus Migrations and Breaking when p
 
 - The stall log also records sync work over 200 ms when no 1-second stall happened; the load view still counts only real stalls.
 ### Fixed
+- Pi models that come from a Pi plugin (DeepInfra, for one) run: the room loads the plugin a model comes from. Plugins and Pi's settings are read-only to squiggles, and listing Pi's models runs sandboxed.
+- A second account on the same Mac no longer waits up to 15 minutes for each full test run or build.
+- Checking a CLI that hangs no longer leaves the program it started running.
 - A lead on Pi or Cursor works from its own folder when it's set to start in the home folder; its turns were refused.
 - Codex: a subagent finishing no longer ends the squiggle's own turn.
 - Codex: Stop ends the command that's running, and the subagents' too (Codex 0.180+).
