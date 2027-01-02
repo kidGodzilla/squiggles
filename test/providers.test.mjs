@@ -119,3 +119,13 @@ test("a model that only a Pi plugin brings is listed with that plugin; one nothi
   calls.length = 0; const named = await look(['/p/infra']); // config already loads it
   assert.equal(named.models.find((m) => m.id === 'infra/org/fast').ext, undefined);
 });
+
+test('a CLI that hangs in a program of its own leaves nothing behind', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'hang-')), bin = path.join(d, 'cli');
+  try {
+    fs.writeFileSync(bin, `#!/bin/sh\necho "$(sleep 300 & echo $! > ${d}/kid; wait)"\n`, { mode: 0o755 });
+    const r = await ask(bin, ['models'], 1500); assert.equal(r.hung, true);
+    const kid = +fs.readFileSync(path.join(d, 'kid'), 'utf8'); await new Promise((z) => setTimeout(z, 200));
+    assert.throws(() => process.kill(kid, 0), { code: 'ESRCH' });
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
