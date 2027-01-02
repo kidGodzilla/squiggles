@@ -164,3 +164,14 @@ test('a second checkout on PATH is skipped: the real tool runs, and takes one pl
     r.go(); assert.deepEqual(await Promise.all([light.done, suite.done, build.done]), [0, 0, 0]);
   } finally { r.end(); }
 });
+
+test("another account's slot folder isn't waited on: this account keeps its own", async () => {
+  const r = room(), slots = path.join(r.dir, 'slots');
+  try {
+    fs.mkdirSync(slots, { mode: 0o555 });
+    const a = r.run('gradle', ['assemble']);
+    await until(() => r.started() === 1);
+    assert.doesNotMatch(a.err, /waiting/); assert.ok(fs.existsSync(`${slots}-${process.getuid()}`));
+    r.go(); assert.equal(await a.done, 0);
+  } finally { r.end(); }
+});

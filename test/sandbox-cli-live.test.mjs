@@ -25,6 +25,7 @@ const port = () => new Promise((res) => { const s = net.createServer().listen(0,
 
 // The stub Cursor reports what it could read and write, then exits.
 const stub = `#!/bin/sh
+case "$1" in models|--version) exit 1;; esac # the room's own look at the CLI, which isn't a turn
 { cat "${DATA}/${KEY_FILES[0]}"; echo "key=$?"; cat "${HOME}/secret/x"; echo "sec=$?"; echo w > "${OUT}/w"; echo "write=$?";
   echo x > "${HOME}/.claude/settings.json"; echo "settings=$?"; echo x > "${HOME}/.claude/hooks/x"; echo "hook=$?";
   echo x > "${SRC}/.jail-probe"; echo "code=$?"; echo x > "${DATA}/squiggles/boss/squiggle.json"; echo "other=$?";
@@ -71,7 +72,7 @@ after(async () => {
 
 test("a Cursor squiggle can't read the key file or a Read-denied path, and still writes", async () => {
   await wake('cu');
-  const probe = await until(() => { try { const t = fs.readFileSync(path.join(OUT, 'probe'), 'utf8'); return /write=/.test(t) && t; } catch { return ''; } }, () => `probe: ${JSON.stringify(events('cu'))} ${log.slice(-600)}`);
+  const probe = await until(() => { try { const t = fs.readFileSync(path.join(OUT, 'probe'), 'utf8'); return /git=/.test(t) && t; /* the last line */ } catch { return ''; } }, () => `probe: ${JSON.stringify(events('cu'))} ${log.slice(-600)}`);
   assert.doesNotMatch(probe, /KEY|SECRET/, probe);
   assert.match(probe, /key=1/); assert.match(probe, /sec=1/); assert.match(probe, /write=0/);
   // Nor loosen its jail or plant code that runs unjailed: Claude's settings and hooks, the room's code and another

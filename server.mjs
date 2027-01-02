@@ -63,7 +63,7 @@ import { createInbox } from './inbox.mjs';
 import { createHumans } from './humans.mjs';
 import { createChatLists, seedList, shapeFor, LIST_OPS } from './chat-lists.mjs';
 import { channels as chatChannels, browse as chatBrowse, streamFor as chatStream, route as chatRoute, channelId as chatId, recent as chatRecent, personDm } from './chat.mjs';
-import { CLIS, sense, startWith, nothingReady } from './providers.mjs';
+import { ask, askCodex, CLIS, sense, startWith, nothingReady } from './providers.mjs';
 import { dataDir, loadConfig, saveConfig, providerFor, tempWorkspace, CODEX_MODELS } from './config.mjs';
 import { migrate } from './migrate.mjs';
 import { createChatRooms } from './chat-rooms.mjs';
@@ -394,7 +394,10 @@ const buildEnv = () => ({ PATH: `${BUILDS}:${process.env.PATH}`, AGENTS_BUILDS: 
 const JAIL_BIN = path.join(ROOT, 'bin', 'jail');
 // Writes are an allowlist: cwd, its git dir, temp, the squiggle's folders and the CLI's own state (`readonly` stays locked).
 const MUSE_DATA = path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'muse');
-const JAIL_STATE = { muse: { state: [MUSE_DATA], readonly: ['plugins', 'skills'].map((d) => path.join(MUSE_DATA, d)) }, pi: { state: [path.join(os.homedir(), '.pi')] },
+const PI_DIR = path.join(os.homedir(), '.pi'), PI_AUTH = path.join(PI_DIR, 'agent', 'auth.json');
+const JAIL_STATE = { muse: { state: [MUSE_DATA], readonly: ['plugins', 'skills'].map((d) => path.join(MUSE_DATA, d)) }, 
+  // What pi loads and runs (plugins, settings, model list) is the user's: a squiggle that could write it would get out of its jail.
+  pi: { state: [PI_DIR], readonly: ['extensions', 'npm', 'git', 'bin', 'install', 'settings.json', 'models.json'].map((d) => path.join(PI_DIR, 'agent', d)) },
   cursor: { state: [path.join(os.homedir(), '.cursor')], readonly: [path.join(os.homedir(), '.cursor', 'hooks.json')] } };
 const jailed = (s, bin, args, opts, jail) => {
   const env = opts.env = { ...(opts.env || process.env) };
@@ -533,7 +536,10 @@ const codexBin = () => process.env.CODEX_BIN || (fs.existsSync(CODEX_APP_BIN) ? 
 // Looks at every CLI again. One look at a time; the page and the pickers follow.
 const cliBins = () => ({ claude: resolveBin('claude'), codex: codexBin(), cursor: process.env.CURSOR_BIN || resolveBin('cursor-agent'), pi: process.env.PI_BIN || resolveBin('pi'), muse: process.env.MUSE_BIN || resolveBin('muse'), agy: process.env.AGY_BIN || resolveBin('agy') });
 let looking = null;
-const look = (only = () => true) => (looking ||= sense(Object.fromEntries(Object.entries(cliBins()).filter(([id]) => only(id))), CONFIG.found).then((found) => {
+// Listing pi's models loads its plugins, so that runs jailed like a squiggle's pi.
+const askPi = async (bin, args) => { let j; try { j = jailedPi(bin, args); } catch (e) { if (e.code === 'ENOENT') return { code: null, out: '', err: '', missing: true }; throw e; } return ask(...j); };
+const jailedPi = (bin, args) => sandboxed(bin, args, DATA, { extra: secretPaths(), locked: lockedPaths(), others: squiggleLocks(DATA), own: [PI_AUTH], code: ROOT, roots: [], cwd: os.tmpdir(), PATH: process.env.PATH, ...JAIL_STATE.pi });
+const look = (only = () => true) => (looking ||= sense(Object.fromEntries(Object.entries(cliBins()).filter(([id]) => only(id))), CONFIG.found, { ask, askCodex, askPi, piExt: piExt() }).then((found) => {
   if (discovers()) CONFIG.found = found;
   fs.mkdirSync(RUNS, { recursive: true }); fs.writeFileSync(FOUND_FILE, JSON.stringify(found, null, 2) + '\n');
   return found;
@@ -728,19 +734,23 @@ async function codexTurn(s, prompt, images = []) {
   } catch (e) { emit(s.id, { k: 'log', text: shortEv(e.message) }); end(e.message, true, authFailed(e.message) ? 'provider_auth' : /usage limit|rate limit|quota/i.test(e.message) ? 'provider_limit' : undefined); }
 }
 // Pi: one `pi --mode rpc` per squiggle, kept between turns, on the session saved as r.piSession.
-// The harness only passes args: keys and providers are pi's own setup (config.piExtensions loads extra ones, e.g. a provider).
+// The harness only passes args: keys and providers are pi's own setup (piExt: the plugin a model comes from, and config.piExtensions).
 const piKind = (n) => ({ bash: 'cmd', read: 'read', edit: 'edit', write: 'write', grep: 'search', find: 'search', ls: 'search' })[n] || 'tool';
 // The jail is fixed when pi starts, so it is worked out every turn (an unreadable list throws: the turn is refused)
 // and a change restarts pi, as a new model does.
+// config's plugins, plus the one that brings this model (providers.mjs).
+function piExt(model) {
+  const own = (Array.isArray(CONFIG.piExtensions) ? CONFIG.piExtensions : []).map((e) => home(String(e))), e = model && CONFIG.found.pi?.models?.find((m) => m.id === model)?.ext;
+  return e && !own.includes(e) ? [...own, e] : own;
+}
 function piServer(s) {
   const r = R(s.id), opts = { cwd: home(s.cwd), stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...buildEnv(), AGENTS_ID: s.id, SQUIGGLES_HOME: DATA } };
   // Keyed on the jail itself: a changed deny list or lock, a new squiggle, or a path that now resolves elsewhere.
-  const [exec, [p, profile, full]] = jailed(s, process.env.PI_BIN || resolveBin('pi'), [], opts, { cli: 'pi', own: [path.join(os.homedir(), '.pi', 'agent', 'auth.json')], missing: 'pi not found: install the pi CLI' });
-  const sig = JSON.stringify([s.model, profile]);
+  const [exec, [p, profile, full]] = jailed(s, process.env.PI_BIN || resolveBin('pi'), [], opts, { cli: 'pi', own: [PI_AUTH], missing: 'pi not found: install the pi CLI' });
+  const ext = piExt(s.model), sig = JSON.stringify([s.model, profile, ext]);
   if (r.cx?.pi && r.cx.sig === sig) return r.cx;
   if (r.cx) { r.cx.on = null; r.cx.proc.kill('SIGTERM'); r.cx = null; } // another provider, a new model, deny list or squiggle: start over
   if (!r.piSession) { r.piSession = crypto.randomUUID(); saveState(); }
-  const ext = (Array.isArray(CONFIG.piExtensions) ? CONFIG.piExtensions : []).map((e) => home(String(e)));
   // --no-extensions: discovered extensions could wrap every tool; pi/guard.ts fences Downloads, Desktop and Documents like claude's --disallowedTools.
   const args = ['--mode', 'rpc', '--no-approve', '--model', s.model, '--models', s.model, '--session-id', r.piSession,
     '--no-extensions', ...ext.flatMap((e) => ['-e', e]), '-e', path.join(ROOT, 'pi', 'guard.ts'),
@@ -756,9 +766,10 @@ function piServer(s) {
       cx.on?.(m);
     }
   });
-  proc.stderr.on('data', (d) => emit(s.id, { k: 'log', text: maskCut(d, 2000) }));
+  let why = ''; // pi says why it won't start on stderr
+  proc.stderr.on('data', (d) => { why = /^Error: (.+)/m.exec(String(d))?.[1] || why; emit(s.id, { k: 'log', text: maskCut(d, 2000) }); });
   proc.stdin.on('error', () => {});
-  const gone = (error) => { r.cx = r.cx === cx ? null : r.cx; cx.on?.({ type: 'exit', error }); };
+  const gone = (error = why && `pi stopped: ${maskCut(why, 200)}`) => { r.cx = r.cx === cx ? null : r.cx; cx.on?.({ type: 'exit', error }); };
   proc.on('error', (e) => gone(e.code === 'ENOENT' ? 'pi not found: install the pi CLI' : e.message));
   proc.on('exit', () => gone());
   return cx;
