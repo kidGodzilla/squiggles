@@ -104,3 +104,18 @@ test('Muse: its own catalog names the default', () => {
   fs.writeFileSync(path.join(d, 'x.credential'), 'no'); fs.writeFileSync(path.join(d, 'a.json'), JSON.stringify({ rows: [{ model_id: 'm-1' }, { model_id: 'm-2', is_default: true }] }));
   assert.equal(museDefault(d), 'm-2'); fs.rmSync(d, { recursive: true });
 });
+
+test("a model that only a Pi plugin brings is listed with that plugin; one nothing brings isn't listed", async () => {
+  const head = 'provider model context\n', plugin = { '/p/infra': 'infra org/fast 1M\n', '/p/other': '' }, calls = [];
+  const askPi = async (bin, args) => {
+    calls.push(args.join(' '));
+    if (args[0] === 'list') return { code: 0, out: 'User packages:\n  npm:infra\n    /p/infra\n  npm:other\n    /p/other\n', err: '' };
+    const off = args.includes('--no-extensions'), ext = args.filter((a, i) => args[i - 1] === '-e');
+    return { code: 0, err: '', out: head + 'openai gpt 1M\n' + (off ? ext.map((e) => plugin[e] || '').join('') : plugin['/p/infra'] + 'ghost gone 1M\n') };
+  };
+  const look = async (piExt) => (await sense({ pi: 'pi' }, {}, { askPi, piExt })).pi;
+  const got = await look([]);
+  assert.equal(got.why, ''); assert.deepEqual(got.models.map((m) => [m.id, m.ext]), [['openai/gpt', undefined], ['infra/org/fast', '/p/infra']]);
+  calls.length = 0; const named = await look(['/p/infra']); // config already loads it
+  assert.equal(named.models.find((m) => m.id === 'infra/org/fast').ext, undefined);
+});

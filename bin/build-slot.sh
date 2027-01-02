@@ -58,7 +58,9 @@ else
   busy="waiting for a build slot ($slots builds already running on this machine)"
 fi
 
-mkdir -p "$dir"
+mkdir -p "$dir" 2>/dev/null
+# The folder belongs to the first account that built here. Another account on this Mac keeps its own, or it would wait for a slot it can never write.
+[ -w "$dir" ] || { dir=$dir-$(id -u); mkdir -p "$dir" 2>/dev/null; }
 # A slot is free when its run is gone, or (node) has held it past $max minutes: a server left running must not keep a place.
 free() { ! kill -0 "$1" 2>/dev/null || { [ -n "$max" ] && [ -n "$(find "$2" -mmin "+$max" 2>/dev/null)" ]; }; }
 take() {

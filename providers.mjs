@@ -53,6 +53,9 @@ export const cursorModels = (out) => clean(String(out).replace(/\x1b\[[0-9;]*[A-
 // A table: provider, model, then numbers.
 export const piModels = (out) => clean(String(out).split('\n').slice(1).map((l) => l.trim().split(/\s+/)).filter((c) => c.length >= 3).map(([p, m]) => ({ id: `${p}/${m}`, name: m.split('/').pop() })));
 
+// The folders in `pi list`: each installed plugin's path sits on its own line under its name.
+export const piPackages = (out) => [...new Set(String(out).split('\n').map((l) => l.trim()).filter((l) => path.isAbsolute(l)))];
+
 // Pi's own default from its settings. Without one nothing is picked for the user: its list can start with the dearest model there is.
 export function piDefault(dir = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi', 'agent')) {
   try { const { defaultProvider: p, defaultModel: m } = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')); return m ? (p ? `${p}/${m}` : m) : ''; } catch { return ''; }
@@ -83,9 +86,18 @@ const SENSE = {
     const r = await ask(bin, ['models']), models = r.code === 0 ? cursorModels(r.out) : [];
     return { why: bad(r) || (/keychain is locked/i.test(r.out + r.err) ? 'locked out of your keychain: start the room from a desktop login, not over SSH' : OUT.test(r.out + r.err) ? 'signed out' : models.length ? '' : 'no models listed'), models };
   },
-  async pi(bin, { ask }) {
-    const r = await ask(bin, ['--list-models']), def = piDefault(), models = (r.code === 0 ? piModels(r.out) : []).map((m) => (m.id === def ? { ...m, isDefault: true } : m));
-    return { why: bad(r) || (models.length ? '' : 'no provider signed in'), models };
+  // A squiggle's pi runs with plugins off, so each model that only a plugin brings is listed with that plugin (ext): the room loads that one.
+  async pi(bin, { ask, askPi = ask, piExt = [] }) {
+    const list = async (args) => { const r = await askPi(bin, [...args, '--list-models']); return { r, models: r.code === 0 ? piModels(r.out) : [] }; };
+    const bare = ['--no-extensions', ...piExt.flatMap((e) => ['-e', e])], [all, own] = await Promise.all([list([]), list(bare)]);
+    const from = new Map(own.models.map((m) => [m.id, '']));
+    if (all.models.some((m) => !from.has(m.id))) {
+      const exts = piPackages((await askPi(bin, ['list'])).out), got = await Promise.all(exts.map((e) => list([...bare, '-e', e])));
+      got.forEach((g, i) => { for (const m of g.models) if (!from.has(m.id)) from.set(m.id, exts[i]); });
+    }
+    const def = piDefault(), seen = [...new Map([...own.models, ...all.models].map((m) => [m.id, m])).values()];
+    const models = seen.filter((m) => from.has(m.id)).map((m) => ({ ...m, ...(from.get(m.id) && { ext: from.get(m.id) }), ...(m.id === def && { isDefault: true }) }));
+    return { why: bad(all.r) || (models.length ? '' : 'no provider signed in'), models };
   },
   async muse(bin, { ask }) {
     const u = await ask(bin, ['usage', '--json']), why = bad(u) || (u.code === 0 ? '' : 'signed out'); if (why) return { why, models: [] };
